@@ -29,7 +29,7 @@ At the end, `fleetdoctor check` reports every kind of drift, and says
 
 | # | Ticket | Depends on | Status |
 | --- | --- | --- | --- |
-| 001 | [Project scaffold](001-scaffold.md) | | todo |
+| 001 | [Project scaffold](001-scaffold.md) | | done |
 | 002 | [Config loading and validation](002-config.md) | 001 | todo |
 | 003 | [Collector framework, the ssh call and "unknown"](003-collector-framework.md) | 002 | todo |
 | 004 | [Findings, comparison and the results store](004-findings-and-results.md) | 003 | todo |

@@ -39,8 +39,8 @@ the installer and the test runner.
 
 ## Done when
 
-- [ ] `./install.sh`, then `fleetdoctor --version` works from another directory.
-- [ ] Running `install.sh` again is harmless; with a regular file at
+- [x] `./install.sh`, then `fleetdoctor --version` works from another directory.
+- [x] Running `install.sh` again is harmless; with a regular file at
       `~/.local/bin/fleetdoctor` it refuses and changes nothing.
-- [ ] Python 3.10 gets a one-line error, not a traceback.
-- [ ] `./tests/run` passes and fails when a `.sh` file has a syntax error.
+- [x] Python 3.10 gets a one-line error, not a traceback.
+- [x] `./tests/run` passes and fails when a `.sh` file has a syntax error.
