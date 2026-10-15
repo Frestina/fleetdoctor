@@ -82,9 +82,11 @@ class InstallTest(TempHome):
 
     def test_replaces_an_old_link(self):
         self.link.parent.mkdir(parents=True)
-        self.link.symlink_to(self.home / "elsewhere")
+        elsewhere = self.home / "old-checkout" / "bin" / "fleetdoctor"
+        self.link.symlink_to(elsewhere)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"replaced link to {elsewhere}\n", result.stdout)
         self.assertEqual(self.link.resolve(), COMMAND)
 
     def test_refuses_to_replace_a_regular_file(self):

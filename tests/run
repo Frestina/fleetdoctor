@@ -17,7 +17,7 @@ for f in "${scripts[@]}"; do
 done
 
 if command -v shellcheck >/dev/null; then
-  shellcheck "${scripts[@]}" || status=1
+  shellcheck -s bash "${scripts[@]}" || status=1
 else
   echo "shellcheck not installed, skipped" >&2
 fi

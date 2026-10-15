@@ -6,8 +6,10 @@ src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/bin/fleetdoctor"
 dir="$HOME/.local/bin"
 dest="$dir/fleetdoctor"
 
+old=""
 if [[ -L $dest ]]; then
-  if [[ $(readlink "$dest") == "$src" ]]; then
+  old="$(readlink "$dest")"
+  if [[ $old == "$src" ]]; then
     echo "$dest already links to $src"
     exit 0
   fi
@@ -18,6 +20,9 @@ fi
 
 mkdir -p "$dir"
 ln -sfn "$src" "$dest"
+if [[ -n $old ]]; then
+  echo "replaced link to $old"
+fi
 echo "linked $dest -> $src"
 
 case ":$PATH:" in
