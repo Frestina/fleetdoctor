@@ -1,0 +1,655 @@
+"""Config loading and validation.
+
+The only module that reads the config file. Everything else gets a Config with
+every default filled in, so no other code reads TOML or guesses a default.
+
+Paths stay as written (~/...): they are expanded on the machine they apply to.
+"""
+
+import datetime
+import os
+import re
+import shlex
+import stat
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DEFAULT_MAIN_COMMAND = "~/.local/bin/fleetdoctor"
+
+MODES = ("manual", "auto")
+NOTIFY = ("auto", "badge", "notification", "both")
+FIX_CLASSES = ("normal", "destructive", "needs_key")
+LEAVE_SCOPES = ("as-is", "always")
+
+# Built-in fix kinds from the spec's check table. User checks add user.<name>.
+FIX_KINDS = (
+    "stow.link",
+    "stow.unlink",
+    "stow.remove-stale-link",
+    "stow.replace",
+    "stow.adopt",
+    "git.push",
+    "git.pull-ff",
+    "file.copy",
+)
+
+# ssh options that take an argument, and those that do not (OpenSSH getopt).
+_SSH_WITH_ARG = set("bceilmopBDEFIJLOPQRSwW")
+_SSH_FLAGS = set("1246afgknqstvxACGKMNTVXYy")
+
+# An ssh alias. No ":" or "*", which finding ids use.
+_ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+_DURATION = re.compile(r"(?:\d+[smhd])+")
+_DURATION_PART = re.compile(r"(\d+)([smhd])")
+_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+
+_MAIN_KEYS = (
+    "mode",
+    "unattended",
+    "notify",
+    "stale_after",
+    "ssh_options",
+    "machines",
+    "stow",
+    "repo",
+    "file",
+    "tool",
+    "check",
+    "approve",
+    "leave",
+)
+_VIEWER_KEYS = ("main", "main_command")
+
+_REQUIRED = object()
+
+
+class ConfigError(Exception):
+    """The config is missing, unsafe or invalid. str() is the message to show."""
+
+
+@dataclass(frozen=True)
+class Machine:
+    name: str
+    local: bool = False
+
+
+@dataclass(frozen=True)
+class Stow:
+    dir: str
+    packages: str | tuple[str, ...] = "all"
+    only: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    scan_depth: int = 4
+
+
+@dataclass(frozen=True)
+class Repo:
+    path: str
+    reference: str = "upstream"
+    fetch: bool = False
+
+
+@dataclass(frozen=True)
+class File:
+    path: str
+    machines: tuple[str, ...]
+    same: bool = True
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    command: str | None = None
+    path: str | None = None
+    version_file: str | None = None
+    process: str | None = None
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    run: str
+    machines: tuple[str, ...]
+    compare: bool = False
+    fix: str | None = None
+    fix_class: str | None = None
+
+
+@dataclass(frozen=True)
+class Approve:
+    fix: str
+    machines: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Leave:
+    finding: str
+    scope: str = "as-is"
+    fingerprint: str | None = None
+    note: str = ""
+    added: datetime.date | None = None
+
+
+@dataclass(frozen=True)
+class Config:
+    """One loaded config. A viewer's has `main` set and no machines."""
+
+    path: Path
+    main: str | None = None
+    main_command: str = DEFAULT_MAIN_COMMAND
+    mode: str = "manual"
+    unattended: bool = False
+    notify: str = "auto"
+    stale_after: datetime.timedelta = datetime.timedelta(hours=2)
+    ssh_options: tuple[str, ...] = ()
+    machines: tuple[Machine, ...] = ()
+    stow: Stow | None = None
+    repos: tuple[Repo, ...] = ()
+    files: tuple[File, ...] = ()
+    tools: tuple[Tool, ...] = ()
+    checks: tuple[Check, ...] = ()
+    approvals: tuple[Approve, ...] = ()
+    leaves: tuple[Leave, ...] = ()
+
+    @property
+    def is_viewer(self) -> bool:
+        return self.main is not None
+
+    @property
+    def machine_names(self) -> tuple[str, ...]:
+        return tuple(m.name for m in self.machines)
+
+
+def config_path() -> Path:
+    """$XDG_CONFIG_HOME/fleetdoctor/config.toml, else ~/.config/fleetdoctor/config.toml."""
+    base = os.environ.get("XDG_CONFIG_HOME", "")
+    if not os.path.isabs(base):  # the XDG spec says to ignore relative paths
+        base = os.path.join(Path.home(), ".config")
+    return Path(base) / "fleetdoctor" / "config.toml"
+
+
+def load(path: Path | str | None = None) -> Config:
+    """Read and validate the config, or raise ConfigError saying why not."""
+    path = config_path() if path is None else Path(path)
+    try:
+        f = open(path, "rb")
+    except FileNotFoundError:
+        raise ConfigError(
+            f"no config at {path}; run fleetdoctor init to make one"
+        ) from None
+    except OSError as e:
+        raise ConfigError(f"cannot read {path}: {e.strerror}") from None
+    with f:
+        # Checked on the open file, so it cannot be swapped between check and read.
+        _check_safe(path, os.fstat(f.fileno()))
+        try:
+            data = tomllib.load(f)
+        except tomllib.TOMLDecodeError as e:
+            raise ConfigError(f"{path}: {e}") from None
+    try:
+        return _parse(data, path)
+    except ConfigError as e:
+        raise ConfigError(f"{path}: {e}") from None
+
+
+def _check_safe(path: Path, st: os.stat_result) -> None:
+    why = "it holds code that runs on every machine"
+    if not stat.S_ISREG(st.st_mode):
+        raise ConfigError(f"refusing to run: {path} is not a regular file")
+    if st.st_uid != os.getuid():
+        raise ConfigError(
+            f"refusing to run: {path} is owned by uid {st.st_uid}, not by you "
+            f"(uid {os.getuid()}); {why}"
+        )
+    if st.st_mode & 0o022:
+        raise ConfigError(
+            f"refusing to run: {path} is writable by group or others "
+            f"(mode {stat.S_IMODE(st.st_mode):03o}); {why}. "
+            f"Fix it with: chmod go-w {shlex.quote(str(path))}"
+        )
+
+
+def _parse(data: dict, path: Path) -> Config:
+    if "machines" in data and "main" in data:
+        raise ConfigError(
+            "has both [machines] (a main machine's config) and main = (a viewer's); "
+            "keep one"
+        )
+    if "main" in data:
+        return _viewer(data, path)
+    if "machines" not in data:
+        raise ConfigError(
+            "has neither [machines] nor main =; a main machine's config lists its "
+            "machines, a viewer's names the main machine"
+        )
+    return _main(data, path)
+
+
+def _viewer(data: dict, path: Path) -> Config:
+    for key in data:
+        if key in _MAIN_KEYS:
+            raise ConfigError(
+                f"{_join('', key)}: belongs in the main machine's config, and this "
+                "is a viewer's (it has main =)"
+            )
+    _known_keys(data, "", _VIEWER_KEYS)
+    return Config(
+        path=path,
+        main=_alias(_take(data, "", "main", str), "main"),
+        main_command=_path(
+            _take(data, "", "main_command", str, DEFAULT_MAIN_COMMAND), "main_command"
+        ),
+    )
+
+
+def _main(data: dict, path: Path) -> Config:
+    if "main_command" in data:
+        raise ConfigError("main_command: only goes with main = in a viewer's config")
+    _known_keys(data, "", _MAIN_KEYS)
+
+    machines = _machines(_take(data, "", "machines", dict))
+    names = tuple(m.name for m in machines)
+    stow = _stow(data["stow"], names) if "stow" in data else None
+    checks = tuple(_check(t, w, names) for t, w in _tables(data, "check"))
+    _unique(checks, "check", "name")
+
+    repos = tuple(_repo(t, w, names) for t, w in _tables(data, "repo"))
+    _unique(repos, "repo", "path")
+    files = tuple(_file(t, w, names) for t, w in _tables(data, "file"))
+    _unique(files, "file", "path")
+    tools = tuple(_tool(t, w) for t, w in _tables(data, "tool"))
+    _unique(tools, "tool", "name")
+
+    return Config(
+        path=path,
+        mode=_choice(_take(data, "", "mode", str, "manual"), "mode", MODES),
+        unattended=_take(data, "", "unattended", bool, False),
+        notify=_choice(_take(data, "", "notify", str, "auto"), "notify", NOTIFY),
+        stale_after=_duration(_take(data, "", "stale_after", str, "2h"), "stale_after"),
+        ssh_options=_ssh_options(_take(data, "", "ssh_options", str, ""), "ssh_options"),
+        machines=machines,
+        stow=stow,
+        repos=repos,
+        files=files,
+        tools=tools,
+        checks=checks,
+        approvals=tuple(_approve(t, w, names, checks) for t, w in _tables(data, "approve")),
+        leaves=tuple(_leave(t, w) for t, w in _tables(data, "leave")),
+    )
+
+
+def _machines(table: dict) -> tuple[Machine, ...]:
+    machines = []
+    for name, value in table.items():
+        where = _join("machines", name)
+        _alias(name, where)
+        if not isinstance(value, dict):
+            raise ConfigError(
+                f"{where}: must be a table, such as {{}} or {{ local = true }}"
+            )
+        _known_keys(value, where, ("local",))
+        machines.append(Machine(name, _take(value, where, "local", bool, False)))
+    if not machines:
+        raise ConfigError("machines: lists no machines")
+    local = [m.name for m in machines if m.local]
+    if len(local) > 1:
+        raise ConfigError(
+            f"machines: only the main machine is local = true, not {', '.join(local)}"
+        )
+    return tuple(machines)
+
+
+def _stow(value, names: tuple[str, ...]) -> Stow:
+    where = "stow"
+    if not isinstance(value, dict):
+        raise ConfigError(f"{where}: must be a table, written [stow]")
+    _known_keys(value, where, ("dir", "packages", "only", "scan_depth"))
+
+    packages = _take(value, where, "packages", (str, list), "all")
+    if isinstance(packages, str):
+        if packages != "all":
+            raise ConfigError(
+                f'stow.packages: must be "all" or a list of packages, not {packages!r}'
+            )
+    else:
+        packages = tuple(
+            _package(p, f"stow.packages[{i}]") for i, p in enumerate(packages, 1)
+        )
+
+    only = {}
+    for package, machines in _take(value, where, "only", dict, {}).items():
+        here = _join("stow.only", package)
+        _package(package, here)
+        if packages != "all" and package not in packages:
+            raise ConfigError(f"{here}: {package!r} is not in stow.packages")
+        only[package] = _machine_list(machines, here, names, empty_ok=True)
+
+    depth = _take(value, where, "scan_depth", int, 4)
+    if depth < 1:
+        raise ConfigError(f"stow.scan_depth: must be 1 or more, not {depth}")
+
+    return Stow(
+        dir=_path(_take(value, where, "dir", str), "stow.dir"),
+        packages=packages,
+        only=only,
+        scan_depth=depth,
+    )
+
+
+def _repo(table: dict, where: str, names: tuple[str, ...]) -> Repo:
+    _known_keys(table, where, ("path", "reference", "fetch"))
+    reference = _take(table, where, "reference", str, "upstream")
+    if reference != "upstream" and reference not in names:
+        raise ConfigError(
+            f'{where}.reference: must be "upstream" or a machine in [machines], '
+            f"not {reference!r}"
+        )
+    return Repo(
+        path=_path(_take(table, where, "path", str), f"{where}.path"),
+        reference=reference,
+        fetch=_take(table, where, "fetch", bool, False),
+    )
+
+
+def _file(table: dict, where: str, names: tuple[str, ...]) -> File:
+    _known_keys(table, where, ("path", "machines", "same"))
+    machines = _take(table, where, "machines", list, None)
+    return File(
+        path=_path(_take(table, where, "path", str), f"{where}.path"),
+        machines=names if machines is None
+        else _machine_list(machines, f"{where}.machines", names),
+        same=_take(table, where, "same", bool, True),
+    )
+
+
+def _tool(table: dict, where: str) -> Tool:
+    _known_keys(table, where, ("name", "command", "path", "version_file", "process"))
+    command = _take(table, where, "command", str, None)
+    path = _take(table, where, "path", str, None)
+    version_file = _take(table, where, "version_file", str, None)
+    process = _take(table, where, "process", str, None)
+    if command is None and path is None and process is None:
+        raise ConfigError(f"{where}: needs at least one of command, path, process")
+    if version_file is not None and path is None:
+        raise ConfigError(f"{where}.version_file: needs path, which it is inside")
+    for key, value in (("command", command), ("process", process),
+                       ("version_file", version_file)):
+        if value is not None:
+            _text(value, f"{where}.{key}")
+    return Tool(
+        name=_name(_take(table, where, "name", str), f"{where}.name"),
+        command=command,
+        path=None if path is None else _path(path, f"{where}.path"),
+        version_file=version_file,
+        process=process,
+    )
+
+
+def _check(table: dict, where: str, names: tuple[str, ...]) -> Check:
+    _known_keys(table, where, ("name", "run", "compare", "machines", "fix", "fix_class"))
+    run = _take(table, where, "run", str)
+    if not run.strip():
+        raise ConfigError(f"{where}.run: is empty")
+    fix = _take(table, where, "fix", str, None)
+    fix_class = _take(table, where, "fix_class", str, None)
+    if fix is not None and not fix.strip():
+        raise ConfigError(f"{where}.fix: is empty")
+    if fix is not None and fix_class is None:
+        raise ConfigError(
+            f"{where}.fix_class: is required with fix, one of {_or(FIX_CLASSES)}"
+        )
+    if fix is None and fix_class is not None:
+        raise ConfigError(f"{where}.fix_class: there is no fix to class")
+    if fix_class is not None:
+        _choice(fix_class, f"{where}.fix_class", FIX_CLASSES)
+    machines = _take(table, where, "machines", list, None)
+    return Check(
+        name=_name(_take(table, where, "name", str), f"{where}.name"),
+        run=run,
+        machines=names if machines is None
+        else _machine_list(machines, f"{where}.machines", names),
+        compare=_take(table, where, "compare", bool, False),
+        fix=fix,
+        fix_class=fix_class,
+    )
+
+
+def _approve(
+    table: dict, where: str, names: tuple[str, ...], checks: tuple[Check, ...]
+) -> Approve:
+    _known_keys(table, where, ("fix", "machines"))
+    kind = _take(table, where, "fix", str)
+    user_kinds = {f"user.{c.name}" for c in checks if c.fix is not None}
+    if kind not in FIX_KINDS and kind not in user_kinds:
+        raise ConfigError(
+            f"{where}.fix: {kind!r} is not a fix kind; built-in kinds are "
+            f"{', '.join(FIX_KINDS)}, and user.<name> for a [[check]] with a fix"
+        )
+    return Approve(
+        fix=kind,
+        machines=_machine_list(
+            _take(table, where, "machines", list), f"{where}.machines", names
+        ),
+    )
+
+
+def _leave(table: dict, where: str) -> Leave:
+    _known_keys(table, where, ("finding", "scope", "fingerprint", "note", "added"))
+    finding = _take(table, where, "finding", str)
+    parts = finding.split(":", 2)
+    if len(parts) != 3 or not all(parts) or _CONTROL.search(finding):
+        raise ConfigError(
+            f"{where}.finding: must be <check>:<machine>:<subject>, not {finding!r}"
+        )
+    scope = _choice(_take(table, where, "scope", str, "as-is"), f"{where}.scope",
+                    LEAVE_SCOPES)
+    fingerprint = _take(table, where, "fingerprint", str, None)
+    if scope == "as-is" and not fingerprint:
+        raise ConfigError(
+            f'{where}.fingerprint: is required with scope = "as-is", which covers '
+            "the difference only as it stands"
+        )
+    if scope == "always" and fingerprint is not None:
+        raise ConfigError(f'{where}.fingerprint: only goes with scope = "as-is"')
+    added = _take(table, where, "added", datetime.date, None)
+    if isinstance(added, datetime.datetime):
+        raise ConfigError(f"{where}.added: must be a date such as 2026-10-15")
+    return Leave(
+        finding=finding,
+        scope=scope,
+        fingerprint=fingerprint,
+        note=_take(table, where, "note", str, ""),
+        added=added,
+    )
+
+
+# Helpers. Each takes `where`, the full key path used in messages.
+
+
+def _join(where: str, key: str) -> str:
+    key = key if _BARE_KEY.fullmatch(key) else '"' + key.replace('"', '\\"') + '"'
+    return f"{where}.{key}" if where else key
+
+
+def _known_keys(table: dict, where: str, allowed) -> None:
+    for key in table:
+        if key not in allowed:
+            raise ConfigError(f"{_join(where, key)}: unknown key")
+
+
+def _kind(value) -> str:
+    if isinstance(value, bool):
+        return "true or false"
+    if isinstance(value, int):
+        return "a whole number"
+    if isinstance(value, float):
+        return "a number"
+    if isinstance(value, str):
+        return "a string"
+    if isinstance(value, list):
+        return "a list"
+    if isinstance(value, dict):
+        return "a table"
+    if isinstance(value, datetime.datetime):
+        return "a date and time"
+    if isinstance(value, datetime.date):
+        return "a date"
+    return "a time"
+
+
+_EXAMPLES = {
+    str: "a string",
+    bool: "true or false",
+    int: "a whole number",
+    list: "a list",
+    dict: "a table",
+    datetime.date: "a date",
+}
+
+
+def _take(table: dict, where: str, key: str, types, default=_REQUIRED):
+    """table[key] if it has one of `types`, else `default` when it is absent."""
+    here = _join(where, key)
+    if key not in table:
+        if default is _REQUIRED:
+            raise ConfigError(f"{here}: is required")
+        return default
+    value = table[key]
+    types = types if isinstance(types, tuple) else (types,)
+    if isinstance(value, bool) and bool not in types or not isinstance(value, types):
+        wanted = " or ".join(_EXAMPLES[t] for t in types)
+        raise ConfigError(f"{here}: must be {wanted}, not {_kind(value)}")
+    return value
+
+
+def _tables(data: dict, key: str) -> list[tuple[dict, str]]:
+    """An array of tables ([[key]]), each with its path for messages (1-based)."""
+    value = data.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(t, dict) for t in value):
+        raise ConfigError(f"{key}: must be tables, each written [[{key}]]")
+    return [(t, f"{key}[{i}]") for i, t in enumerate(value, 1)]
+
+
+def _unique(items, kind: str, attr: str) -> None:
+    seen = set()
+    for i, item in enumerate(items, 1):
+        value = getattr(item, attr)
+        if value in seen:
+            raise ConfigError(f"{kind}[{i}].{attr}: {value!r} is listed twice")
+        seen.add(value)
+
+
+def _choice(value: str, where: str, choices) -> str:
+    if value not in choices:
+        raise ConfigError(f"{where}: must be {_or(choices)}, not {value!r}")
+    return value
+
+
+def _or(choices) -> str:
+    quoted = [f'"{c}"' for c in choices]
+    return ", ".join(quoted[:-1]) + " or " + quoted[-1]
+
+
+def _text(value: str, where: str) -> str:
+    if not value or _CONTROL.search(value):
+        raise ConfigError(f"{where}: must be non-empty, on one line, not {value!r}")
+    return value
+
+
+def _alias(value: str, where: str) -> str:
+    if not _ALIAS.fullmatch(value):
+        raise ConfigError(
+            f"{where}: {value!r} is not an ssh alias (letters, digits, '.', '_' "
+            "and '-', starting with a letter or digit)"
+        )
+    return value
+
+
+def _name(value: str, where: str) -> str:
+    _text(value, where)
+    if ":" in value:
+        raise ConfigError(f"{where}: may not contain ':', which finding ids use")
+    return value
+
+
+def _package(value, where: str) -> str:
+    if not isinstance(value, str):
+        raise ConfigError(f"{where}: must be a string, not {_kind(value)}")
+    _text(value, where)
+    if "/" in value or value in (".", "..") or value.startswith("-"):
+        raise ConfigError(f"{where}: {value!r} is not a stow package name")
+    return value
+
+
+def _path(value: str, where: str) -> str:
+    _text(value, where)
+    if not (value == "~" or value.startswith(("~/", "/"))):
+        raise ConfigError(f"{where}: must start with ~/ or /, not {value!r}")
+    return value
+
+
+def _machine_list(value, where: str, names: tuple[str, ...], empty_ok=False):
+    if not isinstance(value, list):
+        raise ConfigError(f"{where}: must be a list of machines, not {_kind(value)}")
+    if not value and not empty_ok:
+        raise ConfigError(f"{where}: is empty")
+    for i, name in enumerate(value, 1):
+        if not isinstance(name, str):
+            raise ConfigError(f"{where}[{i}]: must be a string, not {_kind(name)}")
+        if name not in names:
+            raise ConfigError(f"{where}[{i}]: {name!r} is not in [machines]")
+    return tuple(value)
+
+
+def _duration(value: str, where: str) -> datetime.timedelta:
+    if not _DURATION.fullmatch(value):
+        raise ConfigError(
+            f'{where}: must be a duration such as "2h", "90m" or "1h30m", not {value!r}'
+        )
+    seconds = sum(int(n) * _SECONDS[u] for n, u in _DURATION_PART.findall(value))
+    if seconds == 0:
+        raise ConfigError(f"{where}: must be longer than zero")
+    return datetime.timedelta(seconds=seconds)
+
+
+def _ssh_options(value: str, where: str) -> tuple[str, ...]:
+    """Split ssh_options and refuse anything that is not an ssh option.
+
+    A bare word would become the ssh destination, and -A or ForwardAgent would
+    undo ForwardAgent=no (rule 3).
+    """
+    try:
+        words = shlex.split(value)
+    except ValueError as e:
+        raise ConfigError(f"{where}: {e}") from None
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if not word.startswith("-") or word in ("-", "--"):
+            raise ConfigError(f"{where}: {word!r} is not an ssh option")
+        for j, letter in enumerate(word[1:], 1):
+            if letter == "A":
+                raise ConfigError(
+                    f"{where}: -A is never allowed: Fleet doctor's calls do not "
+                    "forward the agent"
+                )
+            if letter in _SSH_FLAGS:
+                continue
+            if letter not in _SSH_WITH_ARG:
+                raise ConfigError(f"{where}: -{letter} is not an ssh option")
+            arg = word[j + 1:]
+            if not arg:
+                i += 1
+                if i == len(words):
+                    raise ConfigError(f"{where}: -{letter} needs a value")
+                arg = words[i]
+            if letter == "o" and re.split(r"[\s=]", arg.strip(), maxsplit=1)[0].lower() == "forwardagent":
+                raise ConfigError(
+                    f"{where}: ForwardAgent is never allowed: Fleet doctor sets "
+                    "ForwardAgent=no itself"
+                )
+            break
+        i += 1
+    return tuple(words)

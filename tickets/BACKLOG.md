@@ -14,6 +14,10 @@ Paths already ruled out are not here; they are under
 
 ## Later
 
+- **`ssh_options` on a viewer.** A viewer's config holds only `main` and
+  `main_command` (002), so the viewer's call to the main machine cannot take
+  extra options such as `-o IdentityAgent=none`. Decide in 018 whether a
+  viewer may set its own.
 - **Backups before destructive fixes.** Copy a file to
   `~/.local/state/fleetdoctor/backup/` on its machine before deleting or
   overwriting it. Not in the spec; worth deciding once destructive fixes

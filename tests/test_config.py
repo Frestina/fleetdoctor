@@ -1,0 +1,576 @@
+"""Config loading and validation (ticket 002)."""
+
+import datetime
+import os
+import shutil
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fleetdoctor import config
+from fleetdoctor.config import ConfigError
+
+ROOT = Path(__file__).resolve().parent.parent
+
+MACHINES = """
+[machines]
+anvil = { local = true }
+bench = {}
+crate = {}
+"""
+
+# The spec's config example, with fictional machines and paths.
+FULL = """
+mode = "auto"
+unattended = true
+notify = "both"
+stale_after = "90m"
+ssh_options = "-o IdentityAgent=none -p 2222"
+
+[machines]
+anvil = { local = true }
+bench = {}
+crate = {}
+
+[stow]
+dir = "~/dotfiles"
+packages = ["shell", "prompt"]
+only.prompt = ["bench"]
+scan_depth = 6
+
+[[repo]]
+path = "~/dotfiles"
+reference = "anvil"
+fetch = true
+
+[[file]]
+path = "~/.config/example/hosts"
+
+[[file]]
+path = "~/.config/example/monitors.conf"
+machines = ["crate"]
+same = false
+
+[[tool]]
+name = "watcher"
+command = "watcher"
+path = "~/.config/plugins/example.watcher"
+version_file = "VERSION"
+process = "watcher"
+
+[[tool]]
+name = "dropper"
+command = "dropper"
+
+[[check]]
+name = "editor version"
+run = "pacman -Q neovim | cut -d' ' -f2"
+compare = true
+
+[[check]]
+name = "no leftover build dirs"
+run = '''
+echo ok
+'''
+machines = ["anvil", "bench"]
+fix = 'rm -rf -- "$FD_SUBJECT"'
+fix_class = "destructive"
+
+[[approve]]
+fix = "stow.link"
+machines = ["bench"]
+
+[[approve]]
+fix = "user.no leftover build dirs"
+machines = ["anvil"]
+
+[[leave]]
+finding = "file:crate:~/.config/example/monitors.conf"
+scope = "as-is"
+fingerprint = "sha256:abc"
+note = "crate has its own monitor layout"
+added = 2026-10-15
+
+[[leave]]
+finding = "stow:*:prompt"
+scope = "always"
+"""
+
+
+class ConfigTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.path = self.dir / "config.toml"
+
+    def write(self, text, mode=0o600):
+        self.path.write_text(textwrap.dedent(text))
+        self.path.chmod(mode)
+        return self.path
+
+    def load(self, text):
+        return config.load(self.write(text))
+
+    def assertError(self, text, *parts):
+        with self.assertRaises(ConfigError) as caught:
+            self.load(text)
+        message = str(caught.exception)
+        self.assertNotIn("\n", message)
+        for part in parts:
+            self.assertIn(part, message)
+        return message
+
+
+class ShapeTest(ConfigTest):
+    def test_main_shape(self):
+        cfg = self.load(MACHINES)
+        self.assertFalse(cfg.is_viewer)
+        self.assertIsNone(cfg.main)
+        self.assertEqual(cfg.machine_names, ("anvil", "bench", "crate"))
+        self.assertEqual(
+            cfg.machines,
+            (
+                config.Machine("anvil", local=True),
+                config.Machine("bench", local=False),
+                config.Machine("crate", local=False),
+            ),
+        )
+        self.assertEqual(cfg.path, self.path)
+
+    def test_viewer_shape(self):
+        cfg = self.load('main = "anvil"\n')
+        self.assertTrue(cfg.is_viewer)
+        self.assertEqual(cfg.main, "anvil")
+        self.assertEqual(cfg.main_command, "~/.local/bin/fleetdoctor")
+        self.assertEqual(cfg.machines, ())
+
+    def test_viewer_with_main_command(self):
+        cfg = self.load('main = "anvil"\nmain_command = "~/src/fleetdoctor/bin/fleetdoctor"\n')
+        self.assertEqual(cfg.main_command, "~/src/fleetdoctor/bin/fleetdoctor")
+
+    def test_both_shapes_is_an_error(self):
+        self.assertError('main = "anvil"\n' + MACHINES, "both [machines]", "main =")
+
+    def test_neither_shape_is_an_error(self):
+        self.assertError('mode = "manual"\n', "neither [machines] nor main =")
+
+    def test_empty_file_is_an_error(self):
+        self.assertError("", "neither")
+
+    def test_main_machine_key_in_a_viewer_config(self):
+        self.assertError('main = "anvil"\nmode = "auto"\n', "mode:", "viewer")
+
+    def test_main_command_in_a_main_config(self):
+        self.assertError('main_command = "~/x"\n' + MACHINES, "main_command:")
+
+    def test_toml_syntax_error(self):
+        self.assertError("[machines\n", str(self.path))
+
+    def test_full_example(self):
+        cfg = self.load(FULL)
+        self.assertEqual(cfg.mode, "auto")
+        self.assertTrue(cfg.unattended)
+        self.assertEqual(cfg.notify, "both")
+        self.assertEqual(cfg.stale_after, datetime.timedelta(minutes=90))
+        self.assertEqual(cfg.ssh_options, ("-o", "IdentityAgent=none", "-p", "2222"))
+        self.assertEqual(
+            cfg.stow,
+            config.Stow(
+                dir="~/dotfiles",
+                packages=("shell", "prompt"),
+                only={"prompt": ("bench",)},
+                scan_depth=6,
+            ),
+        )
+        self.assertEqual(cfg.repos, (config.Repo("~/dotfiles", "anvil", True),))
+        self.assertEqual(
+            cfg.files[1],
+            config.File("~/.config/example/monitors.conf", ("crate",), same=False),
+        )
+        self.assertEqual(
+            cfg.tools[0],
+            config.Tool(
+                "watcher", "watcher", "~/.config/plugins/example.watcher",
+                "VERSION", "watcher",
+            ),
+        )
+        self.assertEqual(cfg.checks[1].machines, ("anvil", "bench"))
+        self.assertEqual(cfg.checks[1].fix_class, "destructive")
+        self.assertEqual(
+            cfg.approvals[1],
+            config.Approve("user.no leftover build dirs", ("anvil",)),
+        )
+        self.assertEqual(
+            cfg.leaves[0],
+            config.Leave(
+                "file:crate:~/.config/example/monitors.conf", "as-is", "sha256:abc",
+                "crate has its own monitor layout", datetime.date(2026, 10, 15),
+            ),
+        )
+
+
+class DefaultsTest(ConfigTest):
+    def test_top_level_defaults(self):
+        cfg = self.load(MACHINES)
+        self.assertEqual(cfg.mode, "manual")
+        self.assertFalse(cfg.unattended)
+        self.assertEqual(cfg.notify, "auto")
+        self.assertEqual(cfg.stale_after, datetime.timedelta(hours=2))
+        self.assertEqual(cfg.ssh_options, ())
+        self.assertIsNone(cfg.stow)
+        for rules in (cfg.repos, cfg.files, cfg.tools, cfg.checks, cfg.approvals,
+                      cfg.leaves):
+            self.assertEqual(rules, ())
+
+    def test_machine_defaults_to_not_local(self):
+        cfg = self.load("[machines]\nbench = {}\n")
+        self.assertEqual(cfg.machines, (config.Machine("bench", local=False),))
+
+    def test_stow_defaults(self):
+        cfg = self.load(MACHINES + '[stow]\ndir = "~/dotfiles"\n')
+        self.assertEqual(
+            cfg.stow,
+            config.Stow(dir="~/dotfiles", packages="all", only={}, scan_depth=4),
+        )
+
+    def test_rule_defaults(self):
+        cfg = self.load(MACHINES + """
+            [[repo]]
+            path = "~/dotfiles"
+            [[file]]
+            path = "~/.config/example/hosts"
+            [[tool]]
+            name = "dropper"
+            command = "dropper"
+            [[check]]
+            name = "kernel"
+            run = "uname -r"
+            [[leave]]
+            finding = "stow:*:prompt"
+            fingerprint = "sha256:abc"
+            """)
+        self.assertEqual(cfg.repos, (config.Repo("~/dotfiles", "upstream", False),))
+        self.assertEqual(
+            cfg.files,
+            (config.File("~/.config/example/hosts", ("anvil", "bench", "crate"), True),),
+        )
+        self.assertEqual(
+            cfg.tools, (config.Tool("dropper", "dropper", None, None, None),)
+        )
+        self.assertEqual(
+            cfg.checks,
+            (config.Check("kernel", "uname -r", ("anvil", "bench", "crate"),
+                          compare=False, fix=None, fix_class=None),),
+        )
+        self.assertEqual(
+            cfg.leaves,
+            (config.Leave("stow:*:prompt", "as-is", "sha256:abc", "", None),),
+        )
+
+    def test_viewer_defaults(self):
+        cfg = self.load('main = "anvil"\n')
+        self.assertEqual(cfg.mode, "manual")
+        self.assertFalse(cfg.unattended)
+        self.assertEqual(cfg.stale_after, datetime.timedelta(hours=2))
+
+    def test_paths_stay_as_written(self):
+        cfg = self.load(MACHINES + '[stow]\ndir = "~/dotfiles"\n')
+        self.assertEqual(cfg.stow.dir, "~/dotfiles")
+
+
+class TypeTest(ConfigTest):
+    def test_bad_types(self):
+        cases = [
+            ('mode = 1\n' + MACHINES, "mode: must be a string, not a whole number"),
+            ('unattended = "yes"\n' + MACHINES,
+             "unattended: must be true or false, not a string"),
+            ('stale_after = 2\n' + MACHINES, "stale_after: must be a string"),
+            ('ssh_options = ["-4"]\n' + MACHINES, "ssh_options: must be a string"),
+            ("machines = []\n", "machines: must be a table, not a list"),
+            ('[machines]\nbench = { local = "true" }\n',
+             "machines.bench.local: must be true or false, not a string"),
+            ("[machines]\nbench = 1\n", "machines.bench: must be a table"),
+            (MACHINES + '[stow]\ndir = "~/d"\nscan_depth = true\n',
+             "stow.scan_depth: must be a whole number, not true or false"),
+            (MACHINES + '[stow]\ndir = "~/d"\nscan_depth = 4.5\n',
+             "stow.scan_depth: must be a whole number, not a number"),
+            (MACHINES + '[stow]\ndir = "~/d"\npackages = 3\n',
+             "stow.packages: must be a string or a list"),
+            (MACHINES + '[stow]\ndir = "~/d"\npackages = ["a", 2]\n',
+             "stow.packages[2]: must be a string"),
+            (MACHINES + '[stow]\ndir = "~/d"\nonly.prompt = "bench"\n',
+             "stow.only.prompt: must be a list of machines, not a string"),
+            (MACHINES + '[[file]]\npath = "~/f"\nmachines = "bench"\n',
+             "file[1].machines: must be a list, not a string"),
+            (MACHINES + '[[file]]\npath = "~/f"\nmachines = [1]\n',
+             "file[1].machines[1]: must be a string, not a whole number"),
+            (MACHINES + '[[repo]]\npath = "~/d"\nfetch = "no"\n',
+             "repo[1].fetch: must be true or false"),
+            (MACHINES + '[[check]]\nname = "x"\nrun = "true"\ncompare = 1\n',
+             "check[1].compare: must be true or false, not a whole number"),
+            (MACHINES + '[[leave]]\nfinding = "a:b:c"\nscope = "always"\n'
+             'added = "2026-10-15"\n',
+             "leave[1].added: must be a date, not a string"),
+            (MACHINES + '[[leave]]\nfinding = "a:b:c"\nscope = "always"\n'
+             "added = 2026-10-15T10:00:00\n",
+             "leave[1].added: must be a date such as"),
+            (MACHINES + '[stow]\ndir = "~/d"\n[stow.x]\n', "stow.x: unknown key"),
+            (MACHINES + '[repo]\npath = "~/d"\n', "repo: must be tables, each written [[repo]]"),
+            (MACHINES + 'stow = "~/d"\n', "stow: must be a table"),
+            ('main = 1\n', "main: must be a string"),
+        ]
+        for text, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertError(text, expected, str(self.path))
+
+    def test_bad_values(self):
+        cases = [
+            ('mode = "sometimes"\n' + MACHINES, 'mode: must be "manual" or "auto"'),
+            ('notify = "email"\n' + MACHINES, "notify: must be"),
+            ("[machines]\n", "machines: lists no machines"),
+            ("[machines]\na = { local = true }\nb = { local = true }\n",
+             "only the main machine is local = true, not a, b"),
+            ('[machines]\n"-oProxyCommand=x" = {}\n',
+             'machines."-oProxyCommand=x": \'-oProxyCommand=x\' is not an ssh alias'),
+            ('[machines]\n"a:b" = {}\n', "is not an ssh alias"),
+            ('main = "a b"\n', "main: 'a b' is not an ssh alias"),
+            ('main = "anvil"\nmain_command = "fleetdoctor"\n',
+             "main_command: must start with ~/ or /"),
+            (MACHINES + '[stow]\npackages = "all"\n', "stow.dir: is required"),
+            (MACHINES + '[stow]\ndir = "dotfiles"\n', "stow.dir: must start with ~/ or /"),
+            (MACHINES + '[stow]\ndir = "~/d"\npackages = "some"\n',
+             'stow.packages: must be "all" or a list'),
+            (MACHINES + '[stow]\ndir = "~/d"\npackages = ["../x"]\n',
+             "stow.packages[1]: '../x' is not a stow package name"),
+            (MACHINES + '[stow]\ndir = "~/d"\npackages = ["a"]\nonly.b = ["bench"]\n',
+             "stow.only.b: 'b' is not in stow.packages"),
+            (MACHINES + '[stow]\ndir = "~/d"\nonly.prompt = ["nowhere"]\n',
+             "stow.only.prompt[1]: 'nowhere' is not in [machines]"),
+            (MACHINES + '[stow]\ndir = "~/d"\nscan_depth = 0\n',
+             "stow.scan_depth: must be 1 or more"),
+            (MACHINES + "[[repo]]\nfetch = true\n", "repo[1].path: is required"),
+            (MACHINES + '[[repo]]\npath = "~/d"\nreference = "nowhere"\n',
+             'repo[1].reference: must be "upstream" or a machine'),
+            (MACHINES + '[[repo]]\npath = "~/d"\n[[repo]]\npath = "~/d"\n',
+             "repo[2].path: '~/d' is listed twice"),
+            (MACHINES + '[[file]]\npath = "~/f"\nmachines = []\n',
+             "file[1].machines: is empty"),
+            (MACHINES + '[[file]]\npath = "~/f\\nx"\n', "file[1].path: must be non-empty, on one line"),
+            (MACHINES + '[[tool]]\nname = "t"\n',
+             "tool[1]: needs at least one of command, path, process"),
+            (MACHINES + '[[tool]]\nname = "t"\ncommand = "t"\nversion_file = "V"\n',
+             "tool[1].version_file: needs path"),
+            (MACHINES + '[[tool]]\nname = "a:b"\ncommand = "t"\n',
+             "tool[1].name: may not contain ':'"),
+            (MACHINES + '[[check]]\nname = "x"\nrun = "  "\n', "check[1].run: is empty"),
+            (MACHINES + '[[check]]\nname = "x"\nrun = "true"\nfix = "rm x"\n',
+             "check[1].fix_class: is required with fix"),
+            (MACHINES + '[[check]]\nname = "x"\nrun = "true"\nfix_class = "normal"\n',
+             "check[1].fix_class: there is no fix to class"),
+            (MACHINES + '[[check]]\nname = "x"\nrun = "true"\nfix = "rm x"\n'
+             'fix_class = "safe"\n', "check[1].fix_class: must be"),
+            (MACHINES + '[[check]]\nname = "x"\nrun = "true"\n'
+             '[[check]]\nname = "x"\nrun = "false"\n', "check[2].name: 'x' is listed twice"),
+            (MACHINES + '[[approve]]\nfix = "stow.lnik"\nmachines = ["bench"]\n',
+             "approve[1].fix: 'stow.lnik' is not a fix kind"),
+            (MACHINES + '[[check]]\nname = "x"\nrun = "true"\n'
+             '[[approve]]\nfix = "user.x"\nmachines = ["bench"]\n',
+             "approve[1].fix: 'user.x' is not a fix kind"),
+            (MACHINES + '[[approve]]\nfix = "stow.link"\n',
+             "approve[1].machines: is required"),
+            (MACHINES + '[[approve]]\nfix = "stow.link"\nmachines = ["nowhere"]\n',
+             "approve[1].machines[1]: 'nowhere' is not in [machines]"),
+            (MACHINES + '[[leave]]\nfinding = "stow-prompt"\nscope = "always"\n',
+             "leave[1].finding: must be <check>:<machine>:<subject>"),
+            (MACHINES + '[[leave]]\nfinding = "a:b:c"\nscope = "forever"\n',
+             'leave[1].scope: must be "as-is" or "always"'),
+            (MACHINES + '[[leave]]\nfinding = "a:b:c"\n',
+             'leave[1].fingerprint: is required with scope = "as-is"'),
+            (MACHINES + '[[leave]]\nfinding = "a:b:c"\nscope = "always"\n'
+             'fingerprint = "sha256:abc"\n',
+             'leave[1].fingerprint: only goes with scope = "as-is"'),
+        ]
+        for text, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertError(text, expected)
+
+    def test_finding_subject_may_contain_colons(self):
+        cfg = self.load(MACHINES + '[[leave]]\nfinding = "user.x:bench:a:b"\n'
+                        'scope = "always"\n')
+        self.assertEqual(cfg.leaves[0].finding, "user.x:bench:a:b")
+
+    def test_machine_alias_with_dots(self):
+        cfg = self.load('[machines]\n"box.example" = {}\n')
+        self.assertEqual(cfg.machine_names, ("box.example",))
+
+
+class UnknownKeyTest(ConfigTest):
+    def test_unknown_keys_name_their_full_path(self):
+        cases = [
+            ('mdoe = "auto"\n' + MACHINES, "mdoe: unknown key"),
+            (MACHINES + '[stow]\ndir = "~/d"\nonyl.prompt = ["bench"]\n',
+             "stow.onyl: unknown key"),
+            ('[machines]\nbench = { lcoal = true }\n', "machines.bench.lcoal: unknown key"),
+            ('[machines]\n"box.example" = { lcoal = true }\n',
+             'machines."box.example".lcoal: unknown key'),
+            (MACHINES + '[[repo]]\npath = "~/d"\n[[repo]]\npath = "~/e"\nfech = true\n',
+             "repo[2].fech: unknown key"),
+            (MACHINES + '[[file]]\npath = "~/f"\nsmae = false\n', "file[1].smae: unknown key"),
+            (MACHINES + '[[tool]]\nname = "t"\ncommand = "t"\nproces = "t"\n',
+             "tool[1].proces: unknown key"),
+            (MACHINES + '[[check]]\nname = "x"\nrun = "true"\ncomapre = true\n',
+             "check[1].comapre: unknown key"),
+            (MACHINES + '[[approve]]\nfix = "stow.link"\nmachines = ["bench"]\nall = true\n',
+             "approve[1].all: unknown key"),
+            (MACHINES + '[[leave]]\nfinding = "a:b:c"\nscope = "always"\nnotes = ""\n',
+             "leave[1].notes: unknown key"),
+            ('main = "anvil"\nmain_comand = "~/x"\n', "main_comand: unknown key"),
+        ]
+        for text, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertError(text, expected)
+
+
+class DurationTest(ConfigTest):
+    def test_good_durations(self):
+        cases = {
+            "2h": datetime.timedelta(hours=2),
+            "90m": datetime.timedelta(minutes=90),
+            "1h30m": datetime.timedelta(minutes=90),
+            "45s": datetime.timedelta(seconds=45),
+            "1d": datetime.timedelta(days=1),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                cfg = self.load(f'stale_after = "{text}"\n' + MACHINES)
+                self.assertEqual(cfg.stale_after, expected)
+
+    def test_bad_durations(self):
+        for text in ("2 hours", "2", "h", "", "-1h", "1.5h", "2H", "2h "):
+            with self.subTest(text=text):
+                self.assertError(f'stale_after = "{text}"\n' + MACHINES,
+                                 "stale_after: must be a duration such as")
+
+    def test_zero_duration(self):
+        self.assertError('stale_after = "0h"\n' + MACHINES,
+                         "stale_after: must be longer than zero")
+
+
+class SshOptionsTest(ConfigTest):
+    def options(self, text):
+        return self.load(f"ssh_options = {text!r}\n" + MACHINES).ssh_options
+
+    def test_split_like_a_shell(self):
+        self.assertEqual(
+            self.options("-o 'IdentityAgent none' -4 -i ~/.ssh/k -oConnectTimeout=9"),
+            ("-o", "IdentityAgent none", "-4", "-i", "~/.ssh/k", "-oConnectTimeout=9"),
+        )
+
+    def test_refused(self):
+        cases = [
+            ("-A", "-A is never allowed"),
+            ("-4A", "-A is never allowed"),
+            ("-o ForwardAgent=yes", "ForwardAgent is never allowed"),
+            ("-oforwardagent yes", "ForwardAgent is never allowed"),
+            ("-o 'ForwardAgent yes'", "ForwardAgent is never allowed"),
+            ("evil.example", "'evil.example' is not an ssh option"),
+            ("-o IdentityAgent=none other", "'other' is not an ssh option"),
+            ("--", "'--' is not an ssh option"),
+            ("-Z", "-Z is not an ssh option"),
+            ("-o", "-o needs a value"),
+            ("-o 'unclosed", "ssh_options: No closing quotation"),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertError(f"ssh_options = {text!r}\n" + MACHINES,
+                                 "ssh_options: ", expected)
+
+
+class FileTest(ConfigTest):
+    def test_missing_file_points_at_init(self):
+        missing = self.dir / "nowhere" / "config.toml"
+        with self.assertRaises(ConfigError) as caught:
+            config.load(missing)
+        self.assertEqual(
+            str(caught.exception),
+            f"no config at {missing}; run fleetdoctor init to make one",
+        )
+
+    def test_group_writable_is_refused(self):
+        self.write(MACHINES, mode=0o620)
+        with self.assertRaises(ConfigError) as caught:
+            config.load(self.path)
+        message = str(caught.exception)
+        self.assertIn("refusing to run", message)
+        self.assertIn("writable by group or others (mode 620)", message)
+        self.assertIn("holds code that runs on every machine", message)
+        self.assertIn(f"chmod go-w {self.path}", message)
+
+    def test_other_writable_is_refused(self):
+        self.write(MACHINES, mode=0o602)
+        with self.assertRaisesRegex(ConfigError, "writable by group or others"):
+            config.load(self.path)
+
+    def test_readable_by_others_is_fine(self):
+        self.write(MACHINES, mode=0o644)
+        self.assertEqual(config.load(self.path).machine_names, ("anvil", "bench", "crate"))
+
+    def test_not_owned_by_the_user_is_refused(self):
+        self.write(MACHINES)
+        with mock.patch("os.getuid", return_value=os.getuid() + 1):
+            with self.assertRaisesRegex(ConfigError, "refusing to run: .* is owned by uid"):
+                config.load(self.path)
+
+    def test_safety_is_checked_on_the_link_target(self):
+        target = self.write(MACHINES, mode=0o664)
+        link = self.dir / "linked.toml"
+        link.symlink_to(target)
+        with self.assertRaisesRegex(ConfigError, "writable by group or others"):
+            config.load(link)
+
+    def test_a_directory_is_refused(self):
+        with self.assertRaises(ConfigError):
+            config.load(self.dir)
+
+
+class PathTest(unittest.TestCase):
+    def test_xdg_config_home(self):
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/srv/conf"}):
+            self.assertEqual(config.config_path(),
+                             Path("/srv/conf/fleetdoctor/config.toml"))
+
+    def test_falls_back_to_dot_config(self):
+        for xdg in ("", "relative/conf"):
+            with self.subTest(xdg=xdg):
+                with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": xdg,
+                                                  "HOME": "/home/someone"}):
+                    self.assertEqual(
+                        config.config_path(),
+                        Path("/home/someone/.config/fleetdoctor/config.toml"),
+                    )
+
+    def test_load_reads_the_default_path(self):
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home)
+        path = home / "fleetdoctor" / "config.toml"
+        path.parent.mkdir()
+        path.write_text('main = "anvil"\n')
+        path.chmod(0o600)
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(home)}):
+            self.assertEqual(config.load().main, "anvil")
+
+
+class OnlyReaderTest(unittest.TestCase):
+    def test_nothing_else_imports_tomllib(self):
+        readers = [
+            p.relative_to(ROOT).as_posix()
+            for p in sorted((ROOT / "fleetdoctor").rglob("*.py"))
+            if "tomllib" in p.read_text()
+        ]
+        self.assertEqual(readers, ["fleetdoctor/config.py"])
+
+
+if __name__ == "__main__":
+    unittest.main()

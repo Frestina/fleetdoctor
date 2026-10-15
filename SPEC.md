@@ -132,7 +132,8 @@ ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o ForwardAgent=no [ssh_options] -- 
 - `nice` keeps a check from competing with the user's processes (rule 3).
 - `ssh_options` is a config setting for extra options, for example
   `-o IdentityAgent=none` to keep a password manager's agent from asking for
-  approval on every hourly call.
+  approval on every hourly call. It may hold only ssh options: a config with
+  `-A`, a `ForwardAgent` option or a bare word there is refused.
 
 This is the pattern Fleetwatch already uses to collect, and the code may follow
 it closely.
@@ -282,7 +283,8 @@ fix_class = "destructive"   # normal | destructive | needs_key
 ```
 
 The fix runs on the same machine with the finding's subject in `$FD_SUBJECT`.
-A user check's fix kind is `user.<name>`.
+A user check's fix kind is `user.<name>`. `fix_class` is required with `fix`,
+so a fix is never classed by default.
 
 ## Findings
 

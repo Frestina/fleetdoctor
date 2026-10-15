@@ -46,7 +46,7 @@ other code reads TOML or guesses a default.
 
 ## Done when
 
-- [ ] Tests cover: both shapes, both-or-neither error, every default, a
+- [x] Tests cover: both shapes, both-or-neither error, every default, a
       bad type, an unknown key, a bad duration, group-writable refusal,
       missing file message.
-- [ ] Loading returns one object; nothing outside this module imports `tomllib`.
+- [x] Loading returns one object; nothing outside this module imports `tomllib`.
