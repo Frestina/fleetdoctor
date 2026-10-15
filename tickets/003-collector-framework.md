@@ -33,6 +33,10 @@ is enforced for every check at once.
   - others: exactly `ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o
     ForwardAgent=no [ssh_options] -- <alias> nice -n 10 bash -s`
   - all machines in parallel; 60 s deadline for the whole call
+- Config (002's `_ssh_options`): also refuse options that stop the remote
+  command from running or replace it: `-N`, `-n`, `-f`, `-G`, `-V`, `-W`,
+  `-s`, `-O` and `-Q`. With these the call comes back with no frames, so every
+  check would read unknown, "cut off", and point the user the wrong way.
 - Parse into facts per check, or unknown: cut off (no `@@end`), non-zero `rc`
   or timeout (with last stderr line), printed nothing, tool missing.
 - A machine with no frames at all and ssh exit 255 is unreachable, with the
@@ -55,6 +59,8 @@ is enforced for every check at once.
 - [ ] Tests for each unknown reason: cut off, non-zero exit, timeout, empty,
       `fd_need` on a missing tool.
 - [ ] An unreachable machine reports the ssh error and no facts.
+- [ ] `ssh_options` holding any of `-N`, `-n`, `-f`, `-G`, `-V`, `-W`, `-s`,
+      `-O` or `-Q` is refused with a message naming the option.
 - [ ] Output that tries to set `label`, `alias` or a frame for another machine
       changes nothing.
 - [ ] All checks for one machine use exactly one ssh invocation (asserted via

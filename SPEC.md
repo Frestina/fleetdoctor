@@ -134,9 +134,10 @@ ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o ForwardAgent=no [ssh_options] -- 
 - `ssh_options` is a config setting for extra options, for example
   `-o IdentityAgent=none` to keep a password manager's agent from asking for
   approval on every hourly call. It may hold only ssh options: a config with
-  `-A`, a `ForwardAgent` option or a bare word there is refused. A viewer has
-  its own `ssh_options`, under the same rules, for its call to the main
-  machine: that call uses the viewer's agent, and on a viewer such as xps
+  `-A`, a `ForwardAgent` option, a bare word, or an option that stops the
+  remote command from running (such as `-N`, `-n` or `-f`) is refused. A
+  viewer has its own `ssh_options`, under the same rules, for its call to the
+  main machine: that call uses the viewer's agent, and on a viewer such as xps
   Fleetwatch makes it on every refresh.
 
 This is the pattern Fleetwatch already uses to collect, and the code may follow
