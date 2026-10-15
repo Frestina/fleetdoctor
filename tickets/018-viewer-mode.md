@@ -20,10 +20,12 @@ machine, which does the work.
 
 ## Scope
 
-- Viewer config: `main` alias and `main_command` (default
-  `~/.local/bin/fleetdoctor`).
-- Every command is passed to the main machine with the check ssh options and
-  arguments quoted. Output and exit code come back unchanged.
+- Viewer config: `main` alias, `main_command` (default
+  `~/.local/bin/fleetdoctor`) and `ssh_options`, validated by the same rules
+  as the main machine's (002 refuses it in a viewer's config today).
+- Every command is passed to the main machine with the check ssh options, the
+  viewer's `ssh_options` and arguments quoted. Output and exit code come back
+  unchanged.
 - Commands that ask (destructive `fix`, `edit`) use `ssh -t`.
 - Main machine unreachable: say so, with its error, and exit non-zero. Never
   show old results as current.
@@ -36,6 +38,8 @@ machine, which does the work.
 ## Done when
 
 - [ ] Argument quoting through the pass-through survives spaces and quotes.
+- [ ] The viewer's `ssh_options` appear in the call to the main machine, and
+      `-A` or `ForwardAgent` there is refused as on the main machine.
 - [ ] Main unreachable: non-zero exit, no results shown as current.
 - [ ] Main off for three hours: the viewer shows "hasn't run since <time>".
       (Scenario 8.)

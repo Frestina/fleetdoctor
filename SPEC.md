@@ -104,8 +104,9 @@ them.
   results. Viewers ask it for them. Fixes approved on a viewer are carried out
   by the main machine.
 - **The same command runs everywhere.** `fleetdoctor` on the main machine has
-  the full config. On a viewer its config holds only `main = "<ssh alias>"`,
-  and every command is passed through to the main machine over one ssh call.
+  the full config. On a viewer its config names the main machine
+  (`main = "<ssh alias>"`) and holds little else, and every command is passed
+  through to the main machine over one ssh call.
 - **Far side reports facts, main machine judges.** The bash that runs on a
   checked machine collects facts and prints them. All comparison and judgement
   happens on the main machine in Python. Fields that identify a machine always
@@ -133,7 +134,10 @@ ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o ForwardAgent=no [ssh_options] -- 
 - `ssh_options` is a config setting for extra options, for example
   `-o IdentityAgent=none` to keep a password manager's agent from asking for
   approval on every hourly call. It may hold only ssh options: a config with
-  `-A`, a `ForwardAgent` option or a bare word there is refused.
+  `-A`, a `ForwardAgent` option or a bare word there is refused. A viewer has
+  its own `ssh_options`, under the same rules, for its call to the main
+  machine: that call uses the viewer's agent, and on a viewer such as xps
+  Fleetwatch makes it on every refresh.
 
 This is the pattern Fleetwatch already uses to collect, and the code may follow
 it closely.
@@ -166,8 +170,9 @@ On the main machine:
   machine, which fix kind, which subject, from which viewer, and the outcome.
 
 On a viewer: `~/.config/fleetdoctor/config.toml` holding `main = "<alias>"`,
-and nothing else that matters. `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` are
-honoured.
+and optionally `main_command` (see Command) and `ssh_options` (see The ssh
+call). Nothing else that matters lives there. `$XDG_CONFIG_HOME` and
+`$XDG_STATE_HOME` are honoured.
 
 ## Checks
 
@@ -262,6 +267,9 @@ compare = true
 ```
 
 Empty output, a non-zero exit or a timeout is unknown.
+
+Either form may set `machines = [...]` to run only on those machines. By
+default a user check runs on every machine in the list.
 
 **Report form:** it judges on the machine itself and prints either `ok` or one
 line per finding, `finding<TAB><subject><TAB><message>`. Printing nothing is
@@ -481,7 +489,9 @@ starting config for the user to read and accept. Proposing changes nothing.
    separately.
 
 `init` on a viewer only asks which machine is the main one and checks that it
-answers.
+answers. If it does not, `init` shows the ssh error and lets the user give
+`ssh_options` and try again; options that worked are kept in the viewer's
+config.
 
 Prompts are plain terminal prompts, so `init` works on machines without
 Omarchy or `gum`.
@@ -506,11 +516,12 @@ Omarchy or `gum`.
 | `--json` | Machine-readable output for any of the above that prints results. |
 
 On a viewer every command is passed to the main machine over ssh with the
-same options as checks. Commands that ask (`fix` on a destructive finding,
-`edit`, `init` on the main machine) use `ssh -t`, so the question appears in
-the user's terminal. The path to `fleetdoctor` on the main machine is a
-config setting (default `~/.local/bin/fleetdoctor`), since `~/.local/bin` is
-often not on the `PATH` of a non-interactive ssh shell.
+same fixed options as checks, plus the viewer's own `ssh_options`. Commands
+that ask (`fix` on a destructive finding, `edit`, `init` on the main machine)
+use `ssh -t`, so the question appears in the user's terminal. The path to
+`fleetdoctor` on the main machine is a config setting, `main_command`
+(default `~/.local/bin/fleetdoctor`), since `~/.local/bin` is often not on
+the `PATH` of a non-interactive ssh shell.
 
 ### JSON
 
