@@ -37,6 +37,9 @@ FIX_KINDS = (
 # ssh options that take an argument, and those that do not (OpenSSH getopt).
 _SSH_WITH_ARG = set("bceilmopBDEFIJLOPQRSwW")
 _SSH_FLAGS = set("1246afgknqstvxACGKMNTVXYy")
+# Options that stop the remote command from running or replace it. The call
+# would come back with no frames, so every check would read "cut off".
+_SSH_NO_COMMAND = set("NnfGVWsOQ")
 
 # An ssh alias. No ":" or "*", which finding ids use.
 _ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -617,8 +620,9 @@ def _duration(value: str, where: str) -> datetime.timedelta:
 def _ssh_options(value: str, where: str) -> tuple[str, ...]:
     """Split ssh_options and refuse anything that is not an ssh option.
 
-    A bare word would become the ssh destination, and -A or ForwardAgent would
-    undo ForwardAgent=no (rule 3).
+    A bare word would become the ssh destination, -A or ForwardAgent would
+    undo ForwardAgent=no (rule 3), and options such as -N would keep the
+    checks from running.
     """
     try:
         words = shlex.split(value)
@@ -634,6 +638,11 @@ def _ssh_options(value: str, where: str) -> tuple[str, ...]:
                 raise ConfigError(
                     f"{where}: -A is never allowed: Fleet doctor's calls do not "
                     "forward the agent"
+                )
+            if letter in _SSH_NO_COMMAND:
+                raise ConfigError(
+                    f"{where}: -{letter} is never allowed: with it ssh does not "
+                    "run the checks"
                 )
             if letter in _SSH_FLAGS:
                 continue

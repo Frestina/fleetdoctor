@@ -1,0 +1,104 @@
+"""A fake fleet for tests: no ssh, no second machine (ticket 003).
+
+FakeFleet gives every machine a throwaway fixture home and puts tests/bin/ssh
+first on the PATH. That fake ssh records each call and runs the remote command
+here, with HOME set to the machine's fixture home. The local machine runs with
+HOME set to its own fixture home in the same way. A machine whose home is
+removed with unreachable() answers like a machine that is off.
+
+    class MyTest(FleetTest):
+        def test_something(self):
+            self.fleet.write("bench", ".config/x/hosts", "a\\n")
+            facts = collect.collect_all(self.fleet.machines, checks)
+            self.assertEqual(len(self.fleet.calls("bench")), 1)
+"""
+
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fleetdoctor.config import Machine
+
+BIN = Path(__file__).resolve().parent / "bin"
+
+
+class FakeFleet:
+    def __init__(self, names=("anvil", "bench", "crate"), local="anvil"):
+        self.root = Path(tempfile.mkdtemp(prefix="fleetdoctor-test-"))
+        (self.root / "calls").mkdir()
+        self.machines = tuple(Machine(n, local=n == local) for n in names)
+        for name in names:
+            self.home(name).mkdir(parents=True)
+        env = {
+            "PATH": f"{BIN}{os.pathsep}{os.environ.get('PATH', '')}",
+            "FD_FAKE_FLEET": str(self.root),
+        }
+        if local is not None:
+            env["HOME"] = str(self.home(local))
+        self._env = mock.patch.dict(os.environ, env)
+
+    def __enter__(self):
+        self._env.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._env.stop()
+        shutil.rmtree(self.root)
+
+    def machine(self, name: str) -> Machine:
+        return next(m for m in self.machines if m.name == name)
+
+    def home(self, name: str) -> Path:
+        return self.root / "homes" / name
+
+    def unreachable(self, name: str) -> None:
+        shutil.rmtree(self.home(name))
+
+    def path(self, name: str, rel: str) -> Path:
+        """A path in a machine's home. rel is relative, as "~/" would be."""
+        if os.path.isabs(rel) or ".." in Path(rel).parts:
+            raise ValueError(f"fixture paths stay inside the home: {rel!r}")
+        return self.home(name) / rel
+
+    def write(self, name: str, rel: str, text: str = "", mode: int | None = None) -> Path:
+        path = self.path(name, rel)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        if mode is not None:
+            path.chmod(mode)
+        return path
+
+    def mkdir(self, name: str, rel: str) -> Path:
+        path = self.path(name, rel)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def link(self, name: str, rel: str, target: str | os.PathLike) -> Path:
+        """A symlink at rel pointing at target, written exactly as given."""
+        path = self.path(name, rel)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(target)
+        return path
+
+    def calls(self, alias: str | None = None) -> list[list[str]]:
+        """The arguments of each fake ssh call, for one alias or all."""
+        calls = []
+        for f in sorted((self.root / "calls").iterdir()):
+            args = f.read_bytes().decode().split("\0")[:-1]
+            if alias is None or ("--" in args and args[args.index("--") + 1] == alias):
+                calls.append(args)
+        return calls
+
+
+class FleetTest(unittest.TestCase):
+    """A TestCase with a FakeFleet, self.fleet, set up for each test."""
+
+    names = ("anvil", "bench", "crate")
+    local = "anvil"
+
+    def setUp(self):
+        self.fleet = FakeFleet(self.names, self.local)
+        self.enterContext(self.fleet)

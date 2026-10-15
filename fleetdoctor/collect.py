@@ -1,0 +1,262 @@
+"""Running every check for a machine in one call, and reading its facts back.
+
+Each machine gets one script holding all of its checks. The main machine runs
+its own with `nice -n 10 bash -s`; every other machine gets it over one ssh
+call. The script frames each collector's output (sh/frame.sh), and parse()
+turns the frames into facts per check, or "unknown" with a reason. This is
+where rule 1 is kept for every check at once: a check has facts only when its
+frame came back complete, with exit 0, and not empty.
+
+Far-side output is untrusted. Which machine it came from is decided here, from
+the config, and frame lines only count when they carry the nonce made for this
+one call, which nothing on the far side can see.
+"""
+
+import datetime
+import os
+import secrets
+import shlex
+import signal
+import subprocess
+from collections.abc import Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from fleetdoctor.checks import Check
+from fleetdoctor.config import Machine
+
+DEADLINE = 60  # seconds, for one machine's whole call
+
+SSH = ("ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4",
+       "-o", "ForwardAgent=no")
+RUN = ("nice", "-n", "10", "bash", "-s")
+
+NEED_RC = 69  # fd_need's exit code, in sh/helpers.sh
+TIMEOUT_RCS = (124, 137)  # timeout(1): timed out, and killed after -k
+SSH_ERROR_RC = 255
+
+# bash -c takes the collector as one argument, and Linux caps one argument at
+# 128 KiB.
+_MAX_CODE = 100_000
+_SH = Path(__file__).resolve().parent / "sh"
+
+
+@dataclass(frozen=True)
+class MachineFacts:
+    """What one call found on one machine.
+
+    facts: check id to the lines it printed, for each check that came back
+        complete. A check that applies to the machine and is not here is in
+        unknown, with the reason.
+    unreachable: the ssh error when the call never reached the machine. Then
+        facts and unknown are both empty.
+    """
+
+    machine: Machine
+    checked_at: datetime.datetime
+    facts: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    unknown: dict[str, str] = field(default_factory=dict)
+    unreachable: str | None = None
+
+
+def command(machine: Machine, ssh_options: Sequence[str] = ()) -> list[str]:
+    """The command line for one machine's call."""
+    if machine.local:
+        return list(RUN)
+    return [*SSH, *ssh_options, "--", machine.name, *RUN]
+
+
+def build_script(checks: Sequence[Check], nonce: str) -> str:
+    """One machine's script: the frame, then one framed run per check."""
+    lines = [
+        "# Fleet doctor's checks, made by collect.py. Runs with bash -s.",
+        f"fd_nonce={shlex.quote(nonce)}",
+        (_SH / "frame.sh").read_text(),
+    ]
+    seen = set()
+    for check in checks:
+        if check.id in seen:
+            raise ValueError(f"check {check.id!r} is listed twice")
+        seen.add(check.id)
+        code = _code(check)
+        lines.append(
+            f"fd_run {shlex.quote(check.id)} {check.timeout} {shlex.quote(code)}"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _code(check: Check) -> str:
+    """What one collector's bash runs: helpers, its variables, then itself."""
+    variables = []
+    for name, value in check.variables.items():
+        if isinstance(value, tuple):
+            variables.append(f"{name}=({' '.join(shlex.quote(v) for v in value)})")
+        else:
+            variables.append(f"{name}={shlex.quote(value)}")
+    code = "\n".join([(_SH / "helpers.sh").read_text(), *variables, check.collector])
+    if len(code.encode()) > _MAX_CODE:
+        raise ValueError(f"{check.id}: collector and variables exceed {_MAX_CODE} bytes")
+    return code
+
+
+def collect_all(
+    machines: Iterable[Machine],
+    checks: Sequence[Check],
+    ssh_options: Sequence[str] = (),
+    deadline: float = DEADLINE,
+) -> list[MachineFacts]:
+    """Collect from every machine in parallel, in the order given."""
+    machines = list(machines)
+    if not machines:
+        return []
+    with ThreadPoolExecutor(len(machines)) as pool:
+        return list(pool.map(
+            lambda m: collect(m, checks, ssh_options, deadline), machines
+        ))
+
+
+def collect(
+    machine: Machine,
+    checks: Sequence[Check],
+    ssh_options: Sequence[str] = (),
+    deadline: float = DEADLINE,
+) -> MachineFacts:
+    """Run the checks that apply to one machine, in one call."""
+    checks = [c for c in checks if c.applies_to(machine)]
+    nonce = secrets.token_hex(16)
+    script = build_script(checks, nonce).encode()
+    checked_at = datetime.datetime.now(datetime.timezone.utc)
+    cmd = command(machine, ssh_options)
+    try:
+        # Its own session, so the deadline can stop everything it started here.
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, cwd=Path.home(), start_new_session=True,
+        )
+    except OSError as e:
+        return parse(machine, checks, nonce, "", f"cannot run {cmd[0]}: {e.strerror}",
+                     None, None, checked_at)
+
+    passed = None
+    try:
+        out, err = proc.communicate(script, timeout=deadline)
+    except subprocess.TimeoutExpired:
+        passed = deadline
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            out, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired as e:
+            # A collector's own timeout still holds the pipes; stop listening.
+            out, err = e.stdout or b"", e.stderr or b""
+            proc.stdout.close()
+            proc.stderr.close()
+            proc.wait()
+    return parse(
+        machine, checks, nonce,
+        out.decode("utf-8", "replace"), err.decode("utf-8", "replace"),
+        proc.returncode, passed, checked_at,
+    )
+
+
+def parse(
+    machine: Machine,
+    checks: Sequence[Check],
+    nonce: str,
+    stdout: str,
+    stderr: str,
+    returncode: int | None,
+    deadline_passed: float | None,
+    checked_at: datetime.datetime,
+) -> MachineFacts:
+    """Turn one call's output into facts per check, or unknown with a reason.
+
+    returncode is None when the call could not be started; deadline_passed is
+    the deadline in seconds when the call was stopped for passing it.
+    """
+    frames = _frames(stdout, nonce, {c.id for c in checks})
+    call_error = _last_line(stderr)
+
+    if not frames and not machine.local and returncode in (SSH_ERROR_RC, None):
+        return MachineFacts(
+            machine, checked_at,
+            unreachable=call_error or f"ssh exited {returncode}",
+        )
+
+    if deadline_passed is not None:
+        cut_off = f"cut off at the {deadline_passed:g}s deadline"
+    elif call_error:
+        cut_off = f"cut off: {call_error}"
+    else:
+        cut_off = "cut off"
+
+    facts, unknown = {}, {}
+    for check in checks:
+        frame = frames.get(check.id)
+        if frame is None or frame.rc is None:
+            unknown[check.id] = cut_off
+        elif frame.rc == 0:
+            if any(line.strip() for line in frame.lines):
+                facts[check.id] = tuple(frame.lines)
+            else:
+                unknown[check.id] = "printed nothing"
+        elif frame.rc == NEED_RC and frame.stderr:
+            unknown[check.id] = frame.stderr
+        elif frame.rc in TIMEOUT_RCS:
+            unknown[check.id] = _with(f"timed out after {check.timeout}s", frame.stderr)
+        else:
+            unknown[check.id] = _with(f"exit {frame.rc}", frame.stderr)
+    return MachineFacts(machine, checked_at, facts=facts, unknown=unknown)
+
+
+@dataclass
+class _Frame:
+    lines: list[str] = field(default_factory=list)
+    stderr: str | None = None
+    rc: int | None = None  # None until its @@end line
+
+
+def _frames(stdout: str, nonce: str, ids: set[str]) -> dict[str, _Frame]:
+    """The frames in one call's stdout, by check id.
+
+    Lines outside a frame are ignored. Only lines carrying the nonce are frame
+    lines, so no fact can end a frame early or open one for another check.
+    """
+    begin = f"@@begin {nonce} "
+    frames: dict[str, _Frame] = {}
+    current = None
+    # Split on newlines only: str.splitlines() would also split on \r and
+    # other characters a fact may hold.
+    for line in stdout.split("\n"):
+        if line.startswith(begin) and line[len(begin):] in ids:
+            current = line[len(begin):]
+            frames[current] = _Frame()
+            continue
+        if current is None:
+            continue
+        frame = frames[current]
+        if frame.stderr is None and line.startswith(f"@@stderr {nonce} {current} "):
+            frame.stderr = line[len(f"@@stderr {nonce} {current} "):]
+            continue
+        end = f"@@end {nonce} {current} rc="
+        if line.startswith(end) and line[len(end):].isdigit():
+            frame.rc = int(line[len(end):])
+            # The empty line frame.sh adds after output that ended in a newline.
+            if frame.lines and frame.lines[-1] == "":
+                frame.lines.pop()
+            current = None
+            continue
+        frame.lines.append(line)
+    return frames
+
+
+def _last_line(text: str) -> str | None:
+    lines = [line.strip() for line in text.split("\n") if line.strip()]
+    return lines[-1] if lines else None
+
+
+def _with(reason: str, stderr: str | None) -> str:
+    return f"{reason}: {stderr}" if stderr else reason

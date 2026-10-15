@@ -54,14 +54,14 @@ is enforced for every check at once.
 
 ## Done when
 
-- [ ] The ssh command line is asserted exactly, including `ForwardAgent=no`.
-- [ ] The local machine runs without ssh.
-- [ ] Tests for each unknown reason: cut off, non-zero exit, timeout, empty,
+- [x] The ssh command line is asserted exactly, including `ForwardAgent=no`.
+- [x] The local machine runs without ssh.
+- [x] Tests for each unknown reason: cut off, non-zero exit, timeout, empty,
       `fd_need` on a missing tool.
-- [ ] An unreachable machine reports the ssh error and no facts.
-- [ ] `ssh_options` holding any of `-N`, `-n`, `-f`, `-G`, `-V`, `-W`, `-s`,
+- [x] An unreachable machine reports the ssh error and no facts.
+- [x] `ssh_options` holding any of `-N`, `-n`, `-f`, `-G`, `-V`, `-W`, `-s`,
       `-O` or `-Q` is refused with a message naming the option.
-- [ ] Output that tries to set `label`, `alias` or a frame for another machine
+- [x] Output that tries to set `label`, `alias` or a frame for another machine
       changes nothing.
-- [ ] All checks for one machine use exactly one ssh invocation (asserted via
+- [x] All checks for one machine use exactly one ssh invocation (asserted via
       the fake `ssh`).

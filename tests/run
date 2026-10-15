@@ -9,7 +9,9 @@ status=0
 
 python3 -m unittest discover -s tests -t . || status=1
 
-mapfile -d '' scripts < <(find . -name .git -prune -o -type f -name '*.sh' -print0)
+# Shell scripts, and the fakes in tests/bin (such as ssh), which have no .sh.
+mapfile -d '' scripts < <(find . -name .git -prune -o -type f \
+  \( -name '*.sh' -o -path './tests/bin/*' \) -print0)
 scripts+=(./tests/run)
 
 for f in "${scripts[@]}"; do

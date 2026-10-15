@@ -189,10 +189,16 @@ The main machine wraps every collector in the call's script so that each one
 runs in its own subshell under `timeout`, and its output is framed:
 
 ```
-@@begin <check-id>
+@@begin <nonce> <check-id>
 ...facts...
-@@end <check-id> rc=<exit code>
+@@stderr <nonce> <check-id> <last line of stderr, when there is one>
+@@end <nonce> <check-id> rc=<exit code>
 ```
+
+The nonce is random and new for every call, and collectors cannot see it. A
+fact that happens to look like a frame line (a file name, a line of a file)
+therefore cannot end a frame early or fake another check's. Each collector
+reads stdin from `/dev/null`, so it cannot swallow the rest of the script.
 
 How "unknown" is decided is part of the framework, not left to each check,
 because bash checks are easy to get wrong silently (rule 1):

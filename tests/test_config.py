@@ -487,6 +487,18 @@ class SshOptionsTest(ConfigTest):
                 self.assertError(f"ssh_options = {text!r}\n" + MACHINES,
                                  "ssh_options: ", expected)
 
+    def test_options_that_stop_the_remote_command_are_refused(self):
+        cases = [
+            ("-N", "N"), ("-n", "n"), ("-f", "f"), ("-G", "G"), ("-V", "V"),
+            ("-W host:22", "W"), ("-s", "s"), ("-O check", "O"), ("-Q cipher", "Q"),
+            ("-4N", "N"), ("-o IdentityAgent=none -Wlocalhost:22", "W"),
+        ]
+        for text, letter in cases:
+            with self.subTest(text=text):
+                self.assertError(f"ssh_options = {text!r}\n" + MACHINES,
+                                 f"ssh_options: -{letter} is never allowed",
+                                 "does not run the checks")
+
 
 class FileTest(ConfigTest):
     def test_missing_file_points_at_init(self):

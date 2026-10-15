@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# A fake ssh for tests. tests/fleet.py puts it first on the PATH. It records
+# its arguments, one file per call under $FD_FAKE_FLEET/calls, then runs the
+# remote command here, as real ssh would on the far side, with HOME set to the
+# machine's fixture home, $FD_FAKE_FLEET/homes/<alias>. A machine with no
+# fixture home is unreachable.
+set -uo pipefail
+
+fleet=${FD_FAKE_FLEET:?fake ssh: FD_FAKE_FLEET is not set}
+call=$(mktemp "$fleet/calls/call.XXXXXX") || exit 255
+printf '%s\0' "$@" >"$call"
+
+# Fleet doctor always ends its options with --, then the alias.
+while (($#)) && [[ $1 != -- ]]; do
+  shift
+done
+if (($# < 2)); then
+  echo "fake ssh: no -- followed by an alias" >&2
+  exit 255
+fi
+alias=$2
+shift 2
+
+home=$fleet/homes/$alias
+if [[ ! -d $home ]]; then
+  echo "ssh: connect to host $alias port 22: No route to host" >&2
+  exit 255
+fi
+cd "$home" || exit 255
+# Real ssh joins the remote command into one string for the far side's shell.
+HOME=$home exec bash -c "$*"
