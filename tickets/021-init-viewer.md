@@ -1,0 +1,31 @@
+---
+id: "021"
+title: First run on a viewer
+milestone: M4 First run
+depends_on: ["018", "019"]
+---
+
+# 021 First run on a viewer
+
+## Goal
+
+Make a machine a viewer in one question.
+
+## Spec
+
+- [First run](../SPEC.md#first-run), the viewer paragraph
+
+## Scope
+
+- `fleetdoctor init` asks first whether this is the main machine or a viewer.
+  Viewer: ask the main machine's alias, check it answers
+  (`fleetdoctor --version` there), write the viewer config.
+- Offer the notification timer (019), defaulting to yes only when Fleetwatch
+  is not installed.
+
+## Done when
+
+- [ ] A main machine that does not answer: nothing written, the ssh error
+      shown.
+- [ ] A main machine without Fleet doctor installed: says so, nothing written.
+- [ ] Success writes a config holding only `main`.

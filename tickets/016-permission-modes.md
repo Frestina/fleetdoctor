@@ -1,0 +1,44 @@
+---
+id: "016"
+title: Permission modes and approvals
+milestone: M2 Act
+depends_on: ["014", "015"]
+---
+
+# 016 Permission modes and approvals
+
+## Goal
+
+Manual and auto modes, approvals per fix kind and machine, and the hard rules
+that no setting can override.
+
+## Spec
+
+- [Permission modes](../SPEC.md#permission-modes)
+- [Classes](../SPEC.md#classes)
+- [Defaults](../SPEC.md#defaults)
+
+## Scope
+
+- `mode` (`manual`, `auto`) and `unattended` from the config.
+- `[[approve]]`: `fix` kind and `machines`. `fleetdoctor fix <id> --approve`
+  appends an approval for that kind on that finding's machine only (same
+  append rules as 012).
+- `fleetdoctor fix --approved`: apply every open finding covered by an
+  approval.
+- Auto mode: after a run the user started, apply approved normal fixes without
+  asking.
+- `fleetdoctor check --scheduled`: the hourly run's entry point (017 adds the
+  timer that calls it). It applies approved normal fixes only when
+  `unattended` is on, which it is not by default.
+- An approval for a destructive kind is ignored with a warning. Needs-key fixes
+  are never applied automatically.
+- `approved` in `--json`.
+
+## Done when
+
+- [ ] Defaults: a scheduled run changes nothing on any machine. (Scenario 9.)
+- [ ] Auto with unattended on: a destructive fix still asks, a needs-key fix
+      still waits. (Scenario 10.)
+- [ ] `--approve` records the kind for that one machine only.
+- [ ] Approved kinds on unapproved machines still ask.

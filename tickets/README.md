@@ -1,0 +1,122 @@
+# Tickets
+
+The work to build Fleet doctor, one file per ticket. [SPEC.md](../SPEC.md) is
+the source of truth; each ticket links the sections it builds. Things left for
+later are in [BACKLOG.md](BACKLOG.md).
+
+## How this works
+
+- **Status lives only in the table below.** Ticket files hold no status, so the
+  two can never disagree.
+- **Next ticket:** the lowest-numbered `todo` whose dependencies are all `done`.
+- **Starting:** set it to `in progress`. **Finishing:** every box under "Done
+  when" ticked, `./tests/run` passes, set it to `done`.
+- **Commits** start with the ticket number: `006: stow links check`.
+- **Statuses:** `todo`, `in progress`, `done`, `blocked`.
+- New work found along the way goes to the backlog or a new ticket, never into
+  the current one.
+
+Every ticket has the same parts: front matter (`id`, `title`, `milestone`,
+`depends_on`), then Goal, Spec, Scope, sometimes Not in this ticket, and Done
+when.
+
+## Milestones and status
+
+### M1 Report: see drift
+
+At the end, `fleetdoctor check` reports every kind of drift, and says
+"unknown" when it does not know.
+
+| # | Ticket | Depends on | Status |
+| --- | --- | --- | --- |
+| 001 | [Project scaffold](001-scaffold.md) | | todo |
+| 002 | [Config loading and validation](002-config.md) | 001 | todo |
+| 003 | [Collector framework, the ssh call and "unknown"](003-collector-framework.md) | 002 | todo |
+| 004 | [Findings, comparison and the results store](004-findings-and-results.md) | 003 | todo |
+| 005 | [Show, check and edit commands, and the JSON contract](005-show-and-check-commands.md) | 004 | todo |
+| 006 | [Stow links check](006-check-stow.md) | 005 | todo |
+| 007 | [Dotfiles and git repos check](007-check-git-repos.md) | 005 | todo |
+| 008 | [Config files check](008-check-config-files.md) | 005 | todo |
+| 009 | [Tool and plugin locations check](009-check-tool-locations.md) | 005 | todo |
+| 010 | [Machine list against Fleetwatch hosts check](010-check-fleetwatch-hosts.md) | 005 | todo |
+| 011 | [User-written checks](011-user-checks.md) | 005 | todo |
+
+### M2 Act: fix and leave
+
+At the end, the user can fix or leave every finding, in manual or auto mode.
+
+| # | Ticket | Depends on | Status |
+| --- | --- | --- | --- |
+| 012 | [Leave it](012-leave-it.md) | 006 | todo |
+| 013 | [Fix engine and normal fixes](013-fix-engine.md) | 006, 008, 011 | todo |
+| 014 | [Destructive fixes and diff](014-destructive-fixes.md) | 013 | todo |
+| 015 | [Needs-key fixes](015-needs-key-fixes.md) | 013 | todo |
+| 016 | [Permission modes and approvals](016-permission-modes.md) | 014, 015 | todo |
+
+### M3 Run on its own: timers, viewers, notifications
+
+At the end, it runs hourly on the main machine, works from any machine, and
+tells the user about new drift once.
+
+| # | Ticket | Depends on | Status |
+| --- | --- | --- | --- |
+| 017 | [Timers on the main machine](017-timers.md) | 016 | todo |
+| 018 | [Viewer mode](018-viewer-mode.md) | 016 | todo |
+| 019 | [News and notifications](019-news-and-notifications.md) | 017, 018 | todo |
+
+### M4 First run
+
+At the end, a new user gets a working config by answering questions.
+
+| # | Ticket | Depends on | Status |
+| --- | --- | --- | --- |
+| 020 | [First run on the main machine](020-init-main.md) | 007, 009, 010, 017 | todo |
+| 021 | [First run on a viewer](021-init-viewer.md) | 018, 019 | todo |
+
+### M5 Fleetwatch and release
+
+| # | Ticket | Depends on | Status |
+| --- | --- | --- | --- |
+| 022 | [Fleet doctor section in Fleetwatch](022-fleetwatch-section.md) (in the omarchy-fleetwatch repo) | 019 | blocked: Fleetwatch v0.1.0, badge design |
+| 023 | [README and live acceptance](023-readme-and-live-acceptance.md) | 020, 021 | todo |
+
+## Dependency graph
+
+```mermaid
+graph LR
+  001 --> 002 --> 003 --> 004 --> 005
+  005 --> 006 & 007 & 008 & 009 & 010 & 011
+  006 --> 012
+  006 & 008 & 011 --> 013
+  013 --> 014 & 015
+  014 & 015 --> 016
+  016 --> 017 & 018
+  017 & 018 --> 019
+  007 & 009 & 010 & 017 --> 020
+  018 & 019 --> 021
+  019 --> 022
+  020 & 021 --> 023
+```
+
+006 to 011 are independent of each other and can be done in any order or in
+parallel.
+
+## Where each acceptance scenario is proven
+
+The [acceptance scenarios](../SPEC.md#acceptance-scenarios) from the spec, and
+the tickets whose "Done when" covers them.
+
+| Scenario | Tickets |
+| --- | --- |
+| 1. Dotfiles behind on desktop, pull waits for the user | 007, 015 |
+| 2. Stale links from a removed package, removed by a fix | 006, 013 |
+| 3. Tool from the wrong place, three ways | 009 |
+| 4. fleetdrop hosts file missing, and a plain copy | 006, 014 |
+| 5. starship only on xps; as-is rule re-reports on change | 006, 012 |
+| 6. Failing or silent check is unknown | 003 |
+| 7. Unreachable machine, checked again when back | 003, 017 |
+| 8. Main machine off: "hasn't run since" | 005, 018 |
+| 9. Defaults change nothing on a scheduled run | 016 |
+| 10. Destructive still asks and needs-key still waits in auto | 016 |
+| 11. Forwarded agent session survives a run | 003, 023 (live) |
+| 12. Fix approved from a viewer runs on the main machine | 018 |

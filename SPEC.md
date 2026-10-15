@@ -1,0 +1,684 @@
+# Fleet doctor spec
+
+This is the source of truth for Fleet doctor. It replaces the kindling idea
+"Fleet doctor" (its brief, refined document and answered questions as of
+2026-10-15), and nothing in kindling needs reading to build from it. Change
+this file when a decision changes.
+
+## The problem
+
+The author runs several Linux machines (xps, desktop, old-laptop) and they
+drift apart in ways found only by accident:
+
+- the dotfiles repo sits at different commits on each machine
+- a stow package was deleted on one machine and is still linked on another
+- a plugin is still running from an old location
+- the fleetdrop hosts file is missing on one machine and a plain copy, not a
+  stow link, on another
+
+Today these turn up when something breaks, and then a whole session goes on
+working out which machine is in which state.
+
+## What Fleet doctor is
+
+Fleet doctor watches a set of Linux machines for drift in the setup the user
+already has (stow links, git repos, config files, tools and plugins) and reports what it
+finds. Each finding comes with a small fix the user can approve or leave. One
+machine, the **main machine**, holds the config and does the checking. It
+reaches the others over ssh with one call per machine per run. The config says
+what is supposed to be shared, what is supposed to differ and on which machine,
+and which fixes may be applied without asking. Fleet doctor runs on demand,
+every hour, and as soon as an unreachable machine answers again. It ships as
+its own command, `fleetdoctor`, and Fleetwatch shows its results in a section
+of its popup.
+
+### Terms
+
+- **Main machine**: holds the config, runs the checks, keeps the results and
+  carries out fixes. For the author, old-laptop, because it is always on.
+- **Checked machine**: any machine in the config's machine list, the main
+  machine included (it checks itself locally, without ssh).
+- **Viewer**: a machine where the user looks at results, through the Fleetwatch
+  section or `fleetdoctor`. It asks the main machine for results and never
+  checks anything itself.
+- **Finding**: one piece of drift on one subject (a stow package, a repo, a
+  file), on one machine or across machines.
+- **Fix kind**: a named kind of fix, such as `stow.link`. Approvals are given
+  per fix kind.
+- **Unknown**: the result of a check that could not say whether there is drift.
+
+## Who it is for
+
+The author first, with the three machines above. Also anyone else with a few
+Linux machines reachable over ssh, with or without Fleetwatch, and with a
+layout that is not the author's. Nothing may assume the author's paths,
+package names or machine names; they are only defaults that the first run
+proposes after looking around.
+
+**It is working when drift is no longer found by accident:** if something
+drifted, Fleet doctor showed it first.
+
+## Where it stops
+
+Fleet doctor watches the setup it finds and never replaces it. Its fixes are
+small and local: re-link a package, remove a stale link, copy a file, push a
+commit. It does not install packages, provision machines, restart processes or
+own the dotfiles. That line keeps it from becoming a weaker chezmoi or Ansible.
+
+It asks nothing of checked machines beyond bash, coreutils and sshd (plus
+`git` and `stow` where the config has checks that use them). It never asks the
+user to change their ssh config or their firewall. It never uses sudo.
+
+Not in the first version: severities on findings, macOS or other non-Linux
+machines, a web UI, event-driven checks, fixes for plugin versions.
+
+## What must never happen
+
+Three rules, equal in weight. Every design choice below is checked against
+them.
+
+1. **It never says "fine" when it does not know.** A check that errors, times
+   out, exits early or prints nothing reports "unknown", never "clean". A
+   machine it cannot reach reads "unreachable, last checked <time>". Results
+   that are too old read as stale. One false all-clear and the tool stops being
+   trusted, and the success test rests on this rule.
+2. **It never changes anything the user did not approve.** Proposing,
+   checking and first-run setup change nothing on any machine.
+3. **It never disturbs what the user is running:** their ssh sessions, or a
+   long-running process on old-laptop.
+
+## Architecture
+
+```
+  viewer (xps)                 main machine (old-laptop)            checked machines
+ ┌──────────────────┐  ssh   ┌──────────────────────────────┐  ssh  ┌──────────────┐
+ │ Fleetwatch popup │──────▶ │ fleetdoctor                  │─────▶ │ desktop      │
+ │ fleetdoctor (cli)│        │  config.toml (source of truth│ bash  │ (bash only)  │
+ │ notify timer     │ ◀───── │  results, shown, log         │ ◀──── │              │
+ └──────────────────┘  json  │  hourly + retry timer        │ facts └──────────────┘
+                             │  checks itself locally       │
+                             └──────────────────────────────┘
+```
+
+- **Checking and viewing are separate.** The main machine runs checks and keeps
+  results. Viewers ask it for them. Fixes approved on a viewer are carried out
+  by the main machine.
+- **The same command runs everywhere.** `fleetdoctor` on the main machine has
+  the full config. On a viewer its config holds only `main = "<ssh alias>"`,
+  and every command is passed through to the main machine over one ssh call.
+- **Far side reports facts, main machine judges.** The bash that runs on a
+  checked machine collects facts and prints them. All comparison and judgement
+  happens on the main machine in Python. Fields that identify a machine always
+  come from the main machine's config, never from the far side's output.
+
+### The ssh call
+
+All of one machine's checks travel in one call and run there:
+
+```
+ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o ForwardAgent=no [ssh_options] -- <alias> nice -n 10 bash -s
+```
+
+- One call per machine per run keeps under Omarchy's `ufw limit 22/tcp` (6 new
+  connections per 30 seconds per source) and under stricter setups such as
+  fail2ban, without touching anyone's firewall.
+- `ForwardAgent=no` is required, not a preference. On the author's machines
+  every forwarded login repoints the far side's agent socket, so a forwarded
+  hourly call would cut off a live session (rule 3).
+- `BatchMode=yes` means it never prompts. A machine that would ask for a
+  password reads as unreachable with the ssh error.
+- The whole call has a deadline (60 seconds by default). Each check inside it
+  has its own timeout (20 seconds by default).
+- `nice` keeps a check from competing with the user's processes (rule 3).
+- `ssh_options` is a config setting for extra options, for example
+  `-o IdentityAgent=none` to keep a password manager's agent from asking for
+  approval on every hourly call.
+
+This is the pattern Fleetwatch already uses to collect, and the code may follow
+it closely.
+
+### When it runs
+
+- **On demand:** `fleetdoctor check`, or "check now" in the Fleetwatch section.
+- **Hourly:** a systemd user timer on the main machine. Without lingering
+  (`loginctl enable-linger`), user timers stop when the user logs out, so the
+  first run offers to enable it and explains why. It does not enable it
+  without asking.
+- **When an unreachable machine answers again:** a second timer on the main
+  machine every 5 minutes tries only the machines currently unreachable. The
+  retry call is the full check for that machine, so a machine that answers is
+  checked in the same connection.
+- A lock (`flock`) keeps runs, retries and fixes from overlapping on the same
+  machine. A run that finds the lock held waits up to the call deadline and
+  then reports that machine as unknown for this run, never as clean.
+
+### Where things live
+
+On the main machine:
+
+- `~/.config/fleetdoctor/config.toml`: the config, including user checks,
+  approvals and "leave it" rules.
+- `~/.local/state/fleetdoctor/results.json`: the last result per machine.
+- `~/.local/state/fleetdoctor/shown.json`: which findings have been shown to
+  the user, so a notification seen on xps does not pop up again on desktop.
+- `~/.local/state/fleetdoctor/log`: one line per fix attempted: when, which
+  machine, which fix kind, which subject, from which viewer, and the outcome.
+
+On a viewer: `~/.config/fleetdoctor/config.toml` holding `main = "<alias>"`,
+and nothing else that matters. `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` are
+honoured.
+
+## Checks
+
+### The check contract
+
+Every check, built-in or user-written, has two halves:
+
+- a **collector**: bash that runs on the checked machine and prints facts
+- a **judge**: logic on the main machine that turns facts from all machines,
+  plus the config, into findings
+
+The main machine wraps every collector in the call's script so that each one
+runs in its own subshell under `timeout`, and its output is framed:
+
+```
+@@begin <check-id>
+...facts...
+@@end <check-id> rc=<exit code>
+```
+
+How "unknown" is decided is part of the framework, not left to each check,
+because bash checks are easy to get wrong silently (rule 1):
+
+- no `@@end` line (the call was cut off, the deadline passed): unknown, "cut off"
+- `rc` not 0, or the check timed out: unknown, with the last line of stderr
+- the frame is empty where the check must print facts: unknown, "printed nothing"
+- a tool the check needs is missing on that machine (`git`, `stow`): unknown,
+  "git not installed", never clean
+
+A machine reads clean only when every check that applies to it came back
+complete and its judge found nothing.
+
+### Built-in checks
+
+| Check | Facts collected | Drift reported | Fix kind (class) |
+| --- | --- | --- | --- |
+| Stow links | For each package in the stow dir: for each file, whether its target in `$HOME` is a link into the package, missing, or something else. Links in `$HOME` that point into the stow dir at something that no longer exists. | Expected package not stowed, or partly stowed | `stow.link` (normal) |
+| | | Package stowed where the config says it should not be | `stow.unlink` (normal, removes links only) |
+| | | Stale link into the stow dir pointing at nothing | `stow.remove-stale-link` (normal) |
+| | | A plain file or other link where a stow link should be | `stow.replace` or `stow.adopt` (destructive) |
+| Dotfiles and git repos | Exists, branch, HEAD, upstream, ahead/behind against the last fetch, uncommitted and untracked files (names, capped). | Uncommitted changes | none: a commit needs a message from the user |
+| | | Unpushed commits | `git.push` (needs key) |
+| | | Behind its upstream, or behind the reference machine | `git.pull-ff` (needs key when the remote is ssh) |
+| | | Diverged, detached, or no upstream | none: rebasing rewrites history, report only |
+| Config files | For each listed path: exists, file type, link target, sha256, size. | Missing on a machine where it should exist | `file.copy` (normal: creates a file, destroys nothing) |
+| | | Content differs from the reference | `file.copy` over an existing file (destructive) |
+| | | Plain file on one machine, link on another | report, or `stow.replace` when the stow check owns it |
+| Tool and plugin locations | For each listed tool or plugin: where its command on the `PATH` resolves to (following links such as `~/.local/bin/fleetwatch`), where its plugin directory resolves to, its version, and any running process whose executable or command line matches it, with that process's path. | Command, directory or process resolves somewhere other than the configured location, or somewhere different from the other machines; version differs across machines | none: updating is installing, restarting disturbs what is running (rule 3) |
+| Machine list vs Fleetwatch hosts | Fleetwatch's `~/.config/fleetwatch/hosts`, where it exists. | A machine in one list and not the other | none: the user edits the list |
+
+Notes on the table:
+
+- **Comparisons.** Where a rule names a reference (the git upstream, a named
+  machine), machines are compared with it. Where no rule says, machines are
+  compared with each other: the largest group of identical machines is the
+  reference, and each machine outside it gets a finding. With no largest group
+  (three machines, three different files), one finding covers the subject and
+  lists the groups.
+- **Git without fetching.** Checks read the last fetch and do not fetch by
+  default, because a fetch may need the user's key. A repo rule can set
+  `fetch = true` (useful for https remotes). Across machines, HEADs are
+  compared using the main machine's own copy of the repo where it has one, as
+  Fleetwatch does.
+- **Stale-link scan.** Scanning all of `$HOME` is too slow for an hourly call.
+  The scan covers `$HOME` itself and `~/.config` and `~/.local` to a depth set
+  in the config (default 4), stays on one filesystem, and also covers every
+  path a stow package would manage.
+- **Why the location check looks in three places.** "A plugin is still
+  running from an old location" can mean a command link in `~/.local/bin`
+  pointing into an old checkout, a plugin directory linked to an old dev path,
+  or a process started from an old copy and never restarted. The author's
+  machines link some commands into the installed plugin (`fleetwatch`) and
+  others into dev checkouts (`fleetdrop`, `git-whoami`), so any of the three
+  can happen. The check catches all of them rather than guessing which one
+  happened.
+- **Diffs at fix time.** The hourly call collects hashes, not contents. A diff
+  shown before a destructive fix is fetched when the user asks for it.
+
+### User-written checks
+
+A user check is a bash snippet in the config that runs on the checked machine.
+It has one of two forms.
+
+**Compare form:** it prints one value, and Fleet doctor compares the value
+across machines like a built-in check.
+
+```toml
+[[check]]
+name = "neovim version"
+run = "pacman -Q neovim | cut -d' ' -f2"
+compare = true
+```
+
+Empty output, a non-zero exit or a timeout is unknown.
+
+**Report form:** it judges on the machine itself and prints either `ok` or one
+line per finding, `finding<TAB><subject><TAB><message>`. Printing nothing is
+unknown, not clean (rule 1), which is why a clean result must say `ok`.
+It may carry a fix:
+
+```toml
+[[check]]
+name = "no leftover build dirs"
+run = '''
+found=0
+for d in ~/Projects/*/build-tmp; do
+  [ -d "$d" ] && { printf 'finding\t%s\tleftover build dir\n' "$d"; found=1; }
+done
+[ "$found" = 0 ] && echo ok
+'''
+fix = 'rm -rf -- "$FD_SUBJECT"'
+fix_class = "destructive"   # normal | destructive | needs_key
+```
+
+The fix runs on the same machine with the finding's subject in `$FD_SUBJECT`.
+A user check's fix kind is `user.<name>`.
+
+## Findings
+
+- **Identity.** A finding's id is `<check>:<machine>:<subject>`, for example
+  `stow:desktop:starship` or `file:xps:~/.config/fleetdrop/hosts`. A finding
+  across machines uses `*` as the machine. The id is stable across runs, and
+  is what approvals, "leave it" rules and `shown.json` refer to.
+- **Fingerprint.** A hash of the facts that make up the finding (the link
+  states, the content hashes, the commit counts). It is what lets a "leave it,
+  as it stands" rule notice that the difference has changed.
+- **States** in results: `open`, `left` (covered by a "leave it" rule, hidden
+  by default), `fixed` (the fix ran and the re-check came back clean), `failed`
+  (the fix ran and the re-check still shows it, or the fix could not run).
+- **Machine states:** `clean`, `drift` (open findings), `unknown` (at least one
+  check unknown and no open findings), `unreachable` (with the time of the last
+  successful check and the ssh error).
+- **Run state:** if the last full run is older than `stale_after` (default
+  2 hours), every viewer shows "Fleet doctor hasn't run since <time>" in place
+  of the last report.
+
+## Fixes
+
+### Classes
+
+- **normal:** may be approved for auto mode.
+- **destructive:** deletes or overwrites files, or rewrites git history.
+  Always asks, in either mode, and shows what will be lost first (the diff, or
+  the commits). Approvals for a destructive kind are ignored with a warning.
+  Removing a symlink is not destructive: no data goes with it. Removing a
+  regular file or directory, or overwriting one, is.
+- **needs key:** needs the user's ssh key, such as pushing dotfiles. Fleet
+  doctor's calls never forward the agent, and nobody is there to approve a
+  key prompt during an unattended run, so these always wait for the user,
+  even in auto mode with unattended fixes on. When the user is there, Fleet
+  doctor opens a terminal on the viewer running `ssh -t <machine> '<command>'`
+  through the user's own ssh config, so the key prompt (Bitwarden, for the
+  author) appears in front of them. It then re-checks that machine. Fleet
+  doctor never handles the key itself. If a needs-key fix is attempted through
+  Fleet doctor's own calls anyway, it reports "failed", never done.
+
+### Permission modes
+
+- **manual** (default): every fix asks at the time it would run.
+- **auto:** after a run the user started, fixes of an approved kind on an
+  approved machine are applied without asking.
+- **unattended** (separate setting, default off): when on, the hourly run also
+  applies auto-approved fixes. When off, the hourly run only reports.
+
+**Approval is per fix kind**, such as "re-link broken stow links", and each
+approval lists the machines it covers. Approving from a finding ("fix this,
+and always fix this kind here") covers only that finding's machine by default;
+the user widens it in the config. Approval per instance was rejected: the user
+would end up approving nearly every finding once.
+
+### Carrying out a fix
+
+- The main machine builds the fix from a fixed template for that kind. Paths
+  and names reported by the far side are checked first (normalised, inside
+  `$HOME`, matching what the config says the check covers) and passed to the
+  script as shell-quoted variables, never pasted into it.
+- All fixes for one machine in one go travel in one ssh call, the same rule as
+  checks. After the fixes, the same call re-runs the affected checks'
+  collectors. A finding is `fixed` only when that re-check no longer produces
+  it, otherwise `failed`. "Done" is never reported on the strength of an exit
+  code alone (rule 1).
+- Every attempt is written to the log.
+- No fix restarts, signals or touches a running process (rule 3).
+
+## "Leave it"
+
+Some differences are on purpose. "Leave it" on a finding writes a rule into the
+config, so everything known about intent is in one readable file:
+
+```toml
+[[leave]]
+finding = "file:desktop:~/.config/hypr/monitors.conf"
+scope = "as-is"           # or "always"
+fingerprint = "sha256:..." # only with as-is
+note = "desktop has its own monitor layout"
+added = 2026-10-15
+```
+
+- `as-is` (default) covers the difference only as it stands. If the
+  fingerprint changes, the finding is reported again.
+- `always` covers the difference whatever it becomes.
+- Fleet doctor appends new tables to the end of the config and never rewrites
+  what the user wrote, so comments and order survive. The user can move a
+  "leave it" rule into a broader rule (for example `only.starship = ["xps"]`)
+  by hand.
+
+## Config
+
+TOML at `~/.config/fleetdoctor/config.toml` on the main machine, read with
+Python's `tomllib`. Because the config holds code that runs on every machine,
+Fleet doctor refuses to run if the file is writable by anyone but its owner.
+
+```toml
+mode = "manual"            # manual | auto
+unattended = false         # hourly run applies auto-approved fixes
+notify = "auto"            # auto | badge | notification | both
+stale_after = "2h"
+ssh_options = ""
+
+[machines]                 # ssh aliases; users, ports and keys stay in ~/.ssh/config
+old-laptop = { local = true }
+xps = {}
+desktop = {}
+
+[stow]
+dir = "~/dotfiles"
+packages = "all"           # or a list
+only.starship = ["xps"]    # stowed on these machines and no others
+scan_depth = 4
+
+[[repo]]
+path = "~/dotfiles"
+reference = "upstream"     # upstream | <machine>
+fetch = false
+
+[[file]]
+path = "~/.config/fleetdrop/hosts"   # same content everywhere by default
+
+[[file]]
+path = "~/.config/hypr/monitors.conf"
+machines = ["desktop"]     # expected only here
+same = false               # not compared
+
+[[tool]]
+name = "fleetwatch"
+command = "fleetwatch"     # resolved on the PATH, links followed
+path = "~/.config/omarchy/plugins/io.github.frestina.fleetwatch"   # where it should resolve to
+version_file = "VERSION"
+process = "fleetwatch"     # match running processes
+
+[[tool]]
+name = "fleetdrop"
+command = "fleetdrop"     # no path: compared across machines only
+
+[[approve]]
+fix = "stow.link"
+machines = ["xps"]
+
+# [[check]] and [[leave]] tables as above
+```
+
+The config combines three kinds of rule: what every machine shares (the
+default for anything listed), what holds on one machine only (`only`,
+`machines`, `same = false`), and which reference a check compares against
+(`reference`). Where no rule says, machines are compared with each other.
+
+The config is edited on the main machine, over ssh when the user is elsewhere.
+`fleetdoctor edit` opens it in `$EDITOR`, passing through to the main machine
+from a viewer.
+
+### Defaults
+
+Every choice left to the config has a default, because the defaults are the
+product for anyone who never opens the config:
+
+- the hourly run only reports and applies nothing (`unattended = false`)
+- an approval covers only the machine it was given on
+- "leave it" re-reports when the difference changes (`scope = "as-is"`)
+- findings show as a badge where Fleetwatch is installed, otherwise as a
+  notification (`notify = "auto"`, decided per viewer)
+- mode is manual
+
+### The machine list
+
+The machine list is Fleet doctor's own, kept in the config as ssh aliases, so
+the user's ssh config still decides users, ports and keys. Reading
+`~/.ssh/config` directly as the list was rejected: it holds hosts that are not
+part of the fleet (GitHub, a Pi server), which would then get checked.
+
+### First run
+
+On a machine with no config, `fleetdoctor init` looks around and proposes a
+starting config for the user to read and accept. Proposing changes nothing.
+
+1. It proposes the machine list from `~/.ssh/config` (concrete `Host` entries,
+   no wildcards) and any Fleetwatch hosts file, and the user picks which
+   machines belong.
+2. It finds the dotfiles directory: where existing links in `$HOME` point,
+   then `~/dotfiles` and `~/.dotfiles`. It lists its stow packages and its git
+   repo.
+3. It proposes tool rules for the Omarchy plugins in
+   `~/.config/omarchy/plugins/` and for every link in `~/.local/bin`, with the
+   location each resolves to on this machine.
+4. With the user's permission it runs one check against the picked machines,
+   and turns every difference it sees into a question: shared (so the others
+   get a finding) or only on these machines (an `only` rule)? That is how
+   "starship only on xps" ends up in the config on day one.
+5. It shows the proposed config, writes it only when accepted, and offers the
+   hourly timer, lingering and, on viewers, the notification timer, each
+   separately.
+
+`init` on a viewer only asks which machine is the main one and checks that it
+answers.
+
+Prompts are plain terminal prompts, so `init` works on machines without
+Omarchy or `gum`.
+
+## Interfaces
+
+### Command
+
+| Command | Does |
+| --- | --- |
+| `fleetdoctor` | Show the latest results: machines, open findings, unknowns. |
+| `fleetdoctor check [machine...]` | Run now, for all or some machines. |
+| `fleetdoctor fix <finding-id>... [--approve]` | Fix those findings, asking as the mode and class require. `--approve` also records an approval for that fix kind on that machine. |
+| `fleetdoctor fix --approved` | Apply every open finding covered by an approval. |
+| `fleetdoctor leave <finding-id> [--always] [--note TEXT]` | Write a "leave it" rule. |
+| `fleetdoctor diff <finding-id>` | Fetch and show what a fix would change. |
+| `fleetdoctor news [--mark-shown]` | Findings and unknowns not yet shown to the user. |
+| `fleetdoctor edit` | Open the config in `$EDITOR`. |
+| `fleetdoctor init` | First run, as above. |
+| `fleetdoctor timers [install\|remove\|status] [--notify]` | Manage the systemd user timers: the hourly run and the 5-minute retry on the main machine, the notification timer on a viewer (`--notify`). `init` offers this; it can also be run later. |
+| `fleetdoctor check --scheduled` / `--unreachable` | What the timers run: the hourly run (applies approved fixes only when `unattended` is on), and the retry of unreachable machines only. |
+| `--json` | Machine-readable output for any of the above that prints results. |
+
+On a viewer every command is passed to the main machine over ssh with the
+same options as checks. Commands that ask (`fix` on a destructive finding,
+`edit`, `init` on the main machine) use `ssh -t`, so the question appears in
+the user's terminal. The path to `fleetdoctor` on the main machine is a
+config setting (default `~/.local/bin/fleetdoctor`), since `~/.local/bin` is
+often not on the `PATH` of a non-interactive ssh shell.
+
+### JSON
+
+`--json` output is a contract with Fleetwatch, so it carries a version and
+only grows in backwards-compatible ways within one version:
+
+```json
+{
+  "schema": 1,
+  "generated_at": "2026-10-15T13:00:00Z",
+  "stale": false,
+  "machines": [
+    {"name": "desktop", "state": "drift", "last_checked": "2026-10-15T13:00:04Z", "error": null}
+  ],
+  "findings": [
+    {
+      "id": "stow:desktop:starship",
+      "check": "stow",
+      "machine": "desktop",
+      "subject": "starship",
+      "summary": "starship is stowed here but only xps should have it",
+      "state": "open",
+      "first_seen": "2026-10-15T12:00:03Z",
+      "fingerprint": "sha256:...",
+      "fix": {"kind": "stow.unlink", "class": "normal", "approved": false, "description": "remove starship's links"}
+    }
+  ],
+  "unknowns": [
+    {"check": "repo:~/dotfiles", "machine": "xps", "reason": "git not installed"}
+  ]
+}
+```
+
+## Fleetwatch
+
+Fleet doctor works without Fleetwatch. With Fleetwatch installed on a viewer:
+
+- **Fleetwatch reports, Fleet doctor judges.** Fleetwatch keeps showing git
+  ahead/behind as a plain number, for users without Fleet doctor. Whether that
+  number is drift is Fleet doctor's call, against the config. Fleetwatch never
+  colours or judges it, so the two tools never give conflicting verdicts.
+- Fleetwatch's `bin/fleetwatch` runs `fleetdoctor --json` when the command is
+  on the `PATH` and includes the result in its own JSON. Following
+  Fleetwatch's rule that `bin/fleetwatch` decides and `Fleetwatch.qml` only
+  displays, the QML shows a drift section and runs actions through
+  `bin/fleetwatch`, which calls `fleetdoctor`.
+- The section lists findings per machine with **Fix** and **Leave** actions,
+  unknowns, unreachable machines, and the stale notice. A destructive or
+  interactive fix opens in a floating terminal, the way Fleetwatch's uninstall
+  does, so the confirmation and the diff appear where the user can read them.
+- Drift is not machine health. It does not raise Fleetwatch's health status to
+  warn or bad; it gets its own badge (open question 3).
+- This lands in Fleetwatch after its v0.1.0 release, which is close, so Fleet
+  doctor does not hold that release up.
+
+## Notifications
+
+Findings reach the user through a Fleetwatch badge, a desktop notification once
+per new finding, or both, as `notify` says.
+
+- The machine the user is sitting at asks the main machine for news. The main
+  machine never pushes into another machine's desktop session: it cannot know
+  where the user is, notifications would pile up on machines nobody is at,
+  and raising one in another machine's session over ssh is fragile and close
+  to breaking rule 3.
+- For Fleetwatch users the badge's fetch carries the news too.
+- Without Fleetwatch, a viewer that should show notifications runs a small
+  user timer (every 10 minutes) calling `fleetdoctor news --mark-shown` and
+  `notify-send`. It is opt-in, offered by `init`, and only for machines the
+  user sits at.
+- The main machine records what has been shown in `shown.json`, keyed by
+  finding id and fingerprint, so a finding seen on xps does not pop up again on
+  desktop, and a finding that changes is news again.
+- New unknowns and the stale notice are news too: going quiet is a result
+  the user must hear about (rule 1).
+
+## Stack and repository
+
+- **Language:** Python 3.11 or newer, standard library only, on the main machine
+  and viewers (`tomllib` needs 3.11). Plain bash on checked machines. This is
+  the familiar choice and also the right one: the pattern was built for this
+  job in Fleetwatch. Its cost is that bash checks fail silently easily, which
+  is why the check contract above makes "unknown" the framework's job.
+- **Repository:** its own repo under the Frestina GitHub account, MIT, with an
+  `install.sh` that links `fleetdoctor` into `~/.local/bin`, as fleetdrop does.
+- **Tests:** judges are tested with recorded collector output. Collectors are
+  tested by running them locally (`bash -s`) against throwaway `$HOME`
+  fixtures built in a temp directory: stow trees, git repos with remotes,
+  dangling links. No test needs ssh or a second machine.
+- **Fixtures and examples** use fictional machine names, users and
+  documentation addresses (192.0.2.0/24), never real ones.
+
+## Security
+
+- Far-side output is untrusted input: it only ever supplies facts. Machine
+  identity, ssh targets and fix templates come from the main machine.
+- Paths from the far side are validated before they reach a fix and are passed
+  quoted, never interpolated into a script.
+- The config contains code that runs on every machine, so it must be owned by
+  the user and not writable by group or others.
+- Nothing runs as root, and no fix uses sudo.
+- Text from checked machines shown in Fleetwatch is rendered as plain text.
+
+## Acceptance scenarios
+
+Each of these must hold, and each should have a test.
+
+1. The dotfiles repo on desktop is two commits behind xps: reported on
+   desktop, naming xps as ahead. The pull waits for the user.
+2. A stow package was removed from the dotfiles and desktop still has its
+   links: each stale link is reported, and `stow.remove-stale-link` removes
+   them.
+3. A tool comes from the wrong place, in each of three ways: its command link
+   in `~/.local/bin` points into an old checkout on one machine; its plugin
+   directory is linked to an old dev path; a process of it is running from an
+   old copy. Each is reported with both paths and no fix.
+4. The fleetdrop hosts file is missing on one machine and a plain copy on
+   another: the first is reported as not stowed, the second as a plain file
+   where a link should be, whose fix is destructive and shows the diff first.
+5. starship stowed only on xps, with `only.starship = ["xps"]` or a "leave it"
+   rule: not reported. With an `as-is` rule, a change to starship's links on
+   that machine is reported again.
+6. A check that times out, exits non-zero or prints nothing reads unknown and
+   the machine never reads clean.
+7. A machine that is off reads "unreachable, last checked <time>". When it
+   comes back, it is checked within 5 minutes.
+8. With the main machine off for three hours, every viewer shows "Fleet doctor
+   hasn't run since <time>".
+9. With default settings, the hourly run changes nothing on any machine.
+10. In auto mode with unattended fixes on, a destructive fix still asks, and a
+    needs-key fix still waits.
+11. A live ssh session into desktop with a forwarded agent still works after an
+    hourly run: the agent socket was not repointed.
+12. Approving a fix from xps runs it from the main machine, re-checks, and
+    shows `fixed` only if the re-check is clean.
+
+## Rejected
+
+- **Becoming a config manager** (chezmoi, Ansible, Nix home-manager). They own
+  the desired state and build machines from it. Fleet doctor would compete
+  with mature tools and lose; it watches whatever setup the user already has.
+- **Each machine checking itself.** No ssh limits, but every machine would need
+  the config, and keeping that file identical everywhere is the drift the tool
+  exists to catch.
+- **Event triggers** (re-check when a file the config cares about changes).
+  Seeing an event on another machine needs a watcher on every machine, a
+  partial copy of the config on each, and a connection back to a main machine
+  that may be asleep. Hourly runs plus check-on-return catch the same drift
+  within an hour.
+- **Changing the user's ssh config or firewall** to get around connection
+  limits.
+- **Approval per instance.** The user would end up approving nearly every
+  finding once.
+- **A separate mute list for "leave it".** Intent would live in two places.
+- **Rewriting the config to record "leave it" as a domain rule.** The standard
+  library cannot write TOML back with the user's comments intact; appending a
+  table keeps the user's text untouched.
+- **Both tools judging git ahead/behind.** Two verdicts on the same fact break
+  trust in both.
+- **The main machine notifying every machine.** See Notifications.
+- **Reading `~/.ssh/config` directly as the machine list.** See The machine
+  list.
+- **Fetching git remotes on every check by default.** A fetch can need the
+  user's key, which an unattended run does not have.
+- **Fixing plugin versions or restarting processes.** Updating is installing,
+  which is outside the line, and restarting breaks rule 3.
+- **Depending on `gum` for prompts.** Fleet doctor is for machines without
+  Omarchy too.
+
+## Open questions
+
+1. **How does the drift badge look in Fleetwatch's bar** next to the health
+   count? To be settled in the Fleetwatch repo when the section is built.
