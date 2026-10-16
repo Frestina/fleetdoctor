@@ -1,0 +1,185 @@
+"""One run: collect from machines, judge, and record the results.
+
+Each machine's call holds that machine's lock, so runs, retries and fixes
+never overlap on one machine. A run that cannot get the lock within the call
+deadline records the machine as unknown for this run, never as clean. The
+results are then read, changed and written under the results lock.
+
+Judges see the newest facts of every machine: this run's where it reached the
+machine, otherwise those of the last call that did. Only the machines this
+run reached get new findings; the others keep theirs.
+"""
+
+import dataclasses
+import datetime
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from fleetdoctor import collect, locks, results
+from fleetdoctor.checks import Check
+from fleetdoctor.config import Machine
+from fleetdoctor.findings import Finding, Judgement
+from fleetdoctor.results import MachineResult, Results
+
+
+def run(
+    machines: Sequence[Machine],
+    checks: Sequence[Check],
+    only: Sequence[str] | None = None,
+    *,
+    ssh_options: Sequence[str] = (),
+    deadline: float = collect.DEADLINE,
+    limit: int = collect.OUTPUT_LIMIT,
+    state_dir: Path | None = None,
+) -> Results:
+    """Check `only` those machines, or all of them, and record the results.
+
+    machines is the whole machine list from the config. Returns the results
+    as written.
+    """
+    names = [m.name for m in machines]
+    if only is None:
+        targets = list(machines)
+    else:
+        unknown = [n for n in only if n not in names]
+        if unknown:
+            raise ValueError(f"not in [machines]: {', '.join(unknown)}")
+        targets = [m for m in machines if m.name in only]
+    state_dir = results.state_dir() if state_dir is None else state_dir
+    started = _now()
+
+    def visit(machine: Machine) -> collect.MachineFacts | None:
+        lock = state_dir / "locks" / f"{machine.name}.lock"
+        with locks.held(lock, wait=deadline) as got:
+            if not got:
+                return None
+            return collect.collect(machine, checks, ssh_options, deadline, limit)
+
+    with ThreadPoolExecutor(max(len(targets), 1)) as pool:
+        visits = dict(zip((m.name for m in targets), pool.map(visit, targets)))
+
+    busy = f"busy: another run or fix held the machine past the {deadline:g}s deadline"
+    path = state_dir / results.FILE
+    with locks.held(state_dir / results.LOCK):
+        new = record(results.load(path), machines, checks, visits, busy,
+                     full=len(targets) == len(machines), now=started)
+        results.save(new, path)
+    return new
+
+
+def record(
+    old: Results,
+    machines: Sequence[Machine],
+    checks: Sequence[Check],
+    visits: dict[str, collect.MachineFacts | None],
+    busy: str,
+    full: bool,
+    now: datetime.datetime,
+) -> Results:
+    """The results after a run. visits holds None for a machine left busy."""
+    names = {m.name for m in machines}
+    reached = {n: v for n, v in visits.items() if v is not None and v.unreachable is None}
+
+    # Machines no longer in the config, and their findings, go.
+    kept = {n: r for n, r in old.machines.items() if n in names}
+    newest = {n: r.facts for n, r in kept.items()}
+    newest.update((n, v.facts) for n, v in reached.items())
+    judged, judged_unknown = judge(machines, checks, newest)
+
+    out: dict[str, MachineResult] = {}
+    for machine in machines:
+        name = machine.name
+        before = kept.get(name, MachineResult(state="unknown"))
+        if name not in visits:
+            if name in kept:
+                out[name] = dataclasses.replace(before)
+            continue
+        visit = visits[name]
+        if visit is None:
+            applicable = [c.id for c in checks if c.applies_to(machine)]
+            out[name] = dataclasses.replace(
+                before, state="unknown", error=busy,
+                unknown=dict.fromkeys(applicable, busy),
+            )
+        elif visit.unreachable is not None:
+            out[name] = dataclasses.replace(
+                before, state="unreachable", error=visit.unreachable,
+            )
+        else:
+            out[name] = MachineResult(
+                state="unknown",  # set below, once the findings are known
+                last_checked=visit.checked_at.replace(microsecond=0),  # as stored
+                facts=dict(visit.facts),
+                unknown={**visit.unknown, **judged_unknown.get(name, {})},
+            )
+
+    first_seen = {f.id: f.first_seen for f in old.findings}
+    fresh = {
+        f.id: dataclasses.replace(f, first_seen=first_seen.get(f.id) or now)
+        for f in judged
+        if set(f.machines) & reached.keys()
+    }
+    findings = [
+        f for f in old.findings
+        if not set(f.machines) & reached.keys()
+        and set(f.machines) <= names
+        and f.id not in fresh
+    ] + list(fresh.values())
+
+    for machine in machines:
+        r = out.get(machine.name)
+        if r is not None and r.state != "unreachable" and r.error is None:
+            r.state = results.machine_state(
+                machine.name, [c.id for c in checks if c.applies_to(machine)],
+                r.facts, r.unknown, findings,
+            )
+
+    return Results(
+        last_full_run=now if full else old.last_full_run,
+        machines=out,
+        findings=findings,
+    )
+
+
+def judge(
+    machines: Sequence[Machine],
+    checks: Sequence[Check],
+    facts: dict[str, dict[str, tuple[str, ...]]],
+) -> tuple[list[Finding], dict[str, dict[str, str]]]:
+    """Run every check's judge on the facts it has.
+
+    Returns the findings, and machine name to check id to why that check is
+    unknown there. A judge that fails, or a check without one, makes each
+    machine it would have judged unknown (rule 1).
+    """
+    findings: list[Finding] = []
+    unknown: dict[str, dict[str, str]] = {}
+    for check in checks:
+        given = {
+            m.name: facts[m.name][check.id]
+            for m in machines
+            if check.applies_to(m) and check.id in facts.get(m.name, {})
+        }
+        if not given:
+            continue
+        if check.judge is None:
+            verdict = Judgement(unknown={m: "has no judge" for m in given})
+        else:
+            try:
+                verdict = check.judge(given)
+                if not isinstance(verdict, Judgement):
+                    raise TypeError(f"returned {type(verdict).__name__}, not a Judgement")
+            except Exception as e:  # noqa: BLE001: any failure is "unknown"
+                why = f"judge failed: {type(e).__name__}: {e}"
+                verdict = Judgement(unknown={m: why for m in given})
+        for machine, reason in verdict.unknown.items():
+            if machine in given:
+                unknown.setdefault(machine, {})[check.id] = reason
+        findings.extend(verdict.findings)
+    return findings, unknown
+
+
+def _now() -> datetime.datetime:
+    # To the second, as results.json keeps times.
+    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)

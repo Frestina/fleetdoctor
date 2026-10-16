@@ -164,7 +164,10 @@ On the main machine:
 
 - `~/.config/fleetdoctor/config.toml`: the config, including user checks,
   approvals and "leave it" rules.
-- `~/.local/state/fleetdoctor/results.json`: the last result per machine.
+- `~/.local/state/fleetdoctor/results.json`: the last result per machine,
+  with the facts from its last call that reached it. It is replaced whole (a
+  temp file, then a rename), so a run that dies mid-write leaves the previous
+  results readable.
 - `~/.local/state/fleetdoctor/shown.json`: which findings have been shown to
   the user, so a notification seen on xps does not pop up again on desktop.
 - `~/.local/state/fleetdoctor/log`: one line per fix attempted: when, which
@@ -319,7 +322,9 @@ so a fix is never classed by default.
 - **Identity.** A finding's id is `<check>:<machine>:<subject>`, for example
   `stow:desktop:starship` or `file:xps:~/.config/fleetdrop/hosts`. A finding
   across machines uses `*` as the machine. The id is stable across runs, and
-  is what approvals, "leave it" rules and `shown.json` refer to.
+  is what approvals, "leave it" rules and `shown.json` refer to. Its check
+  part is the kind of check (`stow`, `file`, `repo`) and holds no `:`.
+  `first_seen` is when the id was first reported in an unbroken line of runs.
 - **Fingerprint.** A hash of the facts that make up the finding (the link
   states, the content hashes, the commit counts). It is what lets a "leave it,
   as it stands" rule notice that the difference has changed.
@@ -329,6 +334,12 @@ so a fix is never classed by default.
 - **Machine states:** `clean`, `drift` (open findings), `unknown` (at least one
   check unknown and no open findings), `unreachable` (with the time of the last
   successful check and the ssh error).
+- **A run for some machines** (`fleetdoctor check desktop`, the retry of
+  unreachable machines) updates only those. They are compared with the other
+  machines' facts from the last call that reached each. An unreachable
+  machine keeps its findings and the time of its last successful check. A
+  machine whose lock another run held past the deadline keeps them too, and
+  reads unknown for this run.
 - **Run state:** if the last full run is older than `stale_after` (default
   2 hours), every viewer shows "Fleet doctor hasn't run since <time>" in place
   of the last report.

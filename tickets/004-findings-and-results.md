@@ -45,11 +45,11 @@ machines, and results that survive between runs.
 
 ## Done when
 
-- [ ] Ids are stable across runs for the same drift; the fingerprint changes
+- [x] Ids are stable across runs for the same drift; the fingerprint changes
       when the facts do.
-- [ ] Comparison tests: reference given, 2 against 1, three different values.
-- [ ] Machine state tests, including "one check unknown, nothing found" is
+- [x] Comparison tests: reference given, 2 against 1, three different values.
+- [x] Machine state tests, including "one check unknown, nothing found" is
       `unknown`, not `clean`.
-- [ ] A crash mid-write leaves the previous `results.json` readable.
-- [ ] Two overlapping runs do not interleave on one machine; the waiting one
+- [x] A crash mid-write leaves the previous `results.json` readable.
+- [x] Two overlapping runs do not interleave on one machine; the waiting one
       records unknown after the deadline.

@@ -28,8 +28,10 @@ class Check:
     variables: what the collector needs from the config, set as shell-quoted
         bash variables before it runs. A tuple becomes a bash array.
     machines: the machine names it applies to; None means every machine.
-    judge: turns facts from all machines into findings (004 and the check
-        tickets settle its signature).
+    judge: turns facts from all machines into findings. It is called with
+        machine name to that machine's facts, for each machine the check
+        applies to and has facts from, and returns a findings.Judgement. It
+        may use findings.compare() to compare machines.
     """
 
     id: str

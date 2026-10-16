@@ -1,0 +1,221 @@
+"""Findings, what a judge returns, and the shared way of comparing machines.
+
+A judge turns facts from every machine into a Judgement: findings, and the
+machines it could not judge (unknown, with a reason). compare() is how judges
+compare one subject across machines, with a named reference machine or with
+each other, so every check compares the same way.
+"""
+
+import datetime
+import hashlib
+import json
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+
+from fleetdoctor.config import FIX_CLASSES, FIX_KINDS
+
+ACROSS = "*"  # the machine of a finding across machines
+# Finding states. 012 adds "left", 013 "fixed" and "failed".
+STATES = ("open",)
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def canonical(value) -> str:
+    """Canonical JSON: sorted keys, no spaces, tuples as lists."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False, allow_nan=False)
+
+
+def fingerprint(facts) -> str:
+    return "sha256:" + hashlib.sha256(canonical(facts).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Fix:
+    """What a finding's fix would do. Carried out in 013."""
+
+    kind: str
+    fix_class: str
+    description: str
+
+    def __post_init__(self):
+        if self.kind not in FIX_KINDS and not self.kind.startswith("user."):
+            raise ValueError(f"not a fix kind: {self.kind!r}")
+        if self.fix_class not in FIX_CLASSES:
+            raise ValueError(f"not a fix class: {self.fix_class!r}")
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One piece of drift on one subject, on one machine or across machines.
+
+    check: the kind of check, such as "stow" or "file". It comes first in the
+        id, so it holds no ":".
+    machine: a machine name, or "*" across machines.
+    machines: the machines it concerns: only `machine`, or for "*" those in
+        the groups it lists.
+    facts: what makes up the finding (link states, hashes, commit counts),
+        JSON-able. The fingerprint is their hash.
+    first_seen: set by the results store, when the id was first reported in
+        an unbroken line of runs.
+    """
+
+    check: str
+    machine: str
+    subject: str
+    summary: str
+    facts: object
+    fix: Fix | None = None
+    machines: tuple[str, ...] = ()
+    state: str = "open"
+    first_seen: datetime.datetime | None = None
+
+    def __post_init__(self):
+        if not self.check or ":" in self.check or _CONTROL.search(self.check):
+            raise ValueError(f"finding check must be one line without ':': {self.check!r}")
+        if not self.machine or ":" in self.machine or _CONTROL.search(self.machine):
+            raise ValueError(f"finding machine must be a name or '*': {self.machine!r}")
+        if not self.subject or _CONTROL.search(self.subject):
+            raise ValueError(f"finding subject must be one non-empty line: {self.subject!r}")
+        if self.state not in STATES:
+            raise ValueError(f"not a finding state: {self.state!r}")
+        if self.machine == ACROSS:
+            if not self.machines:
+                raise ValueError(f"{self.id}: a finding across machines names them")
+        elif self.machines not in ((), (self.machine,)):
+            raise ValueError(f"{self.id}: concerns only {self.machine}")
+        else:
+            object.__setattr__(self, "machines", (self.machine,))
+        canonical(self.facts)  # fails now, not when stored, if not JSON-able
+
+    @property
+    def id(self) -> str:
+        return f"{self.check}:{self.machine}:{self.subject}"
+
+    @property
+    def fingerprint(self) -> str:
+        return fingerprint(self.facts)
+
+
+@dataclass
+class Judgement:
+    """What a judge found: findings, and machine to the reason it could not say."""
+
+    findings: list[Finding] = field(default_factory=list)
+    unknown: dict[str, str] = field(default_factory=dict)
+
+    def add(self, other: "Judgement") -> "Judgement":
+        self.findings.extend(other.findings)
+        for machine, reason in other.unknown.items():
+            self.unknown[machine] = (
+                f"{self.unknown[machine]}; {reason}" if machine in self.unknown else reason
+            )
+        return self
+
+
+@dataclass(frozen=True)
+class Group:
+    """Machines whose values are identical, in the order given."""
+
+    value: object
+    machines: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """Machines grouped by value, and the group the others are compared with.
+
+    groups: largest first; equal sizes keep the order of their first machine.
+    reference: the group holding the named reference machine, or the largest
+        group when it is the only largest. None when the named machine has no
+        value, or when no group is the largest.
+    named: the reference machine, when one was named.
+    """
+
+    groups: tuple[Group, ...]
+    reference: Group | None
+    named: str | None = None
+
+    @property
+    def outside(self) -> tuple[tuple[str, object], ...]:
+        """(machine, value) for each machine outside the reference group."""
+        if self.reference is None:
+            return ()
+        return tuple((m, g.value) for g in self.groups if g is not self.reference
+                     for m in g.machines)
+
+    @property
+    def split(self) -> bool:
+        """No named reference and no largest group: one finding lists the groups."""
+        return self.named is None and self.reference is None
+
+
+def group(values: Mapping[str, object], reference: str | None = None) -> Comparison:
+    """Group machines by value, and pick the reference group.
+
+    values maps machine name to a JSON-able value, for each machine with
+    facts. Values are equal when their canonical JSON is.
+    """
+    by_key: dict[str, list] = {}
+    for machine, value in values.items():
+        by_key.setdefault(canonical(value), [value, []])[1].append(machine)
+    groups = tuple(sorted((Group(v, tuple(ms)) for v, ms in by_key.values()),
+                          key=lambda g: -len(g.machines)))
+    if reference is not None:
+        ref = next((g for g in groups if reference in g.machines), None)
+    elif len(groups) == 1 or (groups and len(groups[0].machines) > len(groups[1].machines)):
+        ref = groups[0]
+    else:
+        ref = None
+    return Comparison(groups, ref, reference)
+
+
+def compare(
+    check: str,
+    subject: str,
+    values: Mapping[str, object],
+    reference: str | None = None,
+    *,
+    show: Callable[[object], str] = str,
+    fix: Callable[[str, object, Group], Fix | None] | None = None,
+) -> Judgement:
+    """Compare one subject across machines, as the spec's comparison note says.
+
+    With a named reference machine, each other machine whose value differs
+    gets a finding; when the reference has no value, the others are unknown.
+    Otherwise the largest group of identical machines is the reference, and
+    each machine outside it gets a finding. With no largest group (three
+    machines, three values) one finding across machines lists the groups.
+
+    show turns a value into a few words for the summary. fix, given the
+    machine, its value and the reference group, returns that finding's fix.
+    """
+    c = group(values, reference)
+    if reference is not None and c.reference is None:
+        why = f"reference machine {reference} has no result"
+        return Judgement(unknown={m: why for m in values})
+
+    if c.split:
+        listed = "; ".join(f"{', '.join(g.machines)}: {show(g.value)}" for g in c.groups)
+        return Judgement(findings=[Finding(
+            check, ACROSS, subject,
+            f"{subject} differs with no majority ({listed})",
+            {"groups": [{"machines": list(g.machines), "value": g.value}
+                        for g in c.groups]},
+            machines=tuple(m for g in c.groups for m in g.machines),
+        )])
+
+    ref = c.reference
+    where = f"{reference} (the reference)" if reference else ", ".join(ref.machines)
+    findings = [
+        Finding(
+            check, machine, subject,
+            f"{subject} is {show(value)} here and {show(ref.value)} on {where}",
+            {"value": value, "reference": ref.value},
+            fix=fix(machine, value, ref) if fix else None,
+        )
+        for machine, value in c.outside
+    ]
+    return Judgement(findings=findings)
