@@ -200,12 +200,25 @@ fact that happens to look like a frame line (a file name, a line of a file)
 therefore cannot end a frame early or fake another check's. Each collector
 reads stdin from `/dev/null`, so it cannot swallow the rest of the script.
 
+Every collector prints at least one line, even when it has nothing to report
+(a built-in collector starts with a line saying what it looked at), so an
+empty frame always means something went wrong.
+
+The main machine reads at most 16 MiB of output from one call, and the far
+side keeps only the end of each collector's stderr. A call that prints more
+is stopped, and every check without a complete frame is unknown, "output over
+16 MiB". A runaway collector, such as a `find /` in a user check, must not
+fill the main machine's memory and have the kernel kill something the user
+is running (rule 3).
+
 How "unknown" is decided is part of the framework, not left to each check,
 because bash checks are easy to get wrong silently (rule 1):
 
 - no `@@end` line (the call was cut off, the deadline passed): unknown, "cut off"
 - `rc` not 0, or the check timed out: unknown, with the last line of stderr
-- the frame is empty where the check must print facts: unknown, "printed nothing"
+- the frame is empty: unknown, "printed nothing"
+- the call printed more than 16 MiB: unknown, "output over 16 MiB", for every
+  check without a complete frame
 - a tool the check needs is missing on that machine (`git`, `stow`): unknown,
   "git not installed", never clean
 

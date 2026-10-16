@@ -21,9 +21,6 @@ Paths already ruled out are not here; they are under
   then read unknown, "cut off": safe under rule 1, but it points the user
   the wrong way. A few lines next to the ForwardAgent check in
   `config._ssh_options`.
-- **A cap on how much a collector may print.** The main machine reads each
-  call's whole output into memory. A collector that prints without end is
-  stopped only by the 60 s deadline.
 - **Backups before destructive fixes.** Copy a file to
   `~/.local/state/fleetdoctor/backup/` on its machine before deleting or
   overwriting it. Not in the spec; worth deciding once destructive fixes
