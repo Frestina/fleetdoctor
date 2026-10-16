@@ -1,6 +1,7 @@
 """The collector framework, the ssh call and "unknown" (ticket 003)."""
 
 import datetime
+import resource
 import time
 import unittest
 
@@ -171,6 +172,52 @@ class UnknownTest(FleetTest):
         self.assertEqual(result.unknown, {"a": "exit 4"})
 
 
+class OutputLimitTest(FleetTest):
+    def collect(self, *checks, **kwargs):
+        return collect.collect(self.fleet.machine("bench"), checks, **kwargs)
+
+    def test_a_flood_is_stopped_at_the_default_limit(self):
+        result = self.collect(Check("flood", "yes", timeout=5))
+        self.assertEqual(result.unknown, {"flood": "output over 16 MiB"})
+        self.assertEqual(result.facts, {})
+
+    def test_memory_stays_bounded(self):
+        # Without the limit, yes would print gigabytes within its timeout.
+        before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        start = time.monotonic()
+        result = self.collect(Check("flood", "yes", timeout=3), limit=64 * 1024)
+        self.assertLess(time.monotonic() - start, 2)
+        grown_kib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before
+        self.assertLess(grown_kib, 32 * 1024)
+        self.assertEqual(result.unknown, {"flood": "output over 64 KiB"})
+
+    def test_frames_completed_before_the_flood_keep_their_facts(self):
+        result = self.collect(
+            Check("before", "echo before"),
+            Check("flood", "echo start; yes", timeout=3),
+            Check("after", "echo after"),
+            limit=64 * 1024,
+        )
+        self.assertEqual(result.facts, {"before": ("before",)})
+        self.assertEqual(result.unknown, {"flood": "output over 64 KiB",
+                                          "after": "output over 64 KiB"})
+        self.assertIsNone(result.unreachable)
+
+    def test_a_stderr_flood_still_gives_its_last_line(self):
+        result = self.collect(
+            Check("noisy", "yes noise | head -n 4000000 >&2; echo out\n"
+                           "printf 'the last line\\n' >&2; exit 5"),
+            Check("next", "echo next"),
+            limit=64 * 1024,
+        )
+        self.assertEqual(result.unknown, {"noisy": "exit 5: the last line"})
+        self.assertEqual(result.facts, {"next": ("next",)})
+
+    def test_a_short_stderr_line_without_a_newline(self):
+        result = self.collect(Check("a", "printf 'no newline' >&2; exit 1"))
+        self.assertEqual(result.unknown, {"a": "exit 1: no newline"})
+
+
 class UnreachableTest(FleetTest):
     def test_reports_the_ssh_error_and_no_facts(self):
         self.fleet.unreachable("crate")
@@ -227,9 +274,9 @@ class ParseTest(unittest.TestCase):
     AT = datetime.datetime(2026, 10, 15, 13, 0, tzinfo=datetime.timezone.utc)
     CHECKS = [Check("a", "true"), Check("b", "true")]
 
-    def parse(self, stdout, stderr="", rc=0, machine=Machine("bench"), passed=None):
+    def parse(self, stdout, stderr="", rc=0, machine=Machine("bench"), stopped=None):
         return collect.parse(machine, self.CHECKS, self.NONCE, stdout, stderr, rc,
-                             passed, self.AT)
+                             stopped, self.AT)
 
     def test_no_frames_and_exit_255_is_unreachable(self):
         result = self.parse("", "Warning: something\nssh: Could not resolve "
@@ -266,6 +313,14 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(result.facts, {"a": ("@@end a rc=0", "@@end other a rc=0",
                                               f"@@stderr {n} b x", f"@@end {n} a rc=0x")})
         self.assertEqual(result.unknown, {"b": "cut off"})
+
+    def test_a_line_cut_short_when_stopped_is_dropped(self):
+        n = self.NONCE
+        # Cut inside "rc=137": b did not end with exit 1, it was stopped.
+        out = f"@@begin {n} a\nx\n\n@@end {n} a rc=0\n@@begin {n} b\nfact\n\n@@end {n} b rc=1"
+        result = self.parse(out, stopped="output over 1 KiB")
+        self.assertEqual(result.facts, {"a": ("x",)})
+        self.assertEqual(result.unknown, {"b": "output over 1 KiB"})
 
     def test_frames_for_checks_not_sent_are_ignored(self):
         n = self.NONCE

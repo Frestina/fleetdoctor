@@ -15,9 +15,12 @@ one call, which nothing on the far side can see.
 import datetime
 import os
 import secrets
+import select
+import selectors
 import shlex
 import signal
 import subprocess
+import time
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -27,6 +30,12 @@ from fleetdoctor.checks import Check
 from fleetdoctor.config import Machine
 
 DEADLINE = 60  # seconds, for one machine's whole call
+# Bytes of stdout read from one call. More would let a runaway collector fill
+# the main machine's memory, and the kernel then kills something the user runs
+# (rule 3).
+OUTPUT_LIMIT = 16 * 1024 * 1024
+# Bytes of the call's own stderr kept, from its end, for the ssh error.
+_STDERR_KEEP = 64 * 1024
 
 SSH = ("ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4",
        "-o", "ForwardAgent=no")
@@ -105,6 +114,7 @@ def collect_all(
     checks: Sequence[Check],
     ssh_options: Sequence[str] = (),
     deadline: float = DEADLINE,
+    limit: int = OUTPUT_LIMIT,
 ) -> list[MachineFacts]:
     """Collect from every machine in parallel, in the order given."""
     machines = list(machines)
@@ -112,7 +122,7 @@ def collect_all(
         return []
     with ThreadPoolExecutor(len(machines)) as pool:
         return list(pool.map(
-            lambda m: collect(m, checks, ssh_options, deadline), machines
+            lambda m: collect(m, checks, ssh_options, deadline, limit), machines
         ))
 
 
@@ -121,6 +131,7 @@ def collect(
     checks: Sequence[Check],
     ssh_options: Sequence[str] = (),
     deadline: float = DEADLINE,
+    limit: int = OUTPUT_LIMIT,
 ) -> MachineFacts:
     """Run the checks that apply to one machine, in one call."""
     checks = [c for c in checks if c.applies_to(machine)]
@@ -129,7 +140,7 @@ def collect(
     checked_at = datetime.datetime.now(datetime.timezone.utc)
     cmd = command(machine, ssh_options)
     try:
-        # Its own session, so the deadline can stop everything it started here.
+        # Its own session, so a stopped call can be ended with all it started here.
         proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, cwd=Path.home(), start_new_session=True,
@@ -138,28 +149,81 @@ def collect(
         return parse(machine, checks, nonce, "", f"cannot run {cmd[0]}: {e.strerror}",
                      None, None, checked_at)
 
-    passed = None
-    try:
-        out, err = proc.communicate(script, timeout=deadline)
-    except subprocess.TimeoutExpired:
-        passed = deadline
+    out, err, stopped = _talk(proc, script, deadline, limit)
+    return parse(
+        machine, checks, nonce,
+        out.decode("utf-8", "replace"), err.decode("utf-8", "replace"),
+        proc.returncode, stopped, checked_at,
+    )
+
+
+def _talk(proc: subprocess.Popen, script: bytes, deadline: float, limit: int):
+    """Send the script and read the call's output, within the deadline and limit.
+
+    Returns (stdout, the end of stderr, why the call was stopped or None). A
+    stopped call is killed with everything it started here. Its pipes are
+    closed, so a collector still running under its own timeout gets SIGPIPE on
+    its next write rather than being waited for.
+    """
+    end = time.monotonic() + deadline
+    out, err = bytearray(), bytearray()
+    sent = 0
+    stopped = None
+    with selectors.DefaultSelector() as sel:
+        sel.register(proc.stdin, selectors.EVENT_WRITE)
+        sel.register(proc.stdout, selectors.EVENT_READ)
+        sel.register(proc.stderr, selectors.EVENT_READ)
+        while stopped is None and sel.get_map():
+            left = end - time.monotonic()
+            if left <= 0:
+                stopped = f"cut off at the {deadline:g}s deadline"
+                break
+            for key, _ in sel.select(left):
+                f = key.fileobj
+                if f is proc.stdin:
+                    try:
+                        # Up to PIPE_BUF bytes never blocks once the pipe is writable.
+                        sent += os.write(f.fileno(), script[sent:sent + select.PIPE_BUF])
+                    except BrokenPipeError:
+                        sent = len(script)
+                    if sent >= len(script):
+                        sel.unregister(f)
+                        f.close()
+                    continue
+                chunk = os.read(f.fileno(), 65536)
+                if not chunk:
+                    sel.unregister(f)
+                    continue
+                if f is proc.stderr:
+                    err += chunk
+                    del err[:-_STDERR_KEEP]
+                    continue
+                if len(out) + len(chunk) > limit:
+                    out += chunk[:limit - len(out)]
+                    stopped = f"output over {_size(limit)}"
+                    break
+                out += chunk
+    if stopped is None:
+        try:
+            proc.wait(timeout=max(end - time.monotonic(), 0.1))
+        except subprocess.TimeoutExpired:
+            stopped = f"cut off at the {deadline:g}s deadline"
+    if stopped is not None:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        try:
-            out, err = proc.communicate(timeout=5)
-        except subprocess.TimeoutExpired as e:
-            # A collector's own timeout still holds the pipes; stop listening.
-            out, err = e.stdout or b"", e.stderr or b""
-            proc.stdout.close()
-            proc.stderr.close()
-            proc.wait()
-    return parse(
-        machine, checks, nonce,
-        out.decode("utf-8", "replace"), err.decode("utf-8", "replace"),
-        proc.returncode, passed, checked_at,
-    )
+    for f in (proc.stdin, proc.stdout, proc.stderr):
+        f.close()
+    proc.wait()
+    return bytes(out), bytes(err), stopped
+
+
+def _size(n: int) -> str:
+    for unit, size in (("MiB", 1024 * 1024), ("KiB", 1024)):
+        if n % size == 0:
+            return f"{n // size} {unit}"
+    return f"{n} bytes"
 
 
 def parse(
@@ -169,14 +233,18 @@ def parse(
     stdout: str,
     stderr: str,
     returncode: int | None,
-    deadline_passed: float | None,
+    stopped: str | None,
     checked_at: datetime.datetime,
 ) -> MachineFacts:
     """Turn one call's output into facts per check, or unknown with a reason.
 
-    returncode is None when the call could not be started; deadline_passed is
-    the deadline in seconds when the call was stopped for passing it.
+    returncode is None when the call could not be started. stopped says why
+    the call was stopped (the deadline, the output limit), and is the reason
+    for every check without a complete frame.
     """
+    if stopped is not None:
+        # The last line may have been cut short mid-way, "rc=137" to "rc=1".
+        stdout = stdout[:stdout.rfind("\n") + 1]
     frames = _frames(stdout, nonce, {c.id for c in checks})
     call_error = _last_line(stderr)
 
@@ -186,8 +254,8 @@ def parse(
             unreachable=call_error or f"ssh exited {returncode}",
         )
 
-    if deadline_passed is not None:
-        cut_off = f"cut off at the {deadline_passed:g}s deadline"
+    if stopped is not None:
+        cut_off = stopped
     elif call_error:
         cut_off = f"cut off: {call_error}"
     else:
