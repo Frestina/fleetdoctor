@@ -3,14 +3,20 @@
 import datetime
 import threading
 import time
+import unittest
 from unittest import mock
 
 from fleetdoctor import results, run
 from fleetdoctor.checks import Check
+from fleetdoctor.collect import MachineFacts
+from fleetdoctor.config import Machine
+from fleetdoctor.results import Results
 from fleetdoctor.findings import Judgement, compare
 from tests.fleet import FleetTest
 
-T = datetime.datetime(2026, 10, 15, 13, 0, 4, tzinfo=datetime.timezone.utc)
+# Runs here start at T or later, which is after the real time of every call
+# made before them, as with runs one after another.
+T = datetime.datetime(2036, 10, 15, 13, 0, 4, tzinfo=datetime.timezone.utc)
 
 
 def nothing(facts):
@@ -234,3 +240,67 @@ class LockTest(RunTest):
         self.assertEqual(r.machines["bench"].last_checked,
                          first.machines["bench"].last_checked)
         self.assertEqual([f.id for f in r.findings], ["value:bench:~/value"])
+
+
+class OverlappingRecordsTest(unittest.TestCase):
+    """Two runs that overlap record in the opposite order from their calls."""
+
+    MACHINES = (Machine("anvil", local=True), Machine("bench"), Machine("crate"))
+    CHECKS = [value_check()]
+
+    def at(self, minute, second=0):
+        return datetime.datetime(2026, 10, 15, 12, minute, second,
+                                 tzinfo=datetime.timezone.utc)
+
+    def reached(self, name, at, value):
+        return MachineFacts(Machine(name), at, facts={"value": (value,)})
+
+    def record(self, old, visits, now):
+        return run.record(old, self.MACHINES, self.CHECKS, visits, "busy",
+                          full=False, now=now)
+
+    def setUp(self):
+        start = self.at(0) - datetime.timedelta(hours=1)
+        self.before = run.record(
+            Results(), self.MACHINES, self.CHECKS,
+            {n: self.reached(n, start, "same") for n in ("anvil", "bench", "crate")},
+            "busy", full=True, now=start,
+        )
+
+    def test_an_older_view_does_not_undo_newer_drift(self):
+        # A checks bench at 12:00:00, then waits for crate's lock, held by B.
+        # B checks bench at 12:00:30, finds drift and records first.
+        b = self.record(self.before, {"bench": self.reached("bench", self.at(0, 30), "other")},
+                        self.at(0, 30))
+        self.assertEqual(b.machines["bench"].state, "drift")
+        a = self.record(b, {"bench": self.reached("bench", self.at(0), "same"),
+                            "crate": self.reached("crate", self.at(1), "same")},
+                        self.at(0))
+        self.assertEqual(a.machines["bench"], b.machines["bench"])
+        self.assertEqual(a.machines["bench"].last_checked, self.at(0, 30))
+        self.assertEqual([(f.id, f.first_seen) for f in a.findings],
+                         [("value:bench:~/value", self.at(0, 30))])
+        self.assertEqual(a.machines["crate"].last_checked, self.at(1))
+
+    def test_an_older_run_does_not_undo_a_newer_reach(self):
+        # The retry reaches crate at 12:05 and records before a run that
+        # started at 12:00 and found crate unreachable or busy.
+        retry = self.record(self.before, {"crate": self.reached("crate", self.at(5), "other")},
+                            self.at(5))
+        down = MachineFacts(Machine("crate"), self.at(0), unreachable="ssh: no route")
+        for visit in (down, None):
+            with self.subTest(visit=visit):
+                late = self.record(retry, {"crate": visit}, self.at(0))
+                self.assertEqual(late.machines["crate"], retry.machines["crate"])
+                self.assertEqual(late.findings, retry.findings)
+
+    def test_a_newer_visit_still_records(self):
+        r = self.record(self.before, {"bench": self.reached("bench", self.at(0), "other")},
+                        self.at(0))
+        self.assertEqual(r.machines["bench"].state, "drift")
+        down = MachineFacts(Machine("bench"), self.at(1), unreachable="ssh: no route")
+        r = self.record(r, {"bench": down}, self.at(1))
+        self.assertEqual(r.machines["bench"].state, "unreachable")
+        r = self.record(r, {"bench": None}, self.at(2))
+        self.assertEqual(r.machines["bench"].state, "unknown")
+        self.assertEqual(r.machines["bench"].last_checked, self.at(0))

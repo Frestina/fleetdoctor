@@ -77,8 +77,16 @@ def record(
     full: bool,
     now: datetime.datetime,
 ) -> Results:
-    """The results after a run. visits holds None for a machine left busy."""
+    """The results after a run that started at `now`.
+
+    visits holds None for a machine left busy. A visit older than the stored
+    result for its machine counts as no visit.
+    """
     names = {m.name for m in machines}
+    # A run records only once all its machines are done, so a run that
+    # overlapped it may already have recorded a newer result for one of them.
+    # That one stays: an older view must not undo it (rule 1).
+    visits = {n: v for n, v in visits.items() if not _older(v, old.machines.get(n), now)}
     reached = {n: v for n, v in visits.items() if v is not None and v.unreachable is None}
 
     # Machines no longer in the config, and their findings, go.
@@ -178,6 +186,23 @@ def judge(
                 unknown.setdefault(machine, {})[check.id] = reason
         findings.extend(verdict.findings)
     return findings, unknown
+
+
+def _older(
+    visit: collect.MachineFacts | None,
+    stored: MachineResult | None,
+    started: datetime.datetime,
+) -> bool:
+    """Whether the stored result is newer than this visit.
+
+    A visit that reached the machine is as old as its call. One that did not
+    (busy, unreachable) is as old as the run, started at `started`.
+    """
+    if stored is None or stored.last_checked is None:
+        return False
+    if visit is not None and visit.unreachable is None:
+        return visit.checked_at.replace(microsecond=0) < stored.last_checked
+    return stored.last_checked > started
 
 
 def _now() -> datetime.datetime:
