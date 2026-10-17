@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "generated_at": "<time>",
+  "stale": false,
+  "machines": [
+    {
+      "name": "anvil",
+      "state": "clean",
+      "last_checked": "<time>",
+      "error": null
+    },
+    {
+      "name": "bench",
+      "state": "drift",
+      "last_checked": "<time>",
+      "error": null
+    },
+    {
+      "name": "crate",
+      "state": "unknown",
+      "last_checked": "<time>",
+      "error": null
+    },
+    {
+      "name": "dock",
+      "state": "unreachable",
+      "last_checked": "<time>",
+      "error": "ssh: connect to host dock port 22: No route to host"
+    },
+    {
+      "name": "edge",
+      "state": "unknown",
+      "last_checked": null,
+      "error": "not checked yet"
+    }
+  ],
+  "findings": [
+    {
+      "id": "value:bench:~/value",
+      "check": "value",
+      "machine": "bench",
+      "subject": "~/value",
+      "summary": "~/value is other here and same on anvil, crate, dock",
+      "state": "open",
+      "first_seen": "<time>",
+      "fingerprint": "sha256:508aa6e1bd2a7b70ad173cccbadeecd274ba06af71aa13f074dcea1b3720634a",
+      "fix": {
+        "kind": "file.copy",
+        "class": "normal",
+        "approved": true,
+        "description": "copy ~/value from anvil"
+      }
+    }
+  ],
+  "unknowns": [
+    {
+      "check": "broken",
+      "machine": "crate",
+      "reason": "exit 3: no such thing"
+    }
+  ]
+}

@@ -1,0 +1,393 @@
+"""The show, check and edit commands, and the --json contract (ticket 005).
+
+The golden file tests/golden/show.json holds the --json output for a fleet
+with every machine state, times replaced by <time>. After a deliberate
+change to the output, write it again with:
+
+    FD_UPDATE_GOLDEN=1 ./tests/run
+"""
+
+import contextlib
+import datetime
+import io
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+from unittest import mock
+
+from fleetdoctor import cli, results, show
+from fleetdoctor.checks import Check
+from fleetdoctor.findings import Finding, Fix, Judgement, compare
+from fleetdoctor.results import MachineResult, Results
+from tests.fleet import FleetTest
+
+ROOT = Path(__file__).resolve().parent.parent
+COMMAND = ROOT / "bin" / "fleetdoctor"
+GOLDEN = Path(__file__).resolve().parent / "golden" / "show.json"
+TIME = re.compile(r'"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"')
+# Every control character but the line breaks the text output is made of.
+CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
+
+CONFIG = """\
+[machines]
+{machines}
+
+[[approve]]
+fix = "file.copy"
+machines = ["bench"]
+"""
+
+
+def nothing(facts):
+    return Judgement()
+
+
+def value_check():
+    """Prints ~/value; machines are compared with each other, fix file.copy."""
+    def judge(facts):
+        return compare(
+            "value", "~/value", {m: lines[0] for m, lines in facts.items()},
+            fix=lambda machine, value, ref: Fix(
+                "file.copy", "normal", f"copy ~/value from {ref.machines[0]}"),
+        )
+    return Check("value", "cat ~/value", judge=judge)
+
+
+class CommandTest(FleetTest):
+    names = ("anvil", "bench", "crate", "dock")
+
+    def setUp(self):
+        super().setUp()
+        self.config_dir = self.fleet.root / "config"
+        self.state = self.fleet.root / "state" / "fleetdoctor"
+        self.enterContext(mock.patch.dict(os.environ, {
+            "XDG_CONFIG_HOME": str(self.config_dir),
+            "XDG_STATE_HOME": str(self.state.parent),
+        }))
+        self.write_config()
+        for name in self.names:
+            self.fleet.write(name, "value", "same\n")
+        self.checks = [value_check()]
+        self.enterContext(mock.patch("fleetdoctor.checks.for_config",
+                                     lambda cfg: self.checks))
+
+    def write_config(self, names=None, text=None):
+        names = self.names if names is None else names
+        lines = "\n".join(f"{n} = {{ local = true }}" if n == "anvil" else f"{n} = {{}}"
+                          for n in names)
+        path = self.config_dir / "fleetdoctor" / "config.toml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(CONFIG.format(machines=lines) if text is None else text)
+        path.chmod(0o600)
+        return path
+
+    def main(self, *argv):
+        """(exit code, stdout, stderr) of the command, run in this process."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def json(self, *argv):
+        code, out, err = self.main(*argv, "--json")
+        return code, json.loads(out)
+
+    def stored(self):
+        return results.load(self.state / results.FILE)
+
+
+class JsonContractTest(CommandTest):
+    names = ("anvil", "bench", "crate", "dock", "edge")
+
+    def test_golden(self):
+        # anvil clean, bench drift, crate unknown, dock unreachable after a
+        # first run reached it, edge added to the config since.
+        self.write_config(self.names[:4])
+        self.checks.append(Check("broken", "echo half; echo 'no such thing' >&2; exit 3",
+                                 machines=("crate",), judge=nothing))
+        self.fleet.write("bench", "value", "other\n")
+        self.assertEqual(self.main("check")[0], 1)
+        self.fleet.unreachable("dock")
+        self.write_config()
+        code, out, err = self.main("check", "anvil", "bench", "crate", "dock", "--json")
+        self.assertEqual(code, 1, err)
+        got = TIME.sub('"<time>"', out)
+        if os.environ.get("FD_UPDATE_GOLDEN"):
+            GOLDEN.parent.mkdir(exist_ok=True)
+            GOLDEN.write_text(got)
+        self.assertEqual(got, GOLDEN.read_text())
+
+        # The same results, shown without running.
+        code, again, _ = self.main("--json")
+        self.assertEqual(code, 1)
+        self.assertEqual(TIME.sub('"<time>"', again), got)
+
+    def test_exactly_the_spec_fields(self):
+        self.fleet.write("bench", "value", "other\n")
+        _, data = self.json("check")
+        self.assertEqual(list(data), ["schema", "generated_at", "stale", "machines",
+                                      "findings", "unknowns"])
+        self.assertEqual(data["schema"], 1)
+        self.assertEqual(list(data["machines"][0]),
+                         ["name", "state", "last_checked", "error"])
+        [f] = data["findings"]
+        self.assertEqual(list(f), ["id", "check", "machine", "subject", "summary",
+                                   "state", "first_seen", "fingerprint", "fix"])
+        self.assertEqual(list(f["fix"]), ["kind", "class", "approved", "description"])
+
+    def test_json_before_or_after_the_command(self):
+        self.assertEqual(self.json("check")[0], 0)
+        code, out, _ = self.main("--json", "check")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["schema"], 1)
+
+
+class ExitCodeTest(CommandTest):
+    def test_clean(self):
+        code, out, err = self.main("check")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, "anvil  clean\nbench  clean\ncrate  clean\ndock   clean\n")
+        self.assertEqual(self.main()[0], 0)
+
+    def test_drift(self):
+        self.fleet.write("bench", "value", "other\n")
+        code, out, _ = self.main("check")
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "bench  drift\n"
+            "  value:bench:~/value\n"
+            "    ~/value is other here and same on anvil, crate, dock\n"
+            "    fix: copy ~/value from anvil (file.copy, normal, approved)\n", out)
+
+    def test_drift_across_machines(self):
+        self.write_config(("anvil", "bench", "crate"))
+        self.fleet.write("bench", "value", "b\n")
+        self.fleet.write("crate", "value", "c\n")
+        code, out, _ = self.main("check")
+        self.assertEqual(code, 1)
+        self.assertIn("across anvil, bench, crate\n  value:*:~/value\n", out)
+
+    def test_unknown(self):
+        self.checks.append(Check("broken", "exit 3", machines=("crate",), judge=nothing))
+        code, out, _ = self.main("check")
+        self.assertEqual(code, 1)
+        self.assertIn("crate  unknown\n  unknown broken: exit 3\n", out)
+
+    def test_unreachable(self):
+        self.main("check")
+        last = self.stored().machines["dock"].last_checked
+        self.fleet.unreachable("dock")
+        code, out, _ = self.main("check")
+        self.assertEqual(code, 1)
+        when = last.astimezone().strftime("%Y-%m-%d %H:%M")
+        self.assertIn(f"dock   unreachable, last checked {when}\n"
+                      "  ssh: connect to host dock port 22: No route to host\n", out)
+
+    def test_never_reached(self):
+        self.fleet.unreachable("dock")
+        code, out, _ = self.main("check")
+        self.assertEqual(code, 1)
+        self.assertIn("dock   unreachable, last checked never\n", out)
+
+    def test_busy(self):
+        self.main("check")
+        r = self.stored()
+        busy = "busy: another run or fix held the machine past the 60s deadline"
+        r.machines["dock"] = MachineResult("unknown", r.machines["dock"].last_checked,
+                                           busy, r.machines["dock"].facts, {"value": busy})
+        results.save(r, self.state / results.FILE)
+        code, out, _ = self.main()
+        self.assertEqual(code, 1)
+        # The reason once, not again for every check.
+        self.assertIn(f"dock   unknown\n  {busy}\n", out)
+        self.assertEqual(out.count(busy), 1)
+
+    def test_stale(self):
+        self.main("check")
+        r = self.stored()
+        r.last_full_run -= datetime.timedelta(hours=3)
+        results.save(r, self.state / results.FILE)
+        code, out, _ = self.main()
+        self.assertEqual(code, 1)
+        when = r.last_full_run.astimezone().strftime("%Y-%m-%d %H:%M")
+        self.assertTrue(out.startswith(f"Fleet doctor hasn't run since {when}.\n\n"
+                                       "anvil  clean\n"), out)
+        code, data = self.json()
+        self.assertEqual(code, 1)
+        self.assertIs(data["stale"], True)
+
+    def test_a_run_for_some_machines_is_not_a_full_run(self):
+        code, out, _ = self.main("check", "bench")
+        self.assertEqual(code, 1)
+        self.assertTrue(out.startswith("Fleet doctor hasn't made a full run yet.\n"))
+
+    def test_errors(self):
+        code, out, err = self.main("check", "bench", "nowhere")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("not in [machines]: nowhere", err)
+        self.assertEqual(self.fleet.calls(), [])
+        self.assertFalse((self.state / results.FILE).exists())
+
+        (self.state / results.FILE).parent.mkdir(parents=True)
+        (self.state / results.FILE).write_text("{not json")
+        code, out, err = self.main()
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("run fleetdoctor check to write it again", err)
+
+        self.write_config(text="[machines]\nanvil = 3\n")
+        code, out, err = self.main("--json")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("machines.anvil: must be a table", err)
+
+        self.write_config(text='main = "anvil"\n')
+        code, out, err = self.main()
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("viewer's config", err)
+
+        (self.config_dir / "fleetdoctor" / "config.toml").unlink()
+        code, out, err = self.main()
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("run fleetdoctor init", err)
+
+    def test_bad_arguments(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as e:
+            cli.main(["nonsense"])
+        self.assertEqual(e.exception.code, 2)
+
+
+class NotCheckedYetTest(CommandTest):
+    def test_no_results_at_all(self):
+        code, out, _ = self.main()
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "Fleet doctor hasn't made a full run yet.\n\n"
+                              "anvil  unknown, not checked yet\n"
+                              "bench  unknown, not checked yet\n"
+                              "crate  unknown, not checked yet\n"
+                              "dock   unknown, not checked yet\n")
+
+    def test_machine_added_to_the_config(self):
+        self.write_config(("anvil", "bench", "crate"))
+        self.assertEqual(self.main("check")[0], 0)
+        self.write_config()
+        code, out, _ = self.main()
+        self.assertEqual(code, 1)
+        self.assertIn("dock   unknown, not checked yet\n", out)
+        code, data = self.json()
+        self.assertEqual(code, 1)
+        self.assertEqual(data["machines"][3], {"name": "dock", "state": "unknown",
+                                               "last_checked": None,
+                                               "error": "not checked yet"})
+
+    def test_results_file_removed(self):
+        self.main("check")
+        (self.state / results.FILE).unlink()
+        _, data = self.json()
+        self.assertEqual([(m["name"], m["state"], m["error"]) for m in data["machines"]],
+                         [(n, "unknown", "not checked yet") for n in self.names])
+
+    def test_check_added_to_the_config(self):
+        self.assertEqual(self.main("check")[0], 0)
+        self.checks.append(Check("more", "echo more", judge=nothing))
+        code, out, _ = self.main()
+        self.assertEqual(code, 1)
+        self.assertIn("anvil  unknown\n  unknown more: not checked yet\n", out)
+        _, data = self.json()
+        self.assertIn({"check": "more", "machine": "bench", "reason": "not checked yet"},
+                      data["unknowns"])
+
+
+class FarSideTextTest(CommandTest):
+    ESC = "\x1b]0;owned\x07\x1b[2J\u009b31m"
+
+    def test_escape_sequences_never_reach_the_terminal(self):
+        def judge(facts):
+            return Judgement(findings=[Finding("odd", m, "thing", f"saw {lines[0]}", {})
+                                       for m, lines in facts.items() if m == "bench"])
+        self.checks.append(Check("odd", "cat ~/odd", judge=judge))
+        self.checks.append(Check("loud", "cat ~/odd >&2; exit 1", judge=nothing))
+        for name in self.names:
+            self.fleet.write(name, "odd", self.ESC + "\n")
+        code, out, _ = self.main("check")
+        self.assertEqual(code, 1)
+        self.assertIn("saw ]0;owned[2J31m", out)
+        self.assertIn("unknown loud: exit 1: ]0;owned[2J31m", out)
+        self.assertIsNone(CONTROL.search(out), repr(out))
+
+        code, out, _ = self.main("--json")
+        self.assertTrue(out.isascii())
+        self.assertIsNone(CONTROL.search(out), repr(out))
+        self.assertIn(f"saw {self.ESC}", [f["summary"] for f in json.loads(out)["findings"]])
+
+    def test_plain(self):
+        self.assertEqual(show.plain("a\tb\r\nc\x00\x1b[1m\x7f\u0085d"), "a b c[1md")
+
+
+class ApprovedTest(CommandTest):
+    def report(self, fix, machine="bench"):
+        stored = Results(findings=[Finding("value", machine, "~/value", "differs", {},
+                                           fix=fix)])
+        cfg = cli.config.load()
+        return show.report(cfg, stored, [], datetime.datetime.now(datetime.timezone.utc))
+
+    def test_only_normal_fixes_on_the_approved_machine(self):
+        self.assertEqual(self.report(Fix("file.copy", "normal", "copy")).approved,
+                         {"value:bench:~/value"})
+        self.assertEqual(self.report(Fix("file.copy", "normal", "copy"), "crate").approved,
+                         set())
+        self.assertEqual(self.report(Fix("file.copy", "destructive", "copy")).approved,
+                         set())
+        self.assertEqual(self.report(Fix("stow.link", "normal", "link")).approved, set())
+
+
+class EditTest(CommandTest):
+    def editor(self, script):
+        path = self.fleet.root / "editor"
+        path.write_text("#!/bin/sh\n" + script)
+        path.chmod(0o700)
+        return mock.patch.dict(os.environ, {"EDITOR": f"{path} --wait"})
+
+    def test_opens_the_config(self):
+        config = self.config_dir / "fleetdoctor" / "config.toml"
+        with self.editor('[ "$1" = --wait ] && echo "# $2" >>"$2"\n'):
+            self.assertEqual(self.main("edit"), (0, "", ""))
+        self.assertTrue(config.read_text().endswith(f"# {config}\n"))
+
+    def test_says_when_the_config_no_longer_loads(self):
+        with self.editor('sed -i "1i mode = 3" "$2"\n'):
+            code, _, err = self.main("edit")
+        self.assertEqual(code, 2)
+        self.assertIn("mode: must be a string", err)
+
+    def test_editor_failing(self):
+        with self.editor("exit 4\n"):
+            code, _, err = self.main("edit")
+        self.assertEqual(code, 2)
+        self.assertIn("exited with 4", err)
+
+    def test_works_on_a_broken_or_missing_config(self):
+        config = self.write_config(text="[machines\n")
+        with self.editor(f"printf '[machines]\\nanvil = {{}}\\n' >\"$2\"\n"):
+            self.assertEqual(self.main("edit")[0], 0)
+        config.unlink()
+        config.parent.rmdir()
+        with self.editor(f"printf '[machines]\\nanvil = {{}}\\n' >\"$2\"\n"):
+            self.assertEqual(self.main("edit")[0], 0)
+        self.assertEqual(config.read_text(), "[machines]\nanvil = {}\n")
+
+
+class CommandLineTest(CommandTest):
+    """Through bin/fleetdoctor, with the built-in checks (none yet)."""
+
+    def test_check_then_show(self):
+        def run(*args):
+            return subprocess.run([COMMAND, *args], capture_output=True, text=True)
+        result = run("check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout,
+                         "anvil  clean\nbench  clean\ncrate  clean\ndock   clean\n")
+        self.assertEqual(len(self.fleet.calls()), 3)  # one each, anvil checks itself
+        result = run("--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIs(json.loads(result.stdout)["stale"], False)

@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
-from fleetdoctor.config import Machine
+from fleetdoctor.config import Config, Machine
 
 CHECK_TIMEOUT = 20  # seconds, for one collector
 
@@ -55,3 +55,8 @@ class Check:
 
     def applies_to(self, machine: Machine) -> bool:
         return self.machines is None or machine.name in self.machines
+
+
+def for_config(config: Config) -> list[Check]:
+    """Every check the config asks for. Each built-in check adds its own here."""
+    return []

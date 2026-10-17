@@ -39,10 +39,10 @@ Fleetwatch.
 
 ## Done when
 
-- [ ] Golden-file test of `--json` for a fixture fleet with one finding, one
+- [x] Golden-file test of `--json` for a fixture fleet with one finding, one
       unknown and one unreachable machine.
-- [ ] Exit codes tested for each state.
-- [ ] A stale result shows the "hasn't run since <time>" banner and exits 1.
-- [ ] Escape sequences in far-side text are not passed to the terminal.
-- [ ] A machine in the config with no result yet shows as `unknown`, "not
+- [x] Exit codes tested for each state.
+- [x] A stale result shows the "hasn't run since <time>" banner and exits 1.
+- [x] Escape sequences in far-side text are not passed to the terminal.
+- [x] A machine in the config with no result yet shows as `unknown`, "not
       checked yet", in text and `--json`, and the exit code is 1.

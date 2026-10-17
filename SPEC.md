@@ -586,6 +586,12 @@ only grows in backwards-compatible ways within one version:
 }
 ```
 
+- Every machine in the config is listed. One with no result yet reads
+  `unknown`, with `error` "not checked yet".
+- `approved` is true when an approval covers the fix's kind on the finding's
+  machine and the fix is normal. Destructive and needs-key fixes are never
+  approved (see Classes).
+
 ## Fleetwatch
 
 Fleet doctor works without Fleetwatch. With Fleetwatch installed on a viewer:
