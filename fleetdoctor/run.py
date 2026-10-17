@@ -117,7 +117,7 @@ def record(
         else:
             out[name] = MachineResult(
                 state="unknown",  # set below, once the findings are known
-                last_checked=visit.checked_at.replace(microsecond=0),  # as stored
+                last_checked=visit.checked_at,
                 facts=dict(visit.facts),
                 unknown={**visit.unknown, **judged_unknown.get(name, {})},
             )
@@ -201,10 +201,9 @@ def _older(
     if stored is None or stored.last_checked is None:
         return False
     if visit is not None and visit.unreachable is None:
-        return visit.checked_at.replace(microsecond=0) < stored.last_checked
+        return visit.checked_at < stored.last_checked
     return stored.last_checked > started
 
 
 def _now() -> datetime.datetime:
-    # To the second, as results.json keeps times.
-    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    return datetime.datetime.now(datetime.timezone.utc)

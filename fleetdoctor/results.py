@@ -6,6 +6,10 @@ and renaming it over the old one, so a run that dies mid-write leaves the
 previous results readable. Writers hold the results lock (locks.py) around
 their read-change-write; readers need no lock.
 
+Times in it are to the microsecond, so runs can tell which result is newer
+even within one second. People and the --json output see them to the second,
+through stamp().
+
 Each machine keeps the facts of its last call that reached it, so a run for
 some machines still compares them with the others.
 """
@@ -226,7 +230,14 @@ def stamp(t: datetime.datetime) -> str:
 
 
 def _stamp(t: datetime.datetime | None) -> str | None:
-    return None if t is None else stamp(t)
+    """UTC to the microsecond, as results.json keeps times.
+
+    Runs compare these times to tell which result is newer (run.py), and two
+    calls to one machine can start within the same second.
+    """
+    if t is None:
+        return None
+    return t.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def _time(value) -> datetime.datetime | None:

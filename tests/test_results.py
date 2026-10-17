@@ -102,12 +102,31 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(stat_mode(self.path.parent), 0o700)
         self.assertEqual([p.name for p in self.path.parent.iterdir()], ["results.json"])
 
-    def test_times_are_utc_to_the_second(self):
+    def test_times_shown_are_utc_to_the_second(self):
         cet = datetime.timezone(datetime.timedelta(hours=2))
         self.assertEqual(results.stamp(datetime.datetime(2026, 10, 15, 15, 0, 4, 999, cet)),
                          "2026-10-15T13:00:04Z")
-        results.save(self.sample(), self.path)
-        self.assertIn('"last_full_run": "2026-10-15T13:00:04Z"', self.path.read_text())
+
+    def test_times_stored_are_utc_to_the_microsecond(self):
+        cet = datetime.timezone(datetime.timedelta(hours=2))
+        t = datetime.datetime(2026, 10, 15, 15, 0, 4, 120_034, cet)
+        r = Results(last_full_run=t, machines={"bench": MachineResult("clean", t)})
+        results.save(r, self.path)
+        self.assertIn('"last_full_run": "2026-10-15T13:00:04.120034Z"', self.path.read_text())
+        loaded = results.load(self.path)
+        self.assertEqual(loaded, r)
+        self.assertEqual(loaded.machines["bench"].last_checked.microsecond, 120_034)
+
+    def test_times_to_the_second_still_read(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(
+            '{"version": 1, "last_full_run": "2026-10-15T13:00:04Z", "machines": '
+            '{"bench": {"state": "clean", "last_checked": "2026-10-15T13:00:04Z", '
+            '"error": null, "unknown": {}, "facts": {}}}, "findings": []}'
+        )
+        loaded = results.load(self.path)
+        self.assertEqual(loaded.last_full_run, T)
+        self.assertEqual(loaded.machines["bench"].last_checked, T)
 
     def test_unreadable_file_says_so(self):
         self.path.parent.mkdir(parents=True)

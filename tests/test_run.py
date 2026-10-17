@@ -4,7 +4,6 @@ import datetime
 import threading
 import time
 import unittest
-from unittest import mock
 
 from fleetdoctor import results, run
 from fleetdoctor.checks import Check
@@ -13,11 +12,6 @@ from fleetdoctor.config import Machine
 from fleetdoctor.results import Results
 from fleetdoctor.findings import Judgement, compare
 from tests.fleet import FleetTest
-
-# Runs here start at T or later, which is after the real time of every call
-# made before them, as with runs one after another.
-T = datetime.datetime(2036, 10, 15, 13, 0, 4, tzinfo=datetime.timezone.utc)
-
 
 def nothing(facts):
     return Judgement()
@@ -41,11 +35,9 @@ class RunTest(FleetTest):
         for name in self.names:
             self.fleet.write(name, "value", "same\n")
 
-    def run_(self, checks=None, only=None, at=None, **kwargs):
+    def run_(self, checks=None, only=None, **kwargs):
         checks = [value_check()] if checks is None else checks
-        with mock.patch.object(run, "_now", return_value=at or T):
-            return run.run(self.fleet.machines, checks, only, state_dir=self.state,
-                           **kwargs)
+        return run.run(self.fleet.machines, checks, only, state_dir=self.state, **kwargs)
 
     def stored(self):
         return results.load(self.state / results.FILE)
@@ -59,7 +51,8 @@ class JudgeTest(RunTest):
         r = self.run_()
         self.assertEqual(self.states(r), {"anvil": "clean", "bench": "clean", "crate": "clean"})
         self.assertEqual(r.findings, [])
-        self.assertEqual(r.last_full_run, T)
+        # The run started before its calls.
+        self.assertLess(r.last_full_run, min(m.last_checked for m in r.machines.values()))
         self.assertEqual(self.stored(), r)
 
     def test_drift_on_the_odd_one_out(self):
@@ -68,7 +61,7 @@ class JudgeTest(RunTest):
         self.assertEqual(self.states(r), {"anvil": "clean", "bench": "clean", "crate": "drift"})
         [f] = r.findings
         self.assertEqual(f.id, "value:crate:~/value")
-        self.assertEqual(f.first_seen, T)
+        self.assertEqual(f.first_seen, r.last_full_run)
 
     def test_one_check_unknown_and_nothing_found_is_unknown(self):
         r = self.run_([value_check(), Check("broken", "exit 3", machines=("bench",),
@@ -105,48 +98,49 @@ class JudgeTest(RunTest):
 class AcrossRunsTest(RunTest):
     def test_ids_and_first_seen_kept_and_fingerprint_follows_the_facts(self):
         self.fleet.write("crate", "value", "other\n")
-        [first] = self.run_(at=T).findings
-        later = T + datetime.timedelta(hours=1)
-        [again] = self.run_(at=later).findings
+        [first] = self.run_().findings
+        [again] = self.run_().findings
         self.assertEqual(again.id, first.id)
         self.assertEqual(again.fingerprint, first.fingerprint)
-        self.assertEqual(again.first_seen, T)
+        self.assertEqual(again.first_seen, first.first_seen)
 
         self.fleet.write("crate", "value", "changed\n")
-        [changed] = self.run_(at=later + datetime.timedelta(hours=1)).findings
+        [changed] = self.run_().findings
         self.assertEqual(changed.id, first.id)
         self.assertNotEqual(changed.fingerprint, first.fingerprint)
-        self.assertEqual(changed.first_seen, T)
+        self.assertEqual(changed.first_seen, first.first_seen)
 
     def test_drift_that_goes_and_comes_back_is_seen_again(self):
         self.fleet.write("crate", "value", "other\n")
-        self.run_(at=T)
+        [first] = self.run_().findings
         self.fleet.write("crate", "value", "same\n")
-        self.assertEqual(self.run_(at=T + datetime.timedelta(hours=1)).findings, [])
+        self.assertEqual(self.run_().findings, [])
         self.fleet.write("crate", "value", "other\n")
-        [f] = self.run_(at=T + datetime.timedelta(hours=2)).findings
-        self.assertEqual(f.first_seen, T + datetime.timedelta(hours=2))
+        r = self.run_()
+        [f] = r.findings
+        self.assertGreater(f.first_seen, first.first_seen)
+        self.assertEqual(f.first_seen, r.last_full_run)
 
     def test_a_run_for_some_machines_updates_only_those(self):
-        full = self.run_(at=T)
+        full = self.run_()
         self.fleet.write("bench", "value", "other\n")
         self.fleet.write("crate", "value", "also other\n")
-        later = T + datetime.timedelta(minutes=5)
-        r = self.run_(only=["bench"], at=later)
+        r = self.run_(only=["bench"])
         # bench is compared with the others' last facts, and drifts from them.
         self.assertEqual([f.id for f in r.findings], ["value:bench:~/value"])
         self.assertEqual(self.states(r), {"anvil": "clean", "bench": "drift", "crate": "clean"})
         self.assertEqual(r.machines["crate"], full.machines["crate"])
         self.assertGreater(r.machines["bench"].last_checked,
-                           full.machines["bench"].last_checked - datetime.timedelta(seconds=1))
+                           full.machines["bench"].last_checked)
         self.assertEqual(self.stored(), r)
-        self.assertEqual(r.last_full_run, T)
+        self.assertEqual(r.last_full_run, full.last_full_run)
         self.assertEqual(len(self.fleet.calls("crate")), 1)
         self.assertEqual(len(self.fleet.calls("bench")), 2)
 
     def test_naming_every_machine_is_a_full_run(self):
-        r = self.run_(only=["crate", "anvil", "bench"], at=T)
-        self.assertEqual(r.last_full_run, T)
+        r = self.run_(only=["crate", "anvil", "bench"])
+        self.assertIsNotNone(r.last_full_run)
+        self.assertEqual(self.run_(only=["crate", "anvil"]).last_full_run, r.last_full_run)
 
     def test_unknown_machine_names_are_refused(self):
         with self.assertRaises(ValueError):
@@ -154,15 +148,15 @@ class AcrossRunsTest(RunTest):
 
     def test_unreachable_keeps_last_checked_and_findings(self):
         self.fleet.write("crate", "value", "other\n")
-        first = self.run_(at=T)
+        first = self.run_()
         self.fleet.unreachable("crate")
-        r = self.run_(at=T + datetime.timedelta(hours=1))
+        r = self.run_()
         crate = r.machines["crate"]
         self.assertEqual(crate.state, "unreachable")
         self.assertEqual(crate.error, "ssh: connect to host crate port 22: No route to host")
         self.assertEqual(crate.last_checked, first.machines["crate"].last_checked)
         self.assertEqual(r.findings, first.findings)
-        self.assertEqual(r.last_full_run, T + datetime.timedelta(hours=1))
+        self.assertGreater(r.last_full_run, first.last_full_run)
 
     def test_never_reached_has_no_last_checked(self):
         self.fleet.unreachable("crate")
@@ -248,8 +242,8 @@ class OverlappingRecordsTest(unittest.TestCase):
     MACHINES = (Machine("anvil", local=True), Machine("bench"), Machine("crate"))
     CHECKS = [value_check()]
 
-    def at(self, minute, second=0):
-        return datetime.datetime(2026, 10, 15, 12, minute, second,
+    def at(self, minute, second=0, microsecond=0):
+        return datetime.datetime(2026, 10, 15, 12, minute, second, microsecond,
                                  tzinfo=datetime.timezone.utc)
 
     def reached(self, name, at, value):
@@ -281,6 +275,18 @@ class OverlappingRecordsTest(unittest.TestCase):
         self.assertEqual([(f.id, f.first_seen) for f in a.findings],
                          [("value:bench:~/value", self.at(0, 30))])
         self.assertEqual(a.machines["crate"].last_checked, self.at(1))
+
+    def test_an_older_view_within_the_same_second(self):
+        # The machine lock makes B's call start right after A's ends, and a
+        # local call takes well under a second.
+        b = self.record(self.before,
+                        {"bench": self.reached("bench", self.at(0, 0, 600_000), "other")},
+                        self.at(0, 0, 550_000))
+        a = self.record(b, {"bench": self.reached("bench", self.at(0, 0, 100_000), "same")},
+                        self.at(0, 0, 50_000))
+        self.assertEqual(a.machines["bench"].state, "drift")
+        self.assertEqual(a.machines["bench"].last_checked, self.at(0, 0, 600_000))
+        self.assertEqual([f.id for f in a.findings], ["value:bench:~/value"])
 
     def test_an_older_run_does_not_undo_a_newer_reach(self):
         # The retry reaches crate at 12:05 and records before a run that
