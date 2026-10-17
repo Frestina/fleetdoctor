@@ -22,6 +22,9 @@ Fleetwatch.
 - `fleetdoctor`: latest results. Stale banner first when stale, then each
   machine with its state (unreachable shows "last checked <time>" and the
   error), its open findings and its unknowns.
+- Every machine in the config is shown, in text and in `--json`. One with no
+  entry in the results store yet (just added to the config, or
+  `results.json` removed) is `unknown`, "not checked yet", never left out.
 - `fleetdoctor check [machine...]`: run now, then show.
 - `fleetdoctor edit`: open the config in `$EDITOR` (viewer pass-through in
   018).
@@ -41,3 +44,5 @@ Fleetwatch.
 - [ ] Exit codes tested for each state.
 - [ ] A stale result shows the "hasn't run since <time>" banner and exits 1.
 - [ ] Escape sequences in far-side text are not passed to the terminal.
+- [ ] A machine in the config with no result yet shows as `unknown`, "not
+      checked yet", in text and `--json`, and the exit code is 1.

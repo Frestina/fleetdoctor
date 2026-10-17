@@ -14,9 +14,6 @@ Paths already ruled out are not here; they are under
 
 ## Later
 
-- **A machine with no result yet** (just added to the config, or
-  `results.json` removed) has no entry in the results store. Showing results
-  (005) should list it as unknown, "not checked yet", never leave it out.
 - **`-o` spellings of the options that stop the remote command.** 003
   refuses `-N`, `-n`, `-f`, `-G`, `-V`, `-W`, `-s`, `-O` and `-Q`, but
   `-o SessionType=none`, `-o StdinNull=yes`, `-o ForkAfterAuthentication=yes`
