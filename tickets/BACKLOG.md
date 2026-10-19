@@ -25,6 +25,13 @@ Paths already ruled out are not here; they are under
   as the target: it does not read `--dotfiles` (`dot-` names), `--ignore` or
   another `--target` from a `.stowrc`. Worth doing when someone's layout
   needs it; until then such a layout reads as drift, never as clean.
+- **A stow package linked to `$HOME` or a directory above it.** Where a
+  package link points counts as part of the stow dir, so such a package
+  makes all of `$HOME` stow's: stale links go unreported and a plain file in
+  the way reads as another package's file. A package linked to a broad
+  directory such as `~/Projects` makes any broken link into it a stale stow
+  link. The guard: a package link resolving to `$HOME` or above makes the
+  machine unknown. No real layout does this, so it waits.
 - **Content in the fingerprint of a plain file in the way of a stow link.**
   The stow check's facts for it are the path, its kind and the packages, not
   its sha256, so an `as-is` "leave it" on a plain copy does not notice the
