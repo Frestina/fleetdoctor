@@ -41,9 +41,9 @@ or another machine.
 
 Fixture tests with a local bare repo as the remote:
 
-- [ ] Clean; dirty; ahead; behind; diverged; detached; no upstream.
-- [ ] desktop two commits behind xps: a finding on desktop naming xps.
+- [x] Clean; dirty; ahead; behind; diverged; detached; no upstream.
+- [x] desktop two commits behind xps: a finding on desktop naming xps.
       (Scenario 1, detection.)
-- [ ] `git` missing: unknown, never clean.
-- [ ] A fetch that fails: upstream comparison unknown, uncommitted changes
+- [x] `git` missing: unknown, never clean.
+- [x] A fetch that fails: upstream comparison unknown, uncommitted changes
       still reported.

@@ -37,6 +37,16 @@ Paths already ruled out are not here; they are under
   its sha256, so an `as-is` "leave it" on a plain copy does not notice the
   copy's content changing, and 008 leaves paths stow owns to the stow check.
   Collecting the hash is cheap; decide with 012.
+- **Content in the fingerprint of uncommitted changes.** The repo check's
+  facts for them are file names and status letters, so an `as-is` "leave
+  it" on a dirty repo does not notice a changed file changing again. A hash
+  of `git diff HEAD` is cheap; decide with 012, with the stow one above.
+- **Which machines share an upstream.** The repo check compares machines
+  whose branches follow the same upstream branch by name (`refs/heads/main`),
+  not by remote URL, so an ssh clone and an https clone of one repo are
+  still compared. A clone following a fork's branch of the same name could
+  read as behind the original's. Ancestry in the main machine's copy is
+  still required, so unrelated repos never compare. Revisit if it misleads.
 - **Backups before destructive fixes.** Copy a file to
   `~/.local/state/fleetdoctor/backup/` on its machine before deleting or
   overwriting it. Not in the spec; worth deciding once destructive fixes

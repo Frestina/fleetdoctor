@@ -11,3 +11,17 @@ fd_need() {
     exit 69
   fi
 }
+
+# fd_put <field>...: one line of facts, fields separated by tabs. In each
+# field a backslash, tab or newline is written \\, \t or \n, so any name or
+# path stays on its line; checks.fields() reads it back.
+fd_put() {
+  local IFS=$'\t' f
+  local -a fields=()
+  for f in "$@"; do
+    f=${f//\\/\\\\}
+    f=${f//$'\t'/\\t}
+    fields+=("${f//$'\n'/\\n}")
+  done
+  printf '%s\n' "${fields[*]}"
+}

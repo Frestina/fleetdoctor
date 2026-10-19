@@ -21,6 +21,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from fleetdoctor.checks import CONTROL, fields, shown
 from fleetdoctor.config import Stow
 from fleetdoctor.findings import Finding, Fix, Judgement
 
@@ -60,10 +61,6 @@ _WHAT = {
     "dir": "a directory",
     "other": "a special file",
 }
-_ESCAPE = re.compile(r"\\(.?)", re.DOTALL)
-_UNESCAPE = {"\\": "\\", "t": "\t", "n": "\n"}
-# C0, DEL and C1, as show.plain() strips them.
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 @dataclass(frozen=True)
@@ -204,18 +201,12 @@ def _in_the_way(stow: Stow, machine: str, at: str, way: dict) -> Finding:
 
 
 def _finding(machine: str, subject: str, summary: str, facts, **fix) -> Finding:
-    """A finding whose summary holds no control characters.
-
-    Summaries quote what the machine reported, such as a link's target, and
-    reach Fleetwatch and notifications as well as the terminal. A control
-    character is written \\xNN there; the facts keep it as it was.
-    """
-    summary = _CONTROL.sub(lambda m: f"\\x{ord(m[0]):02x}", summary)
-    return Finding(CHECK, machine, subject, summary, facts, **fix)
+    """A finding whose summary holds no control characters (checks.shown)."""
+    return Finding(CHECK, machine, subject, shown(summary), facts, **fix)
 
 
 def _parse(lines: Sequence[str]) -> _Facts:
-    rows = [_fields(line) for line in lines]
+    rows = [fields(line) for line in lines]
     if not rows or rows[0][0] != "dir" or len(rows[0]) != 3:
         raise ValueError("does not start with the stow dir")
     facts = _Facts(dir=rows[0][1])
@@ -250,14 +241,6 @@ def _parse(lines: Sequence[str]) -> _Facts:
     return facts
 
 
-def _fields(line: str) -> list[str]:
-    def unescape(m: re.Match) -> str:
-        if m[1] not in _UNESCAPE:
-            raise ValueError(f"escape \\{m[1]} in {line!r}")
-        return _UNESCAPE[m[1]]
-    return [_ESCAPE.sub(unescape, field) for field in line.split("\t")]
-
-
 def _known(lines: list[str] | None, what: str) -> list[str]:
     if lines is None:
         raise ValueError(f"a line of {what} before it")
@@ -271,7 +254,7 @@ def _package(facts: _Facts, name: str) -> _Package:
 
 
 def _line(text: str) -> str:
-    if _CONTROL.search(text):
+    if CONTROL.search(text):
         raise ValueError(f"{text!r} holds a control character")
     return text
 

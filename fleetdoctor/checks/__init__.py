@@ -15,6 +15,31 @@ CHECK_TIMEOUT = 20  # seconds, for one collector
 # Collector variables start with FD_, so they cannot replace PATH, HOME or IFS.
 _VARIABLE = re.compile(r"FD_[A-Z0-9_]+")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# C0, DEL and C1, as show.plain() strips them.
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_ESCAPE = re.compile(r"\\(.?)", re.DOTALL)
+_UNESCAPE = {"\\": "\\", "t": "\t", "n": "\n"}
+
+
+def fields(line: str) -> list[str]:
+    """One line of facts as fd_put (sh/helpers.sh) writes it, split and unescaped.
+
+    Raises ValueError on an escape fd_put does not write.
+    """
+    def unescape(m: re.Match) -> str:
+        if m[1] not in _UNESCAPE:
+            raise ValueError(f"escape \\{m[1]} in {line!r}")
+        return _UNESCAPE[m[1]]
+    return [_ESCAPE.sub(unescape, field) for field in line.split("\t")]
+
+
+def shown(text: str) -> str:
+    """Text from a machine, for a summary: control characters written \\xNN.
+
+    Summaries quote what machines report and reach Fleetwatch and
+    notifications as well as the terminal. Facts keep the text as it was.
+    """
+    return CONTROL.sub(lambda m: f"\\x{ord(m[0]):02x}", text)
 
 
 @dataclass(frozen=True)
@@ -60,9 +85,10 @@ class Check:
 def for_config(config: Config) -> list[Check]:
     """Every check the config asks for. Each built-in check adds its own here."""
     # Imported here: each check's module imports Check from this one.
-    from fleetdoctor.checks import stow
+    from fleetdoctor.checks import repo, stow
 
     wanted = []
     if config.stow is not None:
         wanted.append(stow.check(config.stow))
+    wanted.extend(repo.check(r) for r in config.repos)
     return wanted

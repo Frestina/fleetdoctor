@@ -3,9 +3,9 @@
 # writes it, ~ not yet expanded) and FD_DEPTH (scan_depth) before it.
 #
 # It reads with find and readlink only: stow itself need not be installed to
-# check. It prints facts, one per line, fields separated by tabs. In every
-# field a backslash, tab or newline is written \\, \t or \n. Paths in $HOME
-# are relative to it.
+# check. It prints facts with fd_put, one per line, fields separated by tabs.
+# In every field a backslash, tab or newline is written \\, \t or \n. Paths
+# in $HOME are relative to it.
 #
 #   dir <ok|missing|not a directory> <the stow dir>     always the first line
 #   global-ignore                     ~/.stow-global-ignore exists
@@ -53,18 +53,6 @@ case $FD_DIR in
 esac
 dir=${dir%/}
 
-# put <field>...: one line of facts, each field escaped.
-put() {
-  local IFS=$'\t' f
-  local -a fields=()
-  for f in "$@"; do
-    f=${f//\\/\\\\}
-    f=${f//$'\t'/\\t}
-    fields+=("${f//$'\n'/\\n}")
-  done
-  printf '%s\n' "${fields[*]}"
-}
-
 # found <array> <find arguments>: the paths find prints, into the array. A
 # find that fails (a directory it could not read) ends the collector with its
 # exit code, so the check reads unknown and never clean. The exit code comes
@@ -107,19 +95,19 @@ lines() {
     exit 1
   fi
   while IFS= read -r line || [[ -n $line ]]; do
-    put "$@" "$line"
+    fd_put "$@" "$line"
   done <"$file"
 }
 
 if [[ ! -e $dir ]]; then
-  put dir missing "$dir"
+  fd_put dir missing "$dir"
   exit 0
 fi
 if [[ ! -d $dir ]]; then
-  put dir "not a directory" "$dir"
+  fd_put dir "not a directory" "$dir"
   exit 0
 fi
-put dir ok "$dir"
+fd_put dir ok "$dir"
 cdir=$(readlink -f -- "$dir") || exit 1
 roots=("$cdir")
 for pkgdir in "$dir"/*/; do
@@ -129,7 +117,7 @@ for pkgdir in "$dir"/*/; do
 done
 
 if [[ -e $home/.stow-global-ignore ]]; then
-  put global-ignore
+  fd_put global-ignore
   lines "$home/.stow-global-ignore" global-ignore-line
 fi
 
@@ -140,9 +128,9 @@ for pkgdir in "$dir"/*/; do
   pkgdir=${pkgdir%/}
   [[ -d $pkgdir ]] || continue
   pkg=${pkgdir##*/}
-  put package "$pkg"
+  fd_put package "$pkg"
   if [[ -e $pkgdir/.stow-local-ignore ]]; then
-    put local-ignore "$pkg"
+    fd_put local-ignore "$pkg"
     lines "$pkgdir/.stow-local-ignore" local-ignore-line "$pkg"
   fi
   cpkg=$(readlink -f -- "$pkgdir") || exit 1
@@ -173,11 +161,11 @@ for pkgdir in "$dir"/*/; do
     fi
     got=${gots[i]-$(readlink -m -- "$t")}
     if [[ $got == "$want" ]]; then
-      put file "$pkg" "$rel" linked "$rel" ""
+      fd_put file "$pkg" "$rel" linked "$rel" ""
       continue
     fi
     if [[ -e $t ]] && owned "$got"; then
-      put file "$pkg" "$rel" other-package "$rel" "$got"
+      fd_put file "$pkg" "$rel" other-package "$rel" "$got"
       continue
     fi
 
@@ -218,7 +206,7 @@ for pkgdir in "$dir"/*/; do
         state=missing
       fi
     fi
-    put file "$pkg" "$rel" "$state" "$at" "$target"
+    fd_put file "$pkg" "$rel" "$state" "$at" "$target"
   done
 done
 
@@ -248,5 +236,5 @@ for l in "${links[@]}" "${!watch[@]}"; do
   # A link inside the stow dir, seen through a folded directory, is the
   # dotfiles' own, not a stale link in $HOME.
   owned "$(readlink -f -- "${l%/*}")" && continue
-  put stale "${l#"$home"/}" "$(readlink -- "$l")"
+  fd_put stale "${l#"$home"/}" "$(readlink -- "$l")"
 done

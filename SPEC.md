@@ -259,6 +259,27 @@ Notes on the table:
   `fetch = true` (useful for https remotes). Across machines, HEADs are
   compared using the main machine's own copy of the repo where it has one, as
   Fleetwatch does.
+- **Git repos, in detail.** Each machine is judged against its own upstream
+  as it last fetched it. With `reference = "upstream"`, a machine is also
+  behind any machine whose branch follows the same upstream branch and whose
+  HEAD holds its HEAD and more; commits another machine has not pushed yet
+  do not count, since a pull cannot bring them. With `reference =
+  "<machine>"`, each other machine is compared with that machine's HEAD:
+  behind, ahead, diverged, or at a commit the main machine's copy cannot
+  place, which is drift too. Where the main machine's copy lacks a commit,
+  a machine's own counts are all there is to go on. Two findings per repo
+  and machine at most: where the branch stands, with the repo's path as
+  subject (`repo:desktop:~/dotfiles`), and uncommitted or untracked files,
+  as `uncommitted:<path>` (`repo:desktop:uncommitted:~/dotfiles`), so pulling
+  can fix one while the other stays. A missing repo, a directory that is not
+  the top of its own work tree, no commits yet, and an upstream that is gone
+  are findings with no fix. `git.pull-ff` needs the key unless the remote
+  is a local path or an `https`, `http`, `git` or `file` URL. Checking
+  writes nothing: `git status` runs with `GIT_OPTIONAL_LOCKS=0` and no
+  fsmonitor. `fetch = true` fetches the upstream's remote first, with
+  `GIT_TERMINAL_PROMPT=0`, ssh in batch mode without the agent, no
+  background maintenance and a 10-second limit; a fetch that fails makes
+  that machine's upstream comparison unknown, and the rest still reports.
 - **Stale-link scan.** Scanning all of `$HOME` is too slow for an hourly call.
   The scan covers `$HOME` itself (its top level) and `~/.config` and
   `~/.local` to a depth set in the config (default 4), stays on one
