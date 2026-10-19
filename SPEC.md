@@ -307,6 +307,24 @@ Notes on the table:
   link, with `stow.adopt` beside it for a plain file. Another package's file
   in the way is reported with no fix: which package should have the path is
   the user's call.
+- **Config files, in detail.** Existence is judged first, then content. A
+  machine in `machines` without the file gets a finding, even when no machine
+  has it, in which case there is no copy to offer as a fix. Content is
+  compared only among the machines that have the file, by sha256 following
+  links, with link targets read relative to `~`. A file that exists but cannot
+  be read is unknown on that machine. The source of `file.copy` is a machine
+  in the reference group: the main machine when it is in the group, otherwise
+  the first in the config's machine list. A path that belongs to a stow
+  package on a machine is the stow check's there, whatever state it is in, so
+  it is never reported twice. Its content there still counts in the
+  comparison, so a stale copy on a machine whose stow dir lacks the file is
+  not compared with nothing; whether the path is a link or a plain file is
+  compared only among machines stow does not own. With `same = false` there is
+  no reference, so a missing file has no copy to offer either. A stow package
+  holds the path only where the stow check judges it: a package in `packages`,
+  and a file stow's ignore lists keep. A file on a machine outside `machines`
+  is not reported: listing machines says where a file is expected, not where
+  it is forbidden.
 - **Why the location check looks in three places.** "A plugin is still
   running from an old location" can mean a command link in `~/.local/bin`
   pointing into an old checkout, a plugin directory linked to an old dev path,

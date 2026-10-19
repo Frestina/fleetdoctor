@@ -115,11 +115,7 @@ def _machine(stow: Stow, machine: str, facts: _Facts) -> list[Finding]:
                 ))
             continue
 
-        ignored = _ignorer(tuple(
-            package.ignore if package.ignore is not None
-            else facts.global_ignore if facts.global_ignore is not None
-            else DEFAULT_IGNORE
-        ))
+        ignored = ignorer(package.ignore, facts.global_ignore)
         files = [f for f in package.files if not ignored(f.path)]
         linked = sorted(f.path for f in files if f.state == "linked")
         # A stale link in the way is stow's own: stow removes it and links.
@@ -271,6 +267,18 @@ def _path(path: str) -> str:
     if not path or any(p in ("", ".", "..") for p in parts):
         raise ValueError(f"path {path!r}")
     return path
+
+
+def ignorer(local: Sequence[str] | None,
+            global_: Sequence[str] | None) -> Callable[[str], bool]:
+    """Whether stow would skip a path in a package, as stow picks the list.
+
+    local is the package's .stow-local-ignore and global_ the machine's
+    ~/.stow-global-ignore, None where there is none: the first there is
+    applies, else stow's built-in list.
+    """
+    lines = local if local is not None else global_ if global_ is not None else DEFAULT_IGNORE
+    return _ignorer(tuple(lines))
 
 
 @functools.lru_cache(maxsize=64)

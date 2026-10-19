@@ -1,0 +1,290 @@
+"""The config files judge: collect.sh's facts and one [[file]] rule to findings.
+
+The rule's `machines` are where the file is expected; the check runs on no
+other machine, so a copy elsewhere is never reported. Existence is judged
+first, then content, and content only among the machines that have the file
+and only with `same = true`. Content is the sha256, links followed, so a link
+and a plain file with the same bytes agree on content; that they are not the
+same kind of file is a finding of its own, with no fix.
+
+A path that belongs to a stow package on a machine is the stow check's there,
+whatever state it is in: this judge reports nothing for it on that machine.
+Its content still counts in the comparison, so a stale copy on a machine
+whose stow dir lacks the file is not compared with nothing. Whether a link
+or a plain file is compared only among the machines stow does not own.
+
+Findings, all with the rule's path as subject:
+- missing: file.copy (normal) from the source, or no fix when no machine has
+  the file, the machines that have it do not agree, or `same = false`
+- a link to nothing: no fix
+- content differs from the reference group: file.copy over it (destructive)
+- no reference group: one finding across machines listing the groups
+- a plain file where the others have a link, or the other way: no fix
+
+The source of a copy is the main machine when it is in the reference group,
+else the group's first machine in config order.
+
+Facts come from the checked machine and are not trusted. Facts that do not
+read as collect.sh writes them make that machine unknown, never clean.
+"""
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+
+from fleetdoctor.checks import CONTROL, fields, shown
+from fleetdoctor.checks.stow import judge as stow_judge
+from fleetdoctor.config import File, Stow
+from fleetdoctor.findings import ACROSS, Finding, Fix, Group, Judgement, group
+
+CHECK = "file"
+_SHA = re.compile(r"[0-9a-f]{64}")
+_SIZE = re.compile(r"0|[1-9][0-9]{0,18}")
+_KINDS = ("missing", "file", "link", "dir", "other")
+_RESOLVES = ("missing", "file", "dir", "other")
+_WHAT = {"file": "a plain file", "dir": "a directory", "other": "a special file"}
+
+
+@dataclass
+class _Facts:
+    kind: str
+    target: str | None = None    # for a link, ~/... when inside $HOME
+    resolves: str | None = None  # what the path is, links followed
+    content: dict | None = None  # {"sha256", "size"}
+    unreadable: str | None = None
+    stow: str | None = None      # the path relative to $HOME, for the stow lines
+    packages: dict[str, list[str] | None] = field(default_factory=dict)  # to local ignore
+    global_ignore: list[str] | None = None
+
+
+def judge(rule: File, stow: Stow | None, main: str | None,
+          facts: Mapping[str, Sequence[str]]) -> Judgement:
+    """main is the main machine's name in the config, the preferred source."""
+    verdict = Judgement()
+    have: dict[str, _Facts] = {}  # machines with the file, in config order
+    missing: list[str] = []
+    stows: set[str] = set()  # machines where the stow check judges the path
+    for machine, lines in facts.items():
+        try:
+            f = _parse(lines)
+        except ValueError as e:
+            verdict.unknown[machine] = f"unreadable facts: {e}"
+            continue
+        if _stows(stow, f):
+            stows.add(machine)
+            if f.resolves == "file" and f.content is not None:
+                have[machine] = f
+            continue
+        if f.kind == "missing":
+            missing.append(machine)
+        elif f.resolves == "missing":
+            verdict.findings.append(_finding(
+                machine, rule.path,
+                f"{rule.path} is a link to {f.target}, which is not there",
+                {"state": "dangling", "target": f.target},
+            ))
+        elif f.resolves != "file":
+            verdict.unknown[machine] = f"{rule.path} is {_WHAT[f.resolves]}, not a file"
+        elif f.unreadable is not None and rule.same:
+            verdict.unknown[machine] = f"cannot read {rule.path}: {f.unreadable}"
+        else:
+            have[machine] = f
+
+    if not rule.same:
+        for machine in missing:
+            verdict.findings.append(_finding(
+                machine, rule.path, f"{rule.path} is missing here",
+                {"state": "missing"},
+            ))
+        return verdict
+
+    c = group({m: f.content for m, f in have.items()})
+    ref = c.reference
+    source = None
+    if ref is not None:
+        source = main if main in ref.machines else ref.machines[0]
+    for machine in missing:
+        verdict.findings.append(_missing(rule.path, machine, have, ref, source))
+    if c.split and set(have) - stows:
+        listed = "; ".join(f"{', '.join(g.machines)}: {_content(g.value)}"
+                           for g in c.groups)
+        verdict.findings.append(_finding(
+            ACROSS, rule.path,
+            f"{rule.path} differs with no majority ({listed})",
+            {"groups": [{"machines": list(g.machines), **g.value} for g in c.groups]},
+            machines=tuple(m for g in c.groups for m in g.machines),
+        ))
+        return verdict
+    if ref is None:
+        return verdict
+
+    for machine, content in c.outside:
+        if machine in stows:
+            continue
+        verdict.findings.append(_finding(
+            machine, rule.path,
+            f"{rule.path} differs here ({_content(content)}) from "
+            f"{', '.join(ref.machines)} ({_content(ref.value)})",
+            {**content, "reference": ref.value["sha256"], "source": source},
+            fix=Fix("file.copy", "destructive",
+                    f"copy {rule.path} from {source} over the one here"),
+        ))
+    verdict.findings.extend(_kinds(
+        rule.path, {m: have[m] for m in ref.machines if m not in stows}))
+    return verdict
+
+
+def _missing(path: str, machine: str, have: Mapping[str, _Facts],
+             ref: Group | None, source: str | None) -> Finding:
+    if ref is not None:
+        return _finding(
+            machine, path, f"{path} is missing here; {', '.join(ref.machines)} "
+            f"{'has' if len(ref.machines) == 1 else 'have'} it",
+            {"state": "missing", "reference": ref.value["sha256"], "source": source},
+            fix=Fix("file.copy", "normal", f"copy {path} from {source}"),
+        )
+    if have:
+        return _finding(
+            machine, path, f"{path} is missing here, and the machines that have "
+            "it do not agree on its content", {"state": "missing"},
+        )
+    return _finding(
+        machine, path, f"{path} is missing here and on every machine that "
+        "should have it", {"state": "missing"},
+    )
+
+
+def _kinds(path: str, agree: Mapping[str, _Facts]) -> list[Finding]:
+    """Links and plain files among machines whose content agrees."""
+    c = group({m: f.kind for m, f in agree.items()})
+    if not c.groups:
+        return []
+    if c.split:
+        listed = "; ".join(f"{', '.join(g.machines)}: {_kind(agree[g.machines[0]])}"
+                           for g in c.groups)
+        return [_finding(
+            ACROSS, path,
+            f"{path} has the same content everywhere but is not the same kind of "
+            f"file ({listed})",
+            {"groups": [{"machines": list(g.machines), "kind": g.value} for g in c.groups]},
+            machines=tuple(m for g in c.groups for m in g.machines),
+        )]
+    ref = c.reference
+    what = "a link" if ref.value == "link" else _WHAT["file"]
+    return [
+        _finding(
+            machine, path,
+            f"{path} is {_kind(agree[machine])} here and {what} on "
+            f"{', '.join(ref.machines)}",
+            {"kind": kind, "target": agree[machine].target, "reference": ref.value},
+        )
+        for machine, kind in c.outside
+    ]
+
+
+def _stows(stow: Stow | None, f: _Facts) -> bool:
+    """Whether a package the stow check judges on this machine holds the path."""
+    if stow is None:
+        return False
+    for name, local in f.packages.items():
+        if stow.packages != "all" and name not in stow.packages:
+            continue
+        if stow_judge.ignorer(local, f.global_ignore)(f.stow):
+            continue
+        return True
+    return False
+
+
+def _kind(f: _Facts) -> str:
+    return f"a link to {f.target}" if f.kind == "link" else _WHAT["file"]
+
+
+def _content(content: dict) -> str:
+    return f"{content['size']} bytes, sha256 {content['sha256'][:12]}"
+
+
+def _finding(machine: str, subject: str, summary: str, facts, **fix) -> Finding:
+    """A finding whose summary holds no control characters (checks.shown)."""
+    return Finding(CHECK, machine, subject, shown(summary), facts, **fix)
+
+
+def _parse(lines: Sequence[str]) -> _Facts:
+    rows = [fields(line) for line in lines]
+    if not rows or rows[0][0] != "path" or len(rows[0]) != 3:
+        raise ValueError("does not start with the path")
+    if rows[0][1] not in _KINDS:
+        raise ValueError(f"path kind {rows[0][1]!r}")
+    f = _Facts(kind=rows[0][1])
+    if f.kind != "link":
+        f.resolves = f.kind
+
+    for row in rows[1:]:
+        kind, values = row[0], row[1:]
+        if kind == "link" and len(values) == 2 and f.kind == "link" and f.resolves is None:
+            f.target = _line(values[0])
+            if values[1] not in _RESOLVES:
+                raise ValueError(f"link resolves to {values[1]!r}")
+            f.resolves = values[1]
+        elif kind == "content" and len(values) == 2 and f.content is None:
+            sha, size = values
+            if not _SHA.fullmatch(sha) or not _SIZE.fullmatch(size):
+                raise ValueError(f"content {sha!r} {size!r}")
+            f.content = {"sha256": sha, "size": int(size)}
+        elif kind == "unreadable" and len(values) == 1 and f.unreadable is None:
+            f.unreadable = shown(values[0]) or "could not read it"
+        elif kind == "stow" and len(values) == 1 and f.stow is None:
+            f.stow = _rel(values[0])
+        elif kind == "global-ignore" and not values and f.global_ignore is None:
+            f.global_ignore = []
+        elif kind == "global-ignore-line" and len(values) == 1:
+            _known(f.global_ignore, "~/.stow-global-ignore").append(values[0])
+        elif kind == "package" and len(values) == 1:
+            if f.stow is None:
+                raise ValueError("a package before the stow line")
+            name = _line(values[0])
+            if not name or "/" in name or name in f.packages:
+                raise ValueError(f"package name {name!r}")
+            f.packages[name] = None
+        elif kind == "local-ignore" and len(values) == 1:
+            if f.packages.get(_package(f, values[0])) is not None:
+                raise ValueError(f"{values[0]}/.stow-local-ignore twice")
+            f.packages[values[0]] = []
+        elif kind == "local-ignore-line" and len(values) == 2:
+            _known(f.packages[_package(f, values[0])],
+                   f"{values[0]}/.stow-local-ignore").append(values[1])
+        else:
+            raise ValueError(f"line {_line(kind)!r} with {len(values)} fields")
+
+    if f.resolves is None:
+        raise ValueError("a link without its target")
+    if f.resolves == "file" and (f.content is None) == (f.unreadable is None):
+        raise ValueError("a file without its content, or with two")
+    if f.resolves != "file" and (f.content is not None or f.unreadable is not None):
+        raise ValueError(f"content for {f.resolves}")
+    return f
+
+
+def _known(lines: list[str] | None, what: str) -> list[str]:
+    if lines is None:
+        raise ValueError(f"a line of {what} before it")
+    return lines
+
+
+def _package(f: _Facts, name: str) -> str:
+    if name not in f.packages:
+        raise ValueError(f"package {name!r} before its package line")
+    return name
+
+
+def _rel(path: str) -> str:
+    """A path relative to $HOME, without . or .. parts."""
+    parts = _line(path).split("/")
+    if not path or any(p in ("", ".", "..") for p in parts):
+        raise ValueError(f"path {path!r}")
+    return path
+
+
+def _line(text: str) -> str:
+    if CONTROL.search(text):
+        raise ValueError(f"{text!r} holds a control character")
+    return text
