@@ -16,8 +16,11 @@
 #   file <package> <path> <state> <where> <target>
 #   stale <path> <target>
 #
-# file: one per file in a package, whatever stow would ignore (the judge
-# applies the ignore lists). <state> says what is at <where>, which is <path>
+# file: one per file in a package, whatever stow would ignore: the judge
+# applies the ignore lists. The one exception is .git, skipped where stow's
+# built-in list applies (no .stow-local-ignore, no ~/.stow-global-ignore),
+# since that list always ignores it. A package directory may be a link.
+# <state> says what is at <where>, which is <path>
 # or the first of its parent directories that is in the way:
 #   linked         <path> resolves to the package's file (a folded directory
 #                  counts)
@@ -26,6 +29,9 @@
 #   link           a link that does not resolve into the stow dir; <target>
 #                  is what it points at
 #   other-package  resolves to another file in the stow dir, <target>
+#
+# "In the stow dir" here means in it once links are resolved, or in a
+# directory one of its packages links to.
 #
 # stale: a link pointing into the stow dir at something that no longer
 # exists. Looked for in $HOME itself, in ~/.config and ~/.local to FD_DEPTH,
@@ -81,6 +87,16 @@ found() {
   fi
 }
 
+# owned <path>: whether a resolved path is in the stow dir, or in a
+# directory one of its packages links to.
+owned() {
+  local r
+  for r in "${roots[@]}"; do
+    [[ $1 == "$r" || $1 == "$r"/* ]] && return 0
+  done
+  return 1
+}
+
 # lines <file> <field>...: one line of facts per line of the file, after the
 # fields given.
 lines() {
@@ -105,6 +121,12 @@ if [[ ! -d $dir ]]; then
 fi
 put dir ok "$dir"
 cdir=$(readlink -f -- "$dir") || exit 1
+roots=("$cdir")
+for pkgdir in "$dir"/*/; do
+  [[ -d $pkgdir ]] || continue
+  r=$(readlink -f -- "$pkgdir") || exit 1
+  owned "$r" || roots+=("$r")
+done
 
 if [[ -e $home/.stow-global-ignore ]]; then
   put global-ignore
@@ -125,7 +147,11 @@ for pkgdir in "$dir"/*/; do
   fi
   cpkg=$(readlink -f -- "$pkgdir") || exit 1
 
-  found files "$pkgdir" -mindepth 1 -name .git -prune -o ! -type d
+  prune=(-name .git -prune -o)
+  if [[ -e $pkgdir/.stow-local-ignore || -e $home/.stow-global-ignore ]]; then
+    prune=()
+  fi
+  found files -H "$pkgdir" -mindepth 1 "${prune[@]}" ! -type d
   # Where each path in $HOME resolves to, in one go. Should readlink not
   # answer for every path, each is asked on its own, so no answer can land on
   # the wrong path.
@@ -150,7 +176,7 @@ for pkgdir in "$dir"/*/; do
       put file "$pkg" "$rel" linked "$rel" ""
       continue
     fi
-    if [[ -e $t && $got == "$cdir"/* ]]; then
+    if [[ -e $t ]] && owned "$got"; then
       put file "$pkg" "$rel" other-package "$rel" "$got"
       continue
     fi
@@ -164,7 +190,7 @@ for pkgdir in "$dir"/*/; do
       if [[ -L $p ]]; then
         watch[$p]=1
         # Another package's folded directory: stow unfolds it itself.
-        [[ $(readlink -m -- "$p") == "$cdir"/* ]] && continue
+        owned "$(readlink -m -- "$p")" && continue
         state=link at=$pre target=$(readlink -- "$p")
         break
       fi
@@ -218,10 +244,9 @@ for l in "${links[@]}" "${!watch[@]}"; do
   [[ -z ${seen[$l]:-} ]] || continue
   seen[$l]=1
   [[ -L $l && ! -e $l ]] || continue
-  [[ $(readlink -m -- "$l") == "$cdir"/* ]] || continue
+  owned "$(readlink -m -- "$l")" || continue
   # A link inside the stow dir, seen through a folded directory, is the
   # dotfiles' own, not a stale link in $HOME.
-  in=$(readlink -f -- "${l%/*}")
-  [[ $in == "$cdir" || $in == "$cdir"/* ]] && continue
+  owned "$(readlink -f -- "${l%/*}")" && continue
   put stale "${l#"$home"/}" "$(readlink -- "$l")"
 done

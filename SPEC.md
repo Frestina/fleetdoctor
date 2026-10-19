@@ -268,8 +268,9 @@ Notes on the table:
   a machine, that is the one finding: its links are not reported as stale.
 - **Stow links, in detail.** Each machine is judged on its own stow dir. A
   file counts as stowed when its path in `$HOME` resolves to the package's
-  file, so folded directories count. Files stow would ignore are skipped,
-  with stow's own rules: the package's `.stow-local-ignore`, else
+  file, so folded directories count. A package directory may be a link, and
+  where it points counts as part of the stow dir. Files stow would ignore are
+  skipped, with stow's own rules: the package's `.stow-local-ignore`, else
   `~/.stow-global-ignore`, else stow's built-in list. Not stowed and partly
   stowed are one finding per package, and so is a package the config expects
   that is not in the stow dir (no fix). Something in the way is one finding

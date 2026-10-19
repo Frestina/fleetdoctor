@@ -62,7 +62,8 @@ _WHAT = {
 }
 _ESCAPE = re.compile(r"\\(.?)", re.DOTALL)
 _UNESCAPE = {"\\": "\\", "t": "\t", "n": "\n"}
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# C0, DEL and C1, as show.plain() strips them.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 @dataclass(frozen=True)
@@ -99,8 +100,8 @@ def judge(stow: Stow, facts: Mapping[str, Sequence[str]]) -> Judgement:
 
 def _machine(stow: Stow, machine: str, facts: _Facts) -> list[Finding]:
     if facts.dir != "ok":
-        return [Finding(CHECK, machine, stow.dir, f"{stow.dir} is {facts.dir} here",
-                        {"dir": facts.dir})]
+        return [_finding(machine, stow.dir, f"{stow.dir} is {facts.dir} here",
+                         {"dir": facts.dir})]
 
     names = (sorted(facts.packages.keys() | stow.only.keys())
              if stow.packages == "all" else stow.packages)
@@ -111,8 +112,8 @@ def _machine(stow: Stow, machine: str, facts: _Facts) -> list[Finding]:
         package = facts.packages.get(name)
         if package is None:
             if expected:
-                findings.append(Finding(
-                    CHECK, machine, name, f"{name} is not in {stow.dir} here",
+                findings.append(_finding(
+                    machine, name, f"{name} is not in {stow.dir} here",
                     {"package": name, "in_dir": False},
                 ))
             continue
@@ -143,8 +144,8 @@ def _machine(stow: Stow, machine: str, facts: _Facts) -> list[Finding]:
     for at, way in sorted(in_the_way.items()):
         findings.append(_in_the_way(stow, machine, at, way))
     for path, target in sorted(facts.stale.items()):
-        findings.append(Finding(
-            CHECK, machine, f"~/{path}",
+        findings.append(_finding(
+            machine, f"~/{path}",
             f"~/{path} is a stale link: {target} no longer exists",
             {"target": target},
             fix=Fix("stow.remove-stale-link", "normal", "remove the link"),
@@ -159,8 +160,8 @@ def _link(machine: str, name: str, linked: list[str], missing: list[str],
                    "files not linked")
     else:
         summary = f"{name} is not stowed here"
-    return Finding(
-        CHECK, machine, name, summary,
+    return _finding(
+        machine, name, summary,
         {"package": name, "linked": linked, "missing": missing},
         fix=Fix("stow.link", "normal", f"link {name}'s files"),
     )
@@ -169,8 +170,8 @@ def _link(machine: str, name: str, linked: list[str], missing: list[str],
 def _unlink(stow: Stow, machine: str, name: str, linked: list[str]) -> Finding:
     only = stow.only[name]
     should = f"only {', '.join(only)} should have it" if only else "no machine should have it"
-    return Finding(
-        CHECK, machine, name, f"{name} is stowed here but {should}",
+    return _finding(
+        machine, name, f"{name} is stowed here but {should}",
         {"package": name, "linked": linked},
         fix=Fix("stow.unlink", "normal", f"remove {name}'s links"),
     )
@@ -183,8 +184,8 @@ def _in_the_way(stow: Stow, machine: str, at: str, way: dict) -> Finding:
     if state == "other-package":
         # Two packages want the same path; which one should have it is the
         # user's call.
-        return Finding(
-            CHECK, machine, f"~/{at}",
+        return _finding(
+            machine, f"~/{at}",
             f"~/{at} is another package's file ({target}) where {packages}'s "
             "stow link should be", facts,
         )
@@ -194,12 +195,23 @@ def _in_the_way(stow: Stow, machine: str, at: str, way: dict) -> Finding:
     adopt = Fix("stow.adopt", "destructive",
                 f"move ~/{at} into {packages} in {stow.dir}, over the copy there, "
                 "and link it")
-    return Finding(
-        CHECK, machine, f"~/{at}",
+    return _finding(
+        machine, f"~/{at}",
         f"~/{at} is {what} where {packages}'s stow link should be", facts,
         fix=replace,
         alternatives=(adopt,) if state == "file" and len(way["packages"]) == 1 else (),
     )
+
+
+def _finding(machine: str, subject: str, summary: str, facts, **fix) -> Finding:
+    """A finding whose summary holds no control characters.
+
+    Summaries quote what the machine reported, such as a link's target, and
+    reach Fleetwatch and notifications as well as the terminal. A control
+    character is written \\xNN there; the facts keep it as it was.
+    """
+    summary = _CONTROL.sub(lambda m: f"\\x{ord(m[0]):02x}", summary)
+    return Finding(CHECK, machine, subject, summary, facts, **fix)
 
 
 def _parse(lines: Sequence[str]) -> _Facts:

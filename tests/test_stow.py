@@ -127,6 +127,28 @@ class StowedTest(StowTest):
             "stow:crate:starship": ["stow.link"],
         })
 
+    def test_a_package_directory_that_is_a_link(self):
+        self.stow_all()
+        self.fleet.write("crate", "Projects/vim/.vimrc", "set number\n")
+        self.fleet.write("crate", "Projects/vim/.config/vim/colors.vim", "dark\n")
+        self.fleet.link("crate", "dotfiles/vim", "../Projects/vim")
+        r = self.run_()
+        self.assertEqual(self.found(r), {"stow:crate:vim": ["stow.link"]})
+        self.assertEqual(r.findings[0].summary, "vim is not stowed here")
+
+        self.fleet.link("crate", ".vimrc", "dotfiles/vim/.vimrc")
+        self.fleet.link("crate", ".config/vim", "../dotfiles/vim/.config/vim")
+        self.assertEqual(self.found(self.run_()), {})
+
+        # Where the package really is counts as the stow dir: a stale link
+        # into it, and its folded directory seen from another package.
+        self.fleet.link("crate", ".vim-old", "dotfiles/vim/.vim-old")
+        self.fleet.write("crate", "dotfiles/extra/.config/vim/extra.vim", "x\n")
+        self.assertEqual(self.found(self.run_()), {
+            "stow:crate:extra": ["stow.link"],
+            "stow:crate:~/.vim-old": ["stow.remove-stale-link"],
+        })
+
     def test_with_the_real_stow(self):
         if shutil.which("stow") is None:
             self.skipTest("stow not installed")
@@ -144,6 +166,14 @@ class StowedTest(StowTest):
         subprocess.run(["stow", "-d", home / "dotfiles", "-t", home, "-D", "starship"],
                        check=True, capture_output=True)
         self.assertIn("stow:anvil:starship", self.found(self.run_()))
+
+        # A package directory that is a link to elsewhere.
+        self.fleet.write("anvil", "Projects/vim/.config/vim/colors.vim", "dark\n")
+        self.fleet.link("anvil", "dotfiles/vim", "../Projects/vim")
+        self.assertIn("stow:anvil:vim", self.found(self.run_()))
+        subprocess.run(["stow", "-d", home / "dotfiles", "-t", home, "starship", "vim"],
+                       check=True, capture_output=True)
+        self.assertNotIn("anvil", {f.machine for f in self.run_().findings})
 
 
 class OnlyTest(StowTest):
@@ -310,6 +340,14 @@ class DirTest(StowTest):
 
 
 class IgnoreTest(StowTest):
+    def test_git_is_skipped_only_where_stow_skips_it(self):
+        self.stow_all()
+        self.fleet.write("crate", "dotfiles/bash/.git/config", "[core]\n")
+        self.assertEqual(self.found(self.run_()), {})
+        self.fleet.write("crate", "dotfiles/bash/.stow-local-ignore", "README.*\n")
+        r = self.run_()
+        self.assertEqual(r.findings[0].facts["missing"], [".git/config"])
+
     def test_a_local_ignore_list_replaces_the_default(self):
         self.stow_all()
         self.fleet.write("crate", "dotfiles/bash/.stow-local-ignore", "\\.profile\n")
@@ -388,10 +426,28 @@ class UnknownTest(StowTest):
         self.assertEqual(self.run_().findings[0].facts["missing"], [f".config/{odd}"])
         self.assertEqual(list(self.fleet.root.rglob("pwned")), [])
 
+    def test_link_targets_are_kept_but_never_shown_raw(self):
+        """Summaries reach Fleetwatch and notifications, not only plain()."""
+        self.stow_all()
+        stale = "dotfiles/gone\n\x1b[31mred\u0085"
+        elsewhere = "old\x1b]0;title\x07"
+        self.fleet.link("crate", ".config/stale", f"../{stale}")
+        os.remove(self.fleet.path("crate", ".bashrc"))
+        self.fleet.link("crate", ".bashrc", elsewhere)
+        r = self.run_()
+        self.assertEqual(self.states(r)["crate"], "drift")
+        found = {f.subject: f for f in r.findings}
+        self.assertEqual(found["~/.config/stale"].facts["target"], f"../{stale}")
+        self.assertEqual(found["~/.config/stale"].summary,
+                         "~/.config/stale is a stale link: ../dotfiles/gone\\x0a"
+                         "\\x1b[31mred\\x85 no longer exists")
+        self.assertEqual(found["~/.bashrc"].facts["target"], elsewhere)
+        self.assertIn("a link to old\\x1b]0;title\\x07 where", found["~/.bashrc"].summary)
+
     def test_a_newline_or_tab_in_a_name_is_unknown(self):
         """A finding's subject is one line, so such a path cannot be one."""
         self.dotfiles("anvil", {"odd": {".config/two\nlines": "x\n"}})
-        self.dotfiles("bench", {"odd": {".config/a\ttab": "x\n"}})
+        self.dotfiles("bench", {"odd": {".config/a\ttab\u0085": "x\n"}})
         r = self.run_()
         self.assertEqual(self.states(r), {"anvil": "unknown", "bench": "unknown",
                                           "crate": "drift"})
