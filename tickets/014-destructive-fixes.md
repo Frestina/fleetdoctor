@@ -15,7 +15,8 @@ shown first.
 ## Spec
 
 - [Classes](../SPEC.md#classes), destructive
-- [Command](../SPEC.md#command), `diff`
+- [Command](../SPEC.md#command), `diff` and `fix --use`
+- [Carrying out a fix](../SPEC.md#carrying-out-a-fix), choosing among fixes
 - [Built-in checks](../SPEC.md#built-in-checks), "diffs at fix time"
 
 ## Scope
@@ -25,6 +26,9 @@ shown first.
 - A destructive fix always asks, in any mode, after showing the diff. The
   default answer is No. With no terminal to ask on, it refuses; it never
   assumes yes.
+- Choosing among fixes: asking about a finding with alternatives offers each
+  fix, default No. `fleetdoctor fix <id>... --use <kind>` picks one, and is
+  refused before anything runs unless every finding named offers that kind.
 - Kinds:
   - `stow.replace`: remove the plain file, then link.
   - `stow.adopt`: `stow --adopt`, then show the change it made to the dotfiles
@@ -38,3 +42,6 @@ shown first.
       re-checked clean. (Scenario 4, fix.)
 - [ ] Empty answer and no terminal both leave the file untouched.
 - [ ] `stow.adopt` reports the dotfiles change it caused.
+- [ ] Plain-copy hosts file: asking offers `stow.replace` and `stow.adopt`;
+      `--use stow.adopt` adopts without the choice; `--use` with a kind the
+      finding does not offer changes nothing.

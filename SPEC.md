@@ -403,6 +403,14 @@ would end up approving nearly every finding once.
   collectors. A finding is `fixed` only when that re-check no longer produces
   it, otherwise `failed`. "Done" is never reported on the strength of an exit
   code alone (rule 1).
+- **Choosing among fixes.** A finding may offer more than one fix, such as
+  `stow.adopt` beside `stow.replace`. When Fleet doctor asks about such a
+  finding, it offers each fix and the answer picks one; the default is still
+  No. `--use <kind>` picks one without the choice, and is refused before
+  anything runs unless every finding named offers that kind. A fix applied
+  without asking (auto mode, `fix --approved`, the unattended hourly run) is
+  the first offered fix that an approval covers, which is what `approved` in
+  the JSON shows.
 - Every attempt is written to the log.
 - No fix restarts, signals or touches a running process (rule 3).
 
@@ -549,7 +557,7 @@ Omarchy or `gum`.
 | --- | --- |
 | `fleetdoctor` | Show the latest results: machines, open findings, unknowns. |
 | `fleetdoctor check [machine...]` | Run now, for all or some machines. |
-| `fleetdoctor fix <finding-id>... [--approve]` | Fix those findings, asking as the mode and class require. `--approve` also records an approval for that fix kind on that machine. |
+| `fleetdoctor fix <finding-id>... [--use KIND] [--approve]` | Fix those findings, asking as the mode and class require. `--use` picks which of a finding's fixes runs (see Carrying out a fix). `--approve` also records an approval for the fix kind used, on that machine. |
 | `fleetdoctor fix --approved` | Apply every open finding covered by an approval. |
 | `fleetdoctor leave <finding-id> [--always] [--note TEXT]` | Write a "leave it" rule. |
 | `fleetdoctor diff <finding-id>` | Fetch and show what a fix would change. |
@@ -638,8 +646,9 @@ Fleet doctor works without Fleetwatch. With Fleetwatch installed on a viewer:
   `bin/fleetwatch`, which calls `fleetdoctor`.
 - The section lists findings per machine with **Fix** and **Leave** actions,
   unknowns, unreachable machines, and the stale notice. A destructive or
-  interactive fix opens in a floating terminal, the way Fleetwatch's uninstall
-  does, so the confirmation and the diff appear where the user can read them.
+  interactive fix, or a finding with alternatives, opens in a floating
+  terminal, the way Fleetwatch's uninstall does, so the confirmation, the
+  choice of fix and the diff appear where the user can read them.
 - Drift is not machine health. It does not raise Fleetwatch's health status to
   warn or bad; it gets its own badge (open question 3).
 - This lands in Fleetwatch after its v0.1.0 release, which is close, so Fleet

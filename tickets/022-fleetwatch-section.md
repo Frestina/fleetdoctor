@@ -34,7 +34,9 @@ Fleetwatch users see drift in the popup and fix or leave it there.
 - `Fleetwatch.qml` shows a drift section: findings per machine with Fix and
   Leave, unknowns, unreachable machines, the stale notice. All actions go
   through `bin/fleetwatch`, which calls `fleetdoctor`.
-- Destructive, interactive and needs-key fixes open in a floating terminal.
+- Destructive, interactive and needs-key fixes, and findings with
+  `alternatives`, open in a floating terminal, where `fleetdoctor fix` asks
+  which fix to use.
 - Drift has its own badge and never raises the health status.
 - The badge fetch carries news: notifications where `notify` asks for them.
 

@@ -26,6 +26,9 @@ that no setting can override.
   append rules as 012).
 - `fleetdoctor fix --approved`: apply every open finding covered by an
   approval.
+- A fix applied without asking is the finding's first offered fix (`fix`,
+  then `alternatives`) that an approval covers. `--approve` with `--use`
+  records the kind used.
 - Auto mode: after a run the user started, apply approved normal fixes without
   asking.
 - `fleetdoctor check --scheduled`: the hourly run's entry point (017 adds the
