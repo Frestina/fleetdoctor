@@ -48,5 +48,5 @@ Fleetwatch.
 - [x] Escape sequences in far-side text are not passed to the terminal.
 - [x] A machine in the config with no result yet shows as `unknown`, "not
       checked yet", in text and `--json`, and the exit code is 1.
-- [ ] `--json` carries `last_full_run`: the time when there has been a full
+- [x] `--json` carries `last_full_run`: the time when there has been a full
       run, null when there has not. In the golden file and the field test.

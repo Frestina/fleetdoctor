@@ -123,6 +123,7 @@ def to_json(rep: Report) -> str:
         "schema": SCHEMA,
         "generated_at": time(rep.generated_at),
         "stale": rep.stale,
+        "last_full_run": time(rep.last_full_run),
         "machines": [
             {"name": m.name, "state": m.state, "last_checked": time(m.last_checked),
              "error": m.error}

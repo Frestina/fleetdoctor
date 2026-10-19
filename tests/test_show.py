@@ -127,8 +127,8 @@ class JsonContractTest(CommandTest):
     def test_exactly_the_spec_fields(self):
         self.fleet.write("bench", "value", "other\n")
         _, data = self.json("check")
-        self.assertEqual(list(data), ["schema", "generated_at", "stale", "machines",
-                                      "findings", "unknowns"])
+        self.assertEqual(list(data), ["schema", "generated_at", "stale", "last_full_run",
+                                      "machines", "findings", "unknowns"])
         self.assertEqual(data["schema"], 1)
         self.assertEqual(list(data["machines"][0]),
                          ["name", "state", "last_checked", "error"])
@@ -222,6 +222,12 @@ class ExitCodeTest(CommandTest):
         code, out, _ = self.main("check", "bench")
         self.assertEqual(code, 1)
         self.assertTrue(out.startswith("Fleet doctor hasn't made a full run yet.\n"))
+        _, data = self.json()
+        self.assertIsNone(data["last_full_run"])
+        self.assertIs(data["stale"], True)
+        self.main("check")
+        _, data = self.json()
+        self.assertEqual(data["last_full_run"], results.stamp(self.stored().last_full_run))
 
     def test_errors(self):
         code, out, err = self.main("check", "bench", "nowhere")

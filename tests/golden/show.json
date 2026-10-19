@@ -2,6 +2,7 @@
   "schema": 1,
   "generated_at": "<time>",
   "stale": false,
+  "last_full_run": "<time>",
   "machines": [
     {
       "name": "anvil",
