@@ -21,6 +21,15 @@ Paths already ruled out are not here; they are under
   then read unknown, "cut off": safe under rule 1, but it points the user
   the wrong way. A few lines next to the ForwardAgent check in
   `config._ssh_options`.
+- **Reading `.stowrc`.** The stow check assumes stow's defaults with `$HOME`
+  as the target: it does not read `--dotfiles` (`dot-` names), `--ignore` or
+  another `--target` from a `.stowrc`. Worth doing when someone's layout
+  needs it; until then such a layout reads as drift, never as clean.
+- **Content in the fingerprint of a plain file in the way of a stow link.**
+  The stow check's facts for it are the path, its kind and the packages, not
+  its sha256, so an `as-is` "leave it" on a plain copy does not notice the
+  copy's content changing, and 008 leaves paths stow owns to the stow check.
+  Collecting the hash is cheap; decide with 012.
 - **Backups before destructive fixes.** Copy a file to
   `~/.local/state/fleetdoctor/backup/` on its machine before deleting or
   overwriting it. Not in the spec; worth deciding once destructive fixes

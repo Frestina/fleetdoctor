@@ -66,6 +66,17 @@ class FindingTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Fix("stow.link", "risky", "x")
 
+    def test_alternatives(self):
+        replace = Fix("stow.replace", "destructive", "replace it")
+        adopt = Fix("stow.adopt", "destructive", "adopt it")
+        f = Finding("stow", "bench", "~/a", "x", {}, fix=replace, alternatives=(adopt,))
+        self.assertEqual(f.fixes, (replace, adopt))
+        self.assertEqual(Finding("stow", "bench", "~/a", "x", {}).fixes, ())
+        with self.assertRaises(ValueError):
+            Finding("stow", "bench", "~/a", "x", {}, alternatives=(adopt,))
+        with self.assertRaises(ValueError):
+            Finding("stow", "bench", "~/a", "x", {}, fix=adopt, alternatives=(adopt,))
+
 
 class GroupTest(unittest.TestCase):
     def test_largest_group_is_the_reference(self):

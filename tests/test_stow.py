@@ -1,0 +1,426 @@
+"""The stow links check (ticket 006).
+
+Each test builds throwaway fixture homes with a ~/dotfiles stow dir, links
+packages the way stow does, and runs the check through the fake fleet. Where
+stow is installed, one test also stows with the real thing.
+"""
+
+import os
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fleetdoctor import collect, run
+from fleetdoctor.checks import for_config
+from fleetdoctor.checks import stow as stow_check
+from fleetdoctor.checks.stow import judge
+from fleetdoctor.config import Config, Stow
+from tests.fleet import FleetTest
+
+HOSTS = "192.0.2.10 anvil\n192.0.2.11 bench\n192.0.2.12 crate\n"
+DOTFILES = {
+    "bash": {".bashrc": "alias ll='ls -l'\n", ".profile": "umask 022\n",
+             "README.md": "stow ignores this\n"},
+    "starship": {".config/starship.toml": "add_newline = false\n"},
+    "fleetdrop": {".config/fleetdrop/hosts": HOSTS},
+}
+
+
+class StowTest(FleetTest):
+    def setUp(self):
+        super().setUp()
+        self.state = self.fleet.root / "state"
+        for name in self.names:
+            self.dotfiles(name)
+
+    def dotfiles(self, machine, packages=DOTFILES):
+        for package, files in packages.items():
+            for rel, text in files.items():
+                self.fleet.write(machine, f"dotfiles/{package}/{rel}", text)
+
+    def stow(self, machine, package, *only):
+        """Link a package's files as stow does, one relative link per file."""
+        top = self.fleet.path(machine, f"dotfiles/{package}")
+        for f in sorted(top.rglob("*")):
+            rel = str(f.relative_to(top))
+            if f.is_dir() or rel == "README.md" or only and rel not in only:
+                continue
+            link = self.fleet.path(machine, rel)
+            link.parent.mkdir(parents=True, exist_ok=True)
+            self.fleet.link(machine, rel, os.path.relpath(f, link.parent))
+
+    def stow_all(self, *machines):
+        for machine in machines or self.names:
+            for package in DOTFILES:
+                self.stow(machine, package)
+
+    def run_(self, **stow):
+        check = stow_check.check(Stow("~/dotfiles", **stow))
+        return run.run(self.fleet.machines, [check], state_dir=self.state)
+
+    def found(self, r):
+        """Finding id to its fix kinds."""
+        return {f.id: [fix.kind for fix in f.fixes] for f in r.findings}
+
+    def states(self, r):
+        return {n: m.state for n, m in r.machines.items()}
+
+
+class StowedTest(StowTest):
+    def test_fully_stowed_is_clean(self):
+        self.stow_all()
+        r = self.run_()
+        self.assertEqual(self.found(r), {})
+        self.assertEqual(set(self.states(r).values()), {"clean"})
+        for name in ("bench", "crate"):
+            self.assertEqual(len(self.fleet.calls(name)), 1)
+
+    def test_partly_stowed_and_not_stowed(self):
+        self.stow_all("anvil", "crate")
+        self.stow("bench", "bash", ".bashrc")
+        self.stow("bench", "fleetdrop")
+        r = self.run_()
+        self.assertEqual(self.found(r), {
+            "stow:bench:bash": ["stow.link"],
+            "stow:bench:starship": ["stow.link"],
+        })
+        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "drift",
+                                          "crate": "clean"})
+        by_id = {f.id: f for f in r.findings}
+        bash = by_id["stow:bench:bash"]
+        self.assertEqual(bash.summary, "bash is partly stowed here: 1 of 2 files not linked")
+        self.assertEqual(bash.facts, {"package": "bash", "linked": [".bashrc"],
+                                      "missing": [".profile"]})
+        self.assertEqual(bash.fix.fix_class, "normal")
+        self.assertEqual(by_id["stow:bench:starship"].summary,
+                         "starship is not stowed here")
+
+    def test_a_folded_directory_counts_as_linked(self):
+        self.stow_all()
+        self.dotfiles("anvil", {"nvim": {".config/nvim/init.lua": "-- init\n",
+                                         ".config/nvim/lua/keys.lua": "-- keys\n"}})
+        self.fleet.link("anvil", ".config/nvim", "../dotfiles/nvim/.config/nvim")
+        # A link inside the package, seen through the folded directory, is the
+        # dotfiles' own and never a stale link in $HOME.
+        self.fleet.link("anvil", "dotfiles/nvim/.config/nvim/lua/gone.lua",
+                        "../../../../bash/gone")
+        self.assertEqual(self.found(self.run_()), {})
+
+    def test_paths_asked_one_by_one_give_the_same_answers(self):
+        """When readlink does not answer for a whole package at once."""
+        self.stow_all("anvil", "bench")
+        self.stow("crate", "bash", ".bashrc")
+        os.remove(self.fleet.path("bench", ".config/fleetdrop/hosts"))
+        self.fleet.write("bench", ".config/fleetdrop/hosts", HOSTS)
+        batched = self.found(self.run_())
+        bin_ = self.fleet.mkdir("anvil", "bin")
+        (bin_ / "readlink").write_text(
+            f'#!/bin/bash\n[[ $* == *-z* ]] && exit 1\nexec {shutil.which("readlink")} "$@"\n')
+        (bin_ / "readlink").chmod(0o700)
+        with mock.patch.dict(os.environ, {"PATH": f"{bin_}:{os.environ['PATH']}"}):
+            self.assertEqual(self.found(self.run_()), batched)
+        self.assertEqual(batched, {
+            "stow:bench:~/.config/fleetdrop/hosts": ["stow.replace", "stow.adopt"],
+            "stow:crate:bash": ["stow.link"], "stow:crate:fleetdrop": ["stow.link"],
+            "stow:crate:starship": ["stow.link"],
+        })
+
+    def test_with_the_real_stow(self):
+        if shutil.which("stow") is None:
+            self.skipTest("stow not installed")
+        home = self.fleet.home("anvil")
+        for package in DOTFILES:
+            subprocess.run(["stow", "-d", home / "dotfiles", "-t", home, package],
+                           check=True, capture_output=True)
+        # The first package under ~/.config gets the folded directory, and
+        # stow unfolds it for the second.
+        self.assertEqual(self.found(self.run_()), {
+            "stow:bench:bash": ["stow.link"], "stow:bench:fleetdrop": ["stow.link"],
+            "stow:bench:starship": ["stow.link"], "stow:crate:bash": ["stow.link"],
+            "stow:crate:fleetdrop": ["stow.link"], "stow:crate:starship": ["stow.link"],
+        })
+        subprocess.run(["stow", "-d", home / "dotfiles", "-t", home, "-D", "starship"],
+                       check=True, capture_output=True)
+        self.assertIn("stow:anvil:starship", self.found(self.run_()))
+
+
+class OnlyTest(StowTest):
+    def test_only_on_one_machine(self):
+        """Scenario 5, first half, with bench in xps's place."""
+        self.stow_all()
+        os.remove(self.fleet.path("anvil", ".config/starship.toml"))
+        r = self.run_(only={"starship": ("bench",)})
+        self.assertEqual(self.found(r), {"stow:crate:starship": ["stow.unlink"]})
+        [f] = r.findings
+        self.assertEqual(f.summary, "starship is stowed here but only bench should have it")
+        self.assertEqual(f.fix.description, "remove starship's links")
+        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "clean",
+                                          "crate": "drift"})
+
+    def test_only_on_no_machine(self):
+        self.stow_all()
+        r = self.run_(only={"starship": ()})
+        self.assertEqual(len(r.findings), 3)
+        self.assertEqual(r.findings[0].summary,
+                         "starship is stowed here but no machine should have it")
+
+    def test_a_package_list(self):
+        self.stow("anvil", "bash")
+        r = self.run_(packages=("bash", "nvim"))
+        self.assertEqual(self.found(r), {
+            "stow:anvil:nvim": [], "stow:bench:bash": ["stow.link"],
+            "stow:bench:nvim": [], "stow:crate:bash": ["stow.link"],
+            "stow:crate:nvim": [],
+        })
+        self.assertEqual(r.findings[0].summary, "nvim is not in ~/dotfiles here")
+
+
+class StaleTest(StowTest):
+    def test_a_removed_package_leaves_one_finding_per_link(self):
+        """Scenario 2, detection."""
+        self.stow_all()
+        self.dotfiles("crate", {"tmux": {".tmux.conf": "set -g mouse on\n",
+                                         ".config/tmux/theme.conf": "dark\n",
+                                         ".local/share/tmux/plugins.conf": "x\n"}})
+        self.stow("crate", "tmux")
+        shutil.rmtree(self.fleet.path("crate", "dotfiles/tmux"))
+        r = self.run_()
+        self.assertEqual(self.found(r), {
+            "stow:crate:~/.config/tmux/theme.conf": ["stow.remove-stale-link"],
+            "stow:crate:~/.local/share/tmux/plugins.conf": ["stow.remove-stale-link"],
+            "stow:crate:~/.tmux.conf": ["stow.remove-stale-link"],
+        })
+        f = r.findings[-1]
+        self.assertEqual(f.summary,
+                         "~/.tmux.conf is a stale link: dotfiles/tmux/.tmux.conf no "
+                         "longer exists")
+        self.assertEqual(f.facts, {"target": "dotfiles/tmux/.tmux.conf"})
+
+    def test_the_scan_stops_at_scan_depth(self):
+        self.stow_all()
+        self.fleet.link("crate", ".config/a/b/c/d/deep", "../../../../../dotfiles/x")
+        self.fleet.link("crate", ".config/a/b/c/near", "../../../../dotfiles/x")
+        self.assertEqual(list(self.found(self.run_(scan_depth=4))),
+                         ["stow:crate:~/.config/a/b/c/near"])
+        self.assertEqual(len(self.run_(scan_depth=5).findings), 2)
+
+    def test_next_to_paths_a_package_manages(self):
+        self.stow_all()
+        self.fleet.link("crate", "Projects/deep/down/old.conf", "../../../dotfiles/x")
+        self.dotfiles("crate", {"proj": {"Projects/deep/down/new.conf": "x\n"}})
+        self.stow("crate", "proj")
+        self.assertEqual(self.found(self.run_()),
+                         {"stow:crate:~/Projects/deep/down/old.conf":
+                          ["stow.remove-stale-link"]})
+
+    def test_links_elsewhere_or_still_there_are_not_stale(self):
+        self.stow_all()
+        self.fleet.link("crate", ".config/elsewhere", "../nowhere/x")
+        self.fleet.link("crate", ".config/fine", "../dotfiles/bash/.bashrc")
+        self.assertEqual(self.found(self.run_()), {})
+
+    def test_a_stale_link_where_a_package_file_goes_is_not_in_the_way(self):
+        self.stow_all()
+        os.remove(self.fleet.path("crate", ".profile"))
+        self.fleet.link("crate", ".profile", "dotfiles/oldbash/.profile")
+        self.assertEqual(self.found(self.run_()), {
+            "stow:crate:bash": ["stow.link"],
+            "stow:crate:~/.profile": ["stow.remove-stale-link"],
+        })
+
+
+class InTheWayTest(StowTest):
+    def test_a_plain_copy_and_a_missing_hosts_file(self):
+        """Scenario 4, detection."""
+        self.stow_all()
+        os.remove(self.fleet.path("bench", ".config/fleetdrop/hosts"))
+        os.remove(self.fleet.path("crate", ".config/fleetdrop/hosts"))
+        self.fleet.write("crate", ".config/fleetdrop/hosts", HOSTS)
+        r = self.run_()
+        self.assertEqual(self.found(r), {
+            "stow:bench:fleetdrop": ["stow.link"],
+            "stow:crate:~/.config/fleetdrop/hosts": ["stow.replace", "stow.adopt"],
+        })
+        f = r.findings[1]
+        self.assertEqual(f.summary, "~/.config/fleetdrop/hosts is a plain file where "
+                                    "fleetdrop's stow link should be")
+        self.assertEqual([fix.fix_class for fix in f.fixes], ["destructive", "destructive"])
+        self.assertEqual(f.facts, {"packages": ["fleetdrop"], "state": "file",
+                                   "target": ""})
+
+    def test_a_link_elsewhere_and_a_directory(self):
+        self.stow_all()
+        os.remove(self.fleet.path("crate", ".bashrc"))
+        self.fleet.link("crate", ".bashrc", "Projects/old-dotfiles/.bashrc")
+        os.remove(self.fleet.path("crate", ".profile"))
+        self.fleet.mkdir("crate", ".profile")
+        r = self.run_()
+        self.assertEqual(self.found(r), {
+            "stow:crate:~/.bashrc": ["stow.replace"],
+            "stow:crate:~/.profile": ["stow.replace"],
+        })
+        self.assertEqual(r.findings[0].summary,
+                         "~/.bashrc is a link to Projects/old-dotfiles/.bashrc where "
+                         "bash's stow link should be")
+
+    def test_a_loop_of_links_in_the_way(self):
+        self.stow_all()
+        self.dotfiles("crate", {"bash": {".a": "a\n", ".z": "z\n"}})
+        self.stow("crate", "bash", ".a", ".z")
+        os.remove(self.fleet.path("crate", ".profile"))
+        self.fleet.link("crate", ".profile", ".profile")
+        r = self.run_()
+        self.assertEqual(self.found(r), {"stow:crate:~/.profile": ["stow.replace"]})
+        self.assertEqual(r.machines["crate"].unknown, {})
+
+    def test_a_parent_directory_in_the_way_is_one_finding(self):
+        self.stow_all("anvil", "bench")
+        self.stow("crate", "bash")
+        self.fleet.link("crate", ".config", "old-config")
+        r = self.run_()
+        self.assertEqual(self.found(r), {"stow:crate:~/.config": ["stow.replace"]})
+        self.assertEqual(r.findings[0].facts["packages"], ["fleetdrop", "starship"])
+
+    def test_another_packages_file(self):
+        self.stow_all()
+        self.dotfiles("crate", {"bash2": {".bashrc": "other\n"}})
+        r = self.run_()
+        self.assertEqual(self.found(r), {"stow:crate:~/.bashrc": []})
+        self.assertIn("another package's file", r.findings[0].summary)
+
+
+class DirTest(StowTest):
+    def test_a_missing_stow_dir_is_a_finding_and_not_unknown(self):
+        self.stow_all()
+        shutil.rmtree(self.fleet.path("crate", "dotfiles"))
+        r = self.run_()
+        # Its links all point at nothing now, but the dir is what is missing.
+        self.assertEqual(self.found(r), {"stow:crate:~/dotfiles": []})
+        self.assertEqual(r.findings[0].summary, "~/dotfiles is missing here")
+        self.assertEqual(self.states(r)["crate"], "drift")
+        self.assertEqual(r.machines["crate"].unknown, {})
+
+    def test_a_stow_dir_that_is_a_file(self):
+        shutil.rmtree(self.fleet.path("crate", "dotfiles"))
+        self.fleet.write("crate", "dotfiles", "")
+        self.assertEqual(self.run_().findings[-1].summary,
+                         "~/dotfiles is not a directory here")
+
+
+class IgnoreTest(StowTest):
+    def test_a_local_ignore_list_replaces_the_default(self):
+        self.stow_all()
+        self.fleet.write("crate", "dotfiles/bash/.stow-local-ignore", "\\.profile\n")
+        os.remove(self.fleet.path("crate", ".profile"))
+        r = self.run_()
+        # README.md is no longer ignored there, and .profile is.
+        self.assertEqual(r.findings[0].facts["missing"], ["README.md"])
+
+    def test_a_global_ignore_list(self):
+        self.stow_all()
+        self.fleet.write("crate", ".stow-global-ignore", "# none\n^/\\.profile\n")
+        os.remove(self.fleet.path("crate", ".profile"))
+        self.assertEqual(self.run_().findings[0].facts["missing"], ["README.md"])
+
+    def test_ignore_lists_as_stow_reads_them(self):
+        default = judge._ignorer(tuple(judge.DEFAULT_IGNORE))
+        self.assertTrue(default("README.md"))
+        self.assertFalse(default("docs/README.md"))
+        self.assertTrue(default(".config/x/.git/config"))
+        self.assertTrue(default("notes~"))
+        self.assertTrue(default(".#lock"))
+        self.assertFalse(default(".config/nvim/init.lua"))
+        ours = judge._ignorer(("  build  # comments go", "^/\\.config/skip", "a\\#b"))
+        self.assertTrue(ours("x/build/y"))
+        self.assertTrue(ours(".config/skip/deep/file"))
+        self.assertFalse(ours(".config/skipped"))
+        self.assertTrue(ours("a#b"))
+        self.assertTrue(ours(".stow-local-ignore"))
+        self.assertFalse(ours("README.md"))
+
+
+class UnknownTest(StowTest):
+    def test_a_directory_the_scan_cannot_read_is_unknown(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads every directory")
+        self.stow_all()
+        locked = self.fleet.mkdir("crate", ".config/locked")
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
+        r = self.run_()
+        self.assertEqual(self.states(r)["crate"], "unknown")
+        self.assertIn("Permission denied", r.machines["crate"].unknown["stow"])
+
+    def test_facts_that_do_not_read_right_are_unknown(self):
+        good = ["dir\tok\t/home/x/dotfiles", "package\tbash",
+                "file\tbash\t.bashrc\tlinked\t.bashrc\t"]
+        bad = {
+            "empty": [],
+            "first line": ["package\tbash"],
+            "unknown line": [*good, "nonsense"],
+            "state": [*good, "file\tbash\t.x\tweird\t.x\t"],
+            "package first": ["dir\tok\t/d", "file\tbash\t.x\tlinked\t.x\t"],
+            "dot dot": [*good, "stale\t../outside\tx"],
+            "absolute": [*good, "stale\t/etc/passwd\tx"],
+            "control": [*good, "stale\ta\x1bb\tx"],
+            "escape": [*good, "stale\ta\\qb\tx"],
+            "at": [*good, "file\tbash\t.a/b\tfile\t.c\t"],
+            "pattern": ["dir\tok\t/d", "global-ignore", "global-ignore-line\t(",
+                        "package\tbash", "file\tbash\t.bashrc\tlinked\t.bashrc\t"],
+        }
+        verdict = judge.judge(Stow("~/dotfiles"), {"good": good, **bad})
+        self.assertEqual(verdict.findings, [])
+        self.assertEqual(set(verdict.unknown), set(bad))
+        for reason in verdict.unknown.values():
+            self.assertTrue(reason.startswith("unreadable facts: "), reason)
+
+    def test_odd_names_travel_escaped_and_stay_inert(self):
+        odd = "back\\slash \\t 'quote' $(touch pwned)"
+        self.dotfiles("anvil", {"odd": {f".config/{odd}": "x\n"}})
+        self.stow_all()
+        self.stow("anvil", "odd")
+        r = self.run_()
+        self.assertEqual(self.found(r), {})
+        self.assertEqual(set(self.states(r).values()), {"clean"})
+        os.remove(self.fleet.path("anvil", f".config/{odd}"))
+        self.assertEqual(self.run_().findings[0].facts["missing"], [f".config/{odd}"])
+        self.assertEqual(list(self.fleet.root.rglob("pwned")), [])
+
+    def test_a_newline_or_tab_in_a_name_is_unknown(self):
+        """A finding's subject is one line, so such a path cannot be one."""
+        self.dotfiles("anvil", {"odd": {".config/two\nlines": "x\n"}})
+        self.dotfiles("bench", {"odd": {".config/a\ttab": "x\n"}})
+        r = self.run_()
+        self.assertEqual(self.states(r), {"anvil": "unknown", "bench": "unknown",
+                                          "crate": "drift"})
+        for name in ("anvil", "bench"):
+            self.assertIn("control character", r.machines[name].unknown["stow"])
+
+
+class WithoutStowTest(StowTest):
+    def test_runs_without_stow_installed(self):
+        """Only what the frame and the collector use is on the PATH."""
+        bin_ = self.fleet.root / "bin"
+        bin_.mkdir()
+        for tool in ("bash", "nice", "timeout", "tail", "find", "xargs", "readlink"):
+            (bin_ / tool).symlink_to(shutil.which(tool))
+        self.stow_all()
+        os.remove(self.fleet.path("anvil", ".profile"))
+        check = stow_check.check(Stow("~/dotfiles"))
+        with mock.patch.dict(os.environ, {"PATH": str(bin_)}):
+            self.assertIsNone(shutil.which("stow"))
+            facts = collect.collect(self.fleet.machine("anvil"), [check])
+        self.assertEqual(facts.unknown, {})
+        verdict = check.judge({"anvil": facts.facts["stow"]})
+        self.assertEqual([f.id for f in verdict.findings], ["stow:anvil:bash"])
+
+
+class ForConfigTest(unittest.TestCase):
+    def test_the_check_comes_with_a_stow_table(self):
+        self.assertEqual(for_config(Config(path=Path("x"))), [])
+        [check] = for_config(Config(path=Path("x"), stow=Stow("~/dots", scan_depth=2)))
+        self.assertEqual(check.id, "stow")
+        self.assertEqual(check.variables, {"FD_DIR": "~/dots", "FD_DEPTH": "2"})
+        self.assertIsNone(check.machines)

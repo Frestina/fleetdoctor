@@ -1,6 +1,7 @@
 """Machine states and the results store (ticket 004)."""
 
 import datetime
+import json
 import os
 import shutil
 import signal
@@ -88,7 +89,8 @@ class StoreTest(unittest.TestCase):
             },
             findings=[
                 finding(facts={"value": value}, first_seen=T,
-                        fix=Fix("file.copy", "destructive", "copy it")),
+                        fix=Fix("file.copy", "destructive", "copy it"),
+                        alternatives=(Fix("stow.adopt", "destructive", "adopt it"),)),
                 finding(machine=ACROSS, machines=("bench", "crate"), first_seen=T),
             ],
         )
@@ -127,6 +129,14 @@ class StoreTest(unittest.TestCase):
         loaded = results.load(self.path)
         self.assertEqual(loaded.last_full_run, T)
         self.assertEqual(loaded.machines["bench"].last_checked, T)
+
+    def test_findings_from_before_alternatives_still_read(self):
+        results.save(self.sample(), self.path)
+        data = json.loads(self.path.read_text())
+        for f in data["findings"]:
+            del f["alternatives"]
+        self.path.write_text(json.dumps(data))
+        self.assertEqual(results.load(self.path).findings[0].alternatives, ())
 
     def test_unreadable_file_says_so(self):
         self.path.parent.mkdir(parents=True)

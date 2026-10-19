@@ -260,9 +260,23 @@ Notes on the table:
   compared using the main machine's own copy of the repo where it has one, as
   Fleetwatch does.
 - **Stale-link scan.** Scanning all of `$HOME` is too slow for an hourly call.
-  The scan covers `$HOME` itself and `~/.config` and `~/.local` to a depth set
-  in the config (default 4), stays on one filesystem, and also covers every
-  path a stow package would manage.
+  The scan covers `$HOME` itself (its top level) and `~/.config` and
+  `~/.local` to a depth set in the config (default 4), stays on one
+  filesystem, and also covers every directory holding a path a stow package
+  would manage. Links inside the stow dir itself, such as those seen through
+  a folded directory, are never stale links. When the stow dir is missing on
+  a machine, that is the one finding: its links are not reported as stale.
+- **Stow links, in detail.** Each machine is judged on its own stow dir. A
+  file counts as stowed when its path in `$HOME` resolves to the package's
+  file, so folded directories count. Files stow would ignore are skipped,
+  with stow's own rules: the package's `.stow-local-ignore`, else
+  `~/.stow-global-ignore`, else stow's built-in list. Not stowed and partly
+  stowed are one finding per package, and so is a package the config expects
+  that is not in the stow dir (no fix). Something in the way is one finding
+  per path, `~/...`: `stow.replace` for a plain file, directory or other
+  link, with `stow.adopt` beside it for a plain file. Another package's file
+  in the way is reported with no fix: which package should have the path is
+  the user's call.
 - **Why the location check looks in three places.** "A plugin is still
   running from an old location" can mean a command link in `~/.local/bin`
   pointing into an old checkout, a plugin directory linked to an old dev path,
@@ -587,7 +601,8 @@ only grows in backwards-compatible ways within one version:
       "state": "open",
       "first_seen": "2026-10-15T12:00:03Z",
       "fingerprint": "sha256:...",
-      "fix": {"kind": "stow.unlink", "class": "normal", "approved": false, "description": "remove starship's links"}
+      "fix": {"kind": "stow.unlink", "class": "normal", "approved": false, "description": "remove starship's links"},
+      "alternatives": []
     }
   ],
   "unknowns": [
@@ -604,6 +619,9 @@ only grows in backwards-compatible ways within one version:
 - `approved` is true when an approval covers the fix's kind on the finding's
   machine and the fix is normal. Destructive and needs-key fixes are never
   approved (see Classes).
+- `alternatives` lists other fixes for the same finding, shaped like `fix`,
+  such as `stow.adopt` beside `stow.replace`. `fix` is the one proposed
+  first. It is empty when there is no other fix.
 
 ## Fleetwatch
 

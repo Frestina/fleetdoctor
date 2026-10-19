@@ -50,7 +50,8 @@
         "class": "normal",
         "approved": true,
         "description": "copy ~/value from anvil"
-      }
+      },
+      "alternatives": []
     }
   ],
   "unknowns": [

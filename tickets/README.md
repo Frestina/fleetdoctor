@@ -34,7 +34,7 @@ At the end, `fleetdoctor check` reports every kind of drift, and says
 | 003 | [Collector framework, the ssh call and "unknown"](003-collector-framework.md) | 002 | done |
 | 004 | [Findings, comparison and the results store](004-findings-and-results.md) | 003 | done |
 | 005 | [Show, check and edit commands, and the JSON contract](005-show-and-check-commands.md) | 004 | done |
-| 006 | [Stow links check](006-check-stow.md) | 005 | todo |
+| 006 | [Stow links check](006-check-stow.md) | 005 | done |
 | 007 | [Dotfiles and git repos check](007-check-git-repos.md) | 005 | todo |
 | 008 | [Config files check](008-check-config-files.md) | 005 | todo |
 | 009 | [Tool and plugin locations check](009-check-tool-locations.md) | 005 | todo |

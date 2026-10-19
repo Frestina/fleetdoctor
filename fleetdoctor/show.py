@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from fleetdoctor import results
 from fleetdoctor.checks import Check
 from fleetdoctor.config import Config
-from fleetdoctor.findings import ACROSS, Finding
+from fleetdoctor.findings import ACROSS, Finding, Fix
 from fleetdoctor.results import Results
 
 SCHEMA = 1
@@ -54,7 +54,7 @@ class Report:
     last_full_run: datetime.datetime | None
     machines: list[MachineRow]
     findings: list[Finding]
-    approved: set[str]  # ids of findings whose fix an approval covers
+    approved: set[tuple[str, str]]  # (finding id, fix kind) an approval covers
 
     @property
     def exit_code(self) -> int:
@@ -90,7 +90,8 @@ def report(
 
     # Findings about machines gone from the config go, as the next run drops them.
     findings = [f for f in stored.findings if set(f.machines) <= names]
-    approved = {f.id for f in findings if _approved(config, f)}
+    approved = {(f.id, fix.kind) for f in findings for fix in f.fixes
+                if _approved(config, f, fix)}
     return Report(
         generated_at=now,
         stale=stored.stale(config.stale_after, now),
@@ -101,14 +102,13 @@ def report(
     )
 
 
-def _approved(config: Config, finding: Finding) -> bool:
+def _approved(config: Config, finding: Finding, fix: Fix) -> bool:
     """An approval covers the fix's kind on the finding's machine.
 
     Only normal fixes can be approved: destructive ones always ask, and
     needs-key ones always wait for the user.
     """
-    fix = finding.fix
-    if fix is None or fix.fix_class != "normal":
+    if fix.fix_class != "normal":
         return False
     return any(a.fix == fix.kind and finding.machine in a.machines
                for a in config.approvals)
@@ -118,6 +118,14 @@ def to_json(rep: Report) -> str:
     """The --json contract, schema 1: exactly the fields in the spec."""
     def time(t):
         return None if t is None else results.stamp(t)
+
+    def fix(f: Finding, fix: Fix) -> dict:
+        return {
+            "kind": fix.kind,
+            "class": fix.fix_class,
+            "approved": (f.id, fix.kind) in rep.approved,
+            "description": fix.description,
+        }
 
     data = {
         "schema": SCHEMA,
@@ -139,12 +147,8 @@ def to_json(rep: Report) -> str:
                 "state": f.state,
                 "first_seen": time(f.first_seen),
                 "fingerprint": f.fingerprint,
-                "fix": None if f.fix is None else {
-                    "kind": f.fix.kind,
-                    "class": f.fix.fix_class,
-                    "approved": f.id in rep.approved,
-                    "description": f.fix.description,
-                },
+                "fix": None if f.fix is None else fix(f, f.fix),
+                "alternatives": [fix(f, a) for a in f.alternatives],
             }
             for f in rep.findings
         ],
@@ -199,11 +203,12 @@ def _state(m: MachineRow) -> str:
 
 def _finding(f: Finding, rep: Report) -> list[str]:
     lines = [f"  {plain(f.id)}", f"    {plain(f.summary)}"]
-    if f.fix is not None:
-        tags = [f.fix.kind, f.fix.fix_class.replace("_", " ")]
-        if f.id in rep.approved:
+    for i, fix in enumerate(f.fixes):
+        tags = [fix.kind, fix.fix_class.replace("_", " ")]
+        if (f.id, fix.kind) in rep.approved:
             tags.append("approved")
-        lines.append(f"    fix: {plain(f.fix.description)} ({', '.join(tags)})")
+        lines.append(f"    {'or' if i else 'fix'}: {plain(fix.description)} "
+                     f"({', '.join(tags)})")
     return lines
 
 

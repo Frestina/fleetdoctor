@@ -58,6 +58,9 @@ class Finding:
         the groups it lists.
     facts: what makes up the finding (link states, hashes, commit counts),
         JSON-able. The fingerprint is their hash.
+    fix: the fix proposed first, if any.
+    alternatives: other fixes for the same finding, such as stow.adopt beside
+        stow.replace. Only with a fix, and each of another kind.
     first_seen: set by the results store, when the id was first reported in
         an unbroken line of runs.
     """
@@ -71,6 +74,7 @@ class Finding:
     machines: tuple[str, ...] = ()
     state: str = "open"
     first_seen: datetime.datetime | None = None
+    alternatives: tuple[Fix, ...] = ()
 
     def __post_init__(self):
         if not self.check or ":" in self.check or _CONTROL.search(self.check):
@@ -88,6 +92,11 @@ class Finding:
             raise ValueError(f"{self.id}: concerns only {self.machine}")
         else:
             object.__setattr__(self, "machines", (self.machine,))
+        if self.alternatives and self.fix is None:
+            raise ValueError(f"{self.id}: alternatives to no fix")
+        kinds = [f.kind for f in self.fixes]
+        if len(set(kinds)) != len(kinds):
+            raise ValueError(f"{self.id}: a fix kind is offered twice: {kinds}")
         canonical(self.facts)  # fails now, not when stored, if not JSON-able
 
     @property
@@ -97,6 +106,11 @@ class Finding:
     @property
     def fingerprint(self) -> str:
         return fingerprint(self.facts)
+
+    @property
+    def fixes(self) -> tuple[Fix, ...]:
+        """Every fix offered: the first, then the alternatives."""
+        return () if self.fix is None else (self.fix, *self.alternatives)
 
 
 @dataclass

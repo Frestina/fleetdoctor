@@ -38,13 +38,13 @@ Report every way a machine's stow links differ from what the config expects.
 
 Fixture tests, each a throwaway `$HOME`:
 
-- [ ] Fully stowed: clean.
-- [ ] Partly stowed and not stowed: `stow.link` findings.
-- [ ] `only.starship = ["xps"]`: starship stowed on xps is clean, stowed on
+- [x] Fully stowed: clean.
+- [x] Partly stowed and not stowed: `stow.link` findings.
+- [x] `only.starship = ["xps"]`: starship stowed on xps is clean, stowed on
       desktop is a `stow.unlink` finding. (Scenario 5, first half.)
-- [ ] A package removed from `dir` with its links left behind: one stale-link
+- [x] A package removed from `dir` with its links left behind: one stale-link
       finding per link. (Scenario 2, detection.)
-- [ ] A plain copy of the fleetdrop hosts file where the link should be:
+- [x] A plain copy of the fleetdrop hosts file where the link should be:
       destructive finding; the file missing entirely: `stow.link` finding.
       (Scenario 4, detection.)
-- [ ] Runs on a machine without `stow` installed.
+- [x] Runs on a machine without `stow` installed.

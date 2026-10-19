@@ -173,16 +173,17 @@ def _dump(results: Results) -> dict:
                 "state": f.state,
                 "first_seen": _stamp(f.first_seen),
                 "fingerprint": f.fingerprint,
-                "fix": None if f.fix is None else {
-                    "kind": f.fix.kind,
-                    "class": f.fix.fix_class,
-                    "description": f.fix.description,
-                },
+                "fix": None if f.fix is None else _dump_fix(f.fix),
+                "alternatives": [_dump_fix(a) for a in f.alternatives],
                 "facts": f.facts,
             }
             for f in results.findings
         ],
     }
+
+
+def _dump_fix(fix: Fix) -> dict:
+    return {"kind": fix.kind, "class": fix.fix_class, "description": fix.description}
 
 
 def _machine(m: dict) -> MachineResult:
@@ -206,12 +207,17 @@ def _finding(f: dict) -> Finding:
         subject=_str(f["subject"]),
         summary=_str(f["summary"]),
         facts=f["facts"],
-        fix=None if fix is None else Fix(_str(fix["kind"]), _str(fix["class"]),
-                                         _str(fix["description"])),
+        fix=None if fix is None else _fix(fix),
         machines=tuple(_str(m) for m in f["machines"]),
         state=_str(f["state"]),
         first_seen=_time(f["first_seen"]),
+        # Not in results written before alternatives existed.
+        alternatives=tuple(_fix(a) for a in f.get("alternatives", [])),
     )
+
+
+def _fix(fix: dict) -> Fix:
+    return Fix(_str(fix["kind"]), _str(fix["class"]), _str(fix["description"]))
 
 
 def _str(value) -> str:

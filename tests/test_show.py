@@ -134,8 +134,10 @@ class JsonContractTest(CommandTest):
                          ["name", "state", "last_checked", "error"])
         [f] = data["findings"]
         self.assertEqual(list(f), ["id", "check", "machine", "subject", "summary",
-                                   "state", "first_seen", "fingerprint", "fix"])
+                                   "state", "first_seen", "fingerprint", "fix",
+                                   "alternatives"])
         self.assertEqual(list(f["fix"]), ["kind", "class", "approved", "description"])
+        self.assertEqual(f["alternatives"], [])
 
     def test_json_before_or_after_the_command(self):
         self.assertEqual(self.json("check")[0], 0)
@@ -339,12 +341,28 @@ class ApprovedTest(CommandTest):
 
     def test_only_normal_fixes_on_the_approved_machine(self):
         self.assertEqual(self.report(Fix("file.copy", "normal", "copy")).approved,
-                         {"value:bench:~/value"})
+                         {("value:bench:~/value", "file.copy")})
         self.assertEqual(self.report(Fix("file.copy", "normal", "copy"), "crate").approved,
                          set())
         self.assertEqual(self.report(Fix("file.copy", "destructive", "copy")).approved,
                          set())
         self.assertEqual(self.report(Fix("stow.link", "normal", "link")).approved, set())
+
+    def test_alternatives_are_approved_and_shown_each_on_its_own(self):
+        f = Finding("value", "bench", "~/value", "differs", {},
+                    fix=Fix("stow.replace", "destructive", "replace it"),
+                    alternatives=(Fix("file.copy", "normal", "copy it"),))
+        rep = show.report(cli.config.load(), Results(findings=[f]), [],
+                          datetime.datetime.now(datetime.timezone.utc))
+        self.assertEqual(rep.approved, {("value:bench:~/value", "file.copy")})
+        self.assertIn("    fix: replace it (stow.replace, destructive)\n"
+                      "    or: copy it (file.copy, normal, approved)\n", show.to_text(rep))
+        [data] = json.loads(show.to_json(rep))["findings"]
+        self.assertFalse(data["fix"]["approved"])
+        self.assertEqual(data["alternatives"], [{
+            "kind": "file.copy", "class": "normal", "approved": True,
+            "description": "copy it",
+        }])
 
 
 class EditTest(CommandTest):

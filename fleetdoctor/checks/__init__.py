@@ -59,4 +59,10 @@ class Check:
 
 def for_config(config: Config) -> list[Check]:
     """Every check the config asks for. Each built-in check adds its own here."""
-    return []
+    # Imported here: each check's module imports Check from this one.
+    from fleetdoctor.checks import stow
+
+    wanted = []
+    if config.stow is not None:
+        wanted.append(stow.check(config.stow))
+    return wanted
