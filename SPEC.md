@@ -257,8 +257,9 @@ Notes on the table:
 - **Git without fetching.** Checks read the last fetch and do not fetch by
   default, because a fetch may need the user's key. A repo rule can set
   `fetch = true` (useful for https remotes). Across machines, HEADs are
-  compared using the main machine's own copy of the repo where it has one, as
-  Fleetwatch does.
+  compared using the main machine's own copy of the repo. Unlike Fleetwatch,
+  which only shows each machine's own counts, Fleet doctor says "clean", so
+  HEADs that copy cannot place are unknown, never taken as clean.
 - **Git repos, in detail.** Each machine is judged against its own upstream
   as it last fetched it. With `reference = "upstream"`, a machine is also
   behind any machine whose branch follows the same upstream branch and whose
@@ -266,8 +267,14 @@ Notes on the table:
   do not count, since a pull cannot bring them. With `reference =
   "<machine>"`, each other machine is compared with that machine's HEAD:
   behind, ahead, diverged, or at a commit the main machine's copy cannot
-  place, which is drift too. Where the main machine's copy lacks a commit,
-  a machine's own counts are all there is to go on. Two findings per repo
+  place, which is drift too. With `reference = "upstream"`, two machines
+  whose branches follow the same upstream branch, at HEADs the main
+  machine's copy cannot place, are unknown on both, and the reason names the
+  commit it lacks and what to do: "cannot compare with xps: old-laptop's
+  ~/dotfiles lacks a1b2c3d; pull there or set fetch = true". A machine's
+  own unpushed commits do not count here either: when the copy lacks only
+  those, the machine is placed by what it has pushed. Their own counts
+  against their upstreams still report. Two findings per repo
   and machine at most: where the branch stands, with the repo's path as
   subject (`repo:desktop:~/dotfiles`), and uncommitted or untracked files,
   as `uncommitted:<path>` (`repo:desktop:uncommitted:~/dotfiles`), so pulling
@@ -277,7 +284,8 @@ Notes on the table:
   is a local path or an `https`, `http`, `git` or `file` URL. Checking
   writes nothing: `git status` runs with `GIT_OPTIONAL_LOCKS=0` and no
   fsmonitor. `fetch = true` fetches the upstream's remote first, with
-  `GIT_TERMINAL_PROMPT=0`, ssh in batch mode without the agent, no
+  `GIT_TERMINAL_PROMPT=0`, ssh in batch mode with no agent
+  (`IdentityAgent=none`, so a password manager's agent is never asked), no
   background maintenance and a 10-second limit; a fetch that fails makes
   that machine's upstream comparison unknown, and the rest still reports.
 - **Stale-link scan.** Scanning all of `$HOME` is too slow for an hourly call.
