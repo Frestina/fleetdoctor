@@ -33,7 +33,7 @@ At the end, `fleetdoctor check` reports every kind of drift, and says
 | 002 | [Config loading and validation](002-config.md) | 001 | done |
 | 003 | [Collector framework, the ssh call and "unknown"](003-collector-framework.md) | 002 | done |
 | 004 | [Findings, comparison and the results store](004-findings-and-results.md) | 003 | done |
-| 005 | [Show, check and edit commands, and the JSON contract](005-show-and-check-commands.md) | 004 | done |
+| 005 | [Show, check and edit commands, and the JSON contract](005-show-and-check-commands.md) | 004 | in progress |
 | 006 | [Stow links check](006-check-stow.md) | 005 | todo |
 | 007 | [Dotfiles and git repos check](007-check-git-repos.md) | 005 | todo |
 | 008 | [Config files check](008-check-config-files.md) | 005 | todo |
@@ -115,7 +115,7 @@ the tickets whose "Done when" covers them.
 | 5. starship only on xps; as-is rule re-reports on change | 006, 012 |
 | 6. Failing or silent check is unknown | 003 |
 | 7. Unreachable machine, checked again when back | 003, 017 |
-| 8. Main machine off: "hasn't run since" | 005, 018 |
+| 8. Main machine off: "hasn't run since" | 005, 018, 022 |
 | 9. Defaults change nothing on a scheduled run | 016 |
 | 10. Destructive still asks and needs-key still waits in auto | 016 |
 | 11. Forwarded agent session survives a run | 003, 023 (live) |

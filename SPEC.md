@@ -554,6 +554,15 @@ use `ssh -t`, so the question appears in the user's terminal. The path to
 (default `~/.local/bin/fleetdoctor`), since `~/.local/bin` is often not on
 the `PATH` of a non-interactive ssh shell.
 
+Exit codes, the same on the main machine and on a viewer:
+
+- **0:** every machine is clean and the results are not stale.
+- **1:** drift, unknown, unreachable or stale. The output is complete, and
+  `--json` is valid JSON: needing attention is a result, not a failure.
+- **2:** an error, such as an unreadable config or results file, or a viewer
+  that cannot reach the main machine. Nothing is printed on stdout, and
+  whoever called the command must show it as an error, never as clean.
+
 ### JSON
 
 `--json` output is a contract with Fleetwatch, so it carries a version and
@@ -564,6 +573,7 @@ only grows in backwards-compatible ways within one version:
   "schema": 1,
   "generated_at": "2026-10-15T13:00:00Z",
   "stale": false,
+  "last_full_run": "2026-10-15T13:00:00Z",
   "machines": [
     {"name": "desktop", "state": "drift", "last_checked": "2026-10-15T13:00:04Z", "error": null}
   ],
@@ -586,6 +596,9 @@ only grows in backwards-compatible ways within one version:
 }
 ```
 
+- `last_full_run` is when the last run of every machine started, or null
+  when there has been none. It is what "Fleet doctor hasn't run since <time>"
+  shows when `stale` is true.
 - Every machine in the config is listed. One with no result yet reads
   `unknown`, with `error` "not checked yet".
 - `approved` is true when an approval covers the fix's kind on the finding's

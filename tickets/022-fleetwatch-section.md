@@ -27,6 +27,10 @@ Fleetwatch users see drift in the popup and fix or leave it there.
 - `bin/fleetwatch` runs `fleetdoctor --json` when it is on the `PATH` and
   includes the result in its own JSON. It does not judge it, and its git
   ahead/behind column stays a plain number.
+- Exit code 1 is a result like 0: the JSON is read as usual. Exit 2, or
+  output that does not parse, shows as a Fleet doctor error, never as clean.
+- The stale notice reads "Fleet doctor hasn't run since <time>", from
+  `last_full_run`.
 - `Fleetwatch.qml` shows a drift section: findings per machine with Fix and
   Leave, unknowns, unreachable machines, the stale notice. All actions go
   through `bin/fleetwatch`, which calls `fleetdoctor`.
@@ -39,3 +43,6 @@ Fleetwatch users see drift in the popup and fix or leave it there.
 - [ ] Without `fleetdoctor` installed, Fleetwatch is unchanged.
 - [ ] Fleetwatch's tests cover the merged JSON and the section's actions.
 - [ ] Health status is identical with and without drift present.
+- [ ] `fleetdoctor` exiting 1 with drift shows the drift; exiting 2 shows an
+      error and no machine as clean.
+- [ ] Stale results show "hasn't run since <time>". (Scenario 8.)

@@ -28,8 +28,10 @@ Fleetwatch.
 - `fleetdoctor check [machine...]`: run now, then show.
 - `fleetdoctor edit`: open the config in `$EDITOR` (viewer pass-through in
   018).
-- `--json` on both: schema 1, exactly the fields in the spec.
-- Exit codes: 0 clean, 1 drift or unknown or unreachable or stale, 2 error.
+- `--json` on both: schema 1, exactly the fields in the spec, including
+  `last_full_run`.
+- Exit codes as the spec's Command section says: 0 clean, 1 drift or unknown
+  or unreachable or stale, 2 error.
 - Text that came from a checked machine has control characters stripped
   before printing.
 
@@ -46,3 +48,5 @@ Fleetwatch.
 - [x] Escape sequences in far-side text are not passed to the terminal.
 - [x] A machine in the config with no result yet shows as `unknown`, "not
       checked yet", in text and `--json`, and the exit code is 1.
+- [ ] `--json` carries `last_full_run`: the time when there has been a full
+      run, null when there has not. In the golden file and the field test.

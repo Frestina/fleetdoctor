@@ -14,11 +14,6 @@ Paths already ruled out are not here; they are under
 
 ## Later
 
-- **The time of the last full run in `--json`.** Schema 1 has `stale` but
-  not when the last full run was, so Fleetwatch cannot say "hasn't run since
-  <time>" (scenario 8) from the JSON alone. A `last_full_run` field would be
-  a backwards-compatible addition to schema 1. Needs a spec decision before
-  022.
 - **`-o` spellings of the options that stop the remote command.** 003
   refuses `-N`, `-n`, `-f`, `-G`, `-V`, `-W`, `-s`, `-O` and `-Q`, but
   `-o SessionType=none`, `-o StdinNull=yes`, `-o ForkAfterAuthentication=yes`

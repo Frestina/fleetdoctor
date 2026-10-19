@@ -27,8 +27,8 @@ machine, which does the work.
   viewer's `ssh_options` and arguments quoted. Output and exit code come back
   unchanged.
 - Commands that ask (destructive `fix`, `edit`) use `ssh -t`.
-- Main machine unreachable: say so, with its error, and exit non-zero. Never
-  show old results as current.
+- Main machine unreachable (ssh exits 255): say so, with its error, and exit
+  2. Never show old results as current.
 - Stale results show the stale banner on the viewer too.
 - Needs-key fixes from a viewer: the main machine returns the command instead
   of running it; the viewer runs it as in 015, then asks the main machine to
@@ -40,7 +40,7 @@ machine, which does the work.
 - [ ] Argument quoting through the pass-through survives spaces and quotes.
 - [ ] The viewer's `ssh_options` appear in the call to the main machine, and
       `-A` or `ForwardAgent` there is refused as on the main machine.
-- [ ] Main unreachable: non-zero exit, no results shown as current.
+- [ ] Main unreachable: exit 2, no results shown as current.
 - [ ] Main off for three hours: the viewer shows "hasn't run since <time>".
       (Scenario 8.)
 - [ ] A fix approved from a viewer runs on the main machine, re-checks, and is
