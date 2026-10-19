@@ -34,8 +34,10 @@ or another machine.
   - diverged, detached, no upstream: no fix
   - repo missing on a machine: a finding
 - Across machines, compare HEADs with the main machine's own clone
-  (`merge-base --is-ancestor`, `rev-list --count`); when it lacks a commit,
-  fall back to the far side's own counts, as Fleetwatch does.
+  (`merge-base --is-ancestor`, `rev-list --count`). When it lacks a commit,
+  the comparison between those machines is unknown, naming the commit and
+  what to do; each machine's own counts against its upstream still report.
+- `fetch = true` uses no ssh agent (`IdentityAgent=none`).
 
 ## Done when
 
@@ -47,3 +49,7 @@ Fixture tests with a local bare repo as the remote:
 - [x] `git` missing: unknown, never clean.
 - [x] A fetch that fails: upstream comparison unknown, uncommitted changes
       still reported.
+- [x] xps pushes two commits and neither desktop nor the main machine has
+      fetched: no machine reads clean; each reads unknown, naming the commit
+      the main machine's clone lacks. (Scenario 1, main clone behind.)
+- [x] A fetch over ssh runs with `IdentityAgent=none`.

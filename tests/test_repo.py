@@ -17,7 +17,7 @@ from fleetdoctor import collect, run
 from fleetdoctor.checks import for_config
 from fleetdoctor.checks import repo as repo_check
 from fleetdoctor.checks.repo import judge
-from fleetdoctor.config import Config, Repo
+from fleetdoctor.config import Config, Machine, Repo
 from tests.fleet import FleetTest
 
 # No global or system git config: the user's own (signing, hooks, default
@@ -68,7 +68,7 @@ class RepoTest(FleetTest):
             self.git(machine, "push", "-q")
 
     def run_(self, **repo):
-        check = repo_check.check(Repo("~/dotfiles", **repo))
+        check = repo_check.check(Repo("~/dotfiles", **repo), main="anvil")
         return run.run(self.fleet.machines, [check], state_dir=self.state)
 
     def found(self, r):
@@ -280,11 +280,45 @@ class AcrossMachinesTest(RepoTest):
                          "~/dotfiles is 1 commit behind bench here")
 
     def test_a_commit_the_main_clone_lacks(self):
-        """Falls back to each machine's own counts, as Fleetwatch does."""
+        """Scenario 1 with the main machine's clone behind: bench (xps) pushes
+        two commits, and neither crate (desktop) nor anvil has fetched."""
         self.commit("bench", 2, push=True)
+        new = self.git("bench", "rev-parse", "--short=7", "HEAD")
         r = self.run_()
         self.assertEqual(self.found(r), {})
-        # Against a named reference, a HEAD that differs is still drift.
+        self.assertEqual(set(self.states(r).values()), {"unknown"})
+        lacks = f"anvil's ~/dotfiles lacks {new}; pull there or set fetch = true"
+        unknown = {n: m.unknown["repo:~/dotfiles"] for n, m in r.machines.items()}
+        self.assertEqual(unknown, {
+            "anvil": f"cannot compare with bench: {lacks}",
+            "bench": f"cannot compare with anvil: {lacks}; cannot compare with crate: {lacks}",
+            "crate": f"cannot compare with bench: {lacks}",
+        })
+        # Each machine's own counts still report.
+        self.git("crate", "fetch", "-q")
+        r = self.run_()
+        self.assertEqual(self.found(r), {"repo:crate:~/dotfiles": ["git.pull-ff"]})
+        self.assertEqual(self.states(r)["crate"], "drift")
+        self.assertIn(lacks, r.machines["crate"].unknown["repo:~/dotfiles"])
+
+    def test_no_main_clone_at_all(self):
+        self.commit("bench", 1, push=True)
+        shutil.rmtree(self.repo("anvil"))
+        r = self.run_()
+        self.assertEqual(r.machines["crate"].unknown["repo:~/dotfiles"],
+                         "cannot compare with bench: anvil's ~/dotfiles is not there")
+
+    def test_unpushed_commits_the_main_clone_lacks(self):
+        """What a machine has pushed is enough to place it, here as even."""
+        self.commit("bench", 2)
+        r = self.run_()
+        self.assertEqual(self.found(r), {"repo:bench:~/dotfiles": ["git.push"]})
+        for name in self.names:
+            self.assertEqual(r.machines[name].unknown, {}, name)
+
+    def test_against_a_reference_the_main_clone_cannot_place(self):
+        """A HEAD that differs from the reference is drift all the same."""
+        self.commit("bench", 2, push=True)
         r = self.run_(reference="bench")
         self.assertEqual(self.found(r), {"repo:anvil:~/dotfiles": [],
                                          "repo:crate:~/dotfiles": []})
@@ -340,6 +374,9 @@ class UnknownTest(RepoTest):
         [call] = [c for c in self.fleet.calls() if "192.0.2.20" in c]
         self.assertIn("BatchMode=yes", call)
         self.assertIn("ForwardAgent=no", call)
+        # Not forwarded and not asked: a password manager's agent would ask
+        # for approval on that machine's desktop.
+        self.assertIn("IdentityAgent=none", call)
 
     def test_a_fetch_that_works(self):
         self.commit("bench", 2, push=True)
@@ -391,8 +428,10 @@ class ClassTest(unittest.TestCase):
 
 class ForConfigTest(unittest.TestCase):
     def test_one_check_per_repo_rule(self):
-        config = Config(path=Path("x"), repos=(Repo("~/dotfiles", fetch=True), Repo("/srv/x")))
+        config = Config(path=Path("x"), repos=(Repo("~/dotfiles", fetch=True), Repo("/srv/x")),
+                        machines=(Machine("bench"), Machine("anvil", local=True)))
         checks = for_config(config)
+        self.assertEqual(checks[0].judge.args[1].main, "anvil")
         self.assertEqual([c.id for c in checks], ["repo:~/dotfiles", "repo:/srv/x"])
         self.assertEqual(checks[0].variables, {"FD_PATH": "~/dotfiles", "FD_FETCH": "yes"})
         self.assertEqual(checks[1].variables["FD_FETCH"], "no")

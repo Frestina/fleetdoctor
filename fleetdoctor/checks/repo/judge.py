@@ -75,11 +75,13 @@ class Clone:
     """The main machine's own clone of a repo, which places one commit against another.
 
     It is the repo's path on the machine running the judge. A clone that is
-    not there, lacks a commit or fails places nothing.
+    not there, lacks a commit or fails places nothing, and why() says which.
+    main is the main machine's name in the config, for those reasons.
     """
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, main: str | None = None):
         self.path = path
+        self.main = main
         self._known: dict[tuple[str, str], tuple[int, int]] = {}
 
     def counts(self, a: str, b: str) -> tuple[int, int] | None:
@@ -94,6 +96,16 @@ class Clone:
                 return None
             self._known[(a, b)] = counts
         return self._known[(a, b)]
+
+    def why(self, a: str, b: str) -> str:
+        """Why counts(a, b) is None, and what to do about it."""
+        where = f"{self.main or 'the main machine'}'s {self.path}"
+        if not os.path.isdir(os.path.expanduser(self.path)):
+            return f"{where} is not there"
+        for sha in (a, b):
+            if _SHA.fullmatch(sha) and self._git("cat-file", "-e", f"{sha}^{{commit}}") is None:
+                return f"{where} lacks {sha[:7]}; pull there or set fetch = true"
+        return f"git could not compare them in {where}"
 
     def _counts(self, a: str, b: str) -> tuple[int, int] | None:
         # Only plain object ids reach git, never something it could read as
@@ -188,9 +200,12 @@ def _branch(repo: Repo, clone: Clone, machine: str, f: _Facts,
     if named is None:
         for other, g in machines.items():
             if other != machine and _same_upstream(f, g):
-                # What another machine has yet to push is not there to pull.
-                ahead = g.ahead and g.upstream_head is not None
-                others[other] = clone.counts(f.head, g.upstream_head if ahead else g.head)
+                counts, why = _against(clone, f, g)
+                if counts is None:
+                    # Not placed is not known: never taken as clean (rule 1).
+                    verdict.add(Judgement(unknown={
+                        machine: f"cannot compare with {other}: {why}"}))
+                others[other] = counts
     elif named != machine:
         g = machines.get(named)
         if g is None:
@@ -244,6 +259,26 @@ def _branch(repo: Repo, clone: Clone, machine: str, f: _Facts,
                      "and the main machine's clone cannot place them",
                      {**base, "state": "unplaced", "of": named, "theirs": theirs})
     return None
+
+
+def _against(clone: Clone, f: _Facts, g: _Facts) -> tuple[tuple[int, int] | None, str]:
+    """How f's HEAD stands to what g has pushed, or None and why not.
+
+    What g has yet to push is not there to pull, so it does not count. Nor
+    does what f has yet to push: when the clone lacks f's HEAD, what f has
+    pushed may already hold all of g's.
+    """
+    theirs = g.upstream_head if g.ahead and g.upstream_head is not None else g.head
+    counts = clone.counts(f.head, theirs)
+    if counts is not None:
+        return counts, ""
+    if f.ahead and f.upstream_head is not None:
+        pushed = clone.counts(f.upstream_head, theirs)
+        if pushed is not None and not pushed[1]:
+            return (pushed[0] + f.ahead, 0), ""
+        if pushed is None:
+            return None, clone.why(f.upstream_head, theirs)
+    return None, clone.why(f.head, theirs)
 
 
 def _same_upstream(f: _Facts, g: _Facts) -> bool:

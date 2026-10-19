@@ -14,6 +14,8 @@ CHECK_TIMEOUT = 20  # seconds, for one collector
 
 # Collector variables start with FD_, so they cannot replace PATH, HOME or IFS.
 _VARIABLE = re.compile(r"FD_[A-Z0-9_]+")
+# Check ids hold paths from the config, so they refuse what the config does:
+# C0 and DEL. Text from machines is held to CONTROL.
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # C0, DEL and C1, as show.plain() strips them.
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -90,5 +92,6 @@ def for_config(config: Config) -> list[Check]:
     wanted = []
     if config.stow is not None:
         wanted.append(stow.check(config.stow))
-    wanted.extend(repo.check(r) for r in config.repos)
+    main = next((m.name for m in config.machines if m.local), None)
+    wanted.extend(repo.check(r, main) for r in config.repos)
     return wanted

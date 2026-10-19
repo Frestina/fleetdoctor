@@ -97,11 +97,13 @@ if [[ -n $branch ]]; then
     fd_put upstream "$remote" "$merge" "$url"
 
     if [[ $FD_FETCH == yes && $remote != . ]]; then
-      # Never a prompt: no terminal for a password, and ssh in batch mode,
-      # without the agent. Nor maintenance in the background.
+      # Never a prompt: no terminal for a password, and ssh in batch mode
+      # with no agent at all, not forwarded and not asked (a password
+      # manager's agent would ask on the desktop). Nor maintenance in the
+      # background.
       ssh_cmd=${GIT_SSH_COMMAND:-$(git config core.sshCommand)}
       if err=$(GIT_TERMINAL_PROMPT=0 \
-        GIT_SSH_COMMAND="${ssh_cmd:-ssh} -o BatchMode=yes -o ForwardAgent=no" \
+        GIT_SSH_COMMAND="${ssh_cmd:-ssh} -o BatchMode=yes -o ForwardAgent=no -o IdentityAgent=none" \
         timeout -k 2 10 git -c gc.auto=0 -c maintenance.auto=false \
         fetch --quiet --no-recurse-submodules "$remote" 2>&1 </dev/null); then
         fd_put fetch ok
