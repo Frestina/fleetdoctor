@@ -9,9 +9,12 @@ same kind of file is a finding of its own, with no fix.
 
 A path that belongs to a stow package on a machine is the stow check's there,
 whatever state it is in: this judge reports nothing for it on that machine.
-Its content still counts in the comparison, so a stale copy on a machine
-whose stow dir lacks the file is not compared with nothing. Whether a link
-or a plain file is compared only among the machines stow does not own.
+Where the path is that package's own file (stowed, or in a folded
+directory), its content still counts in the comparison, so a stale copy on a
+machine whose stow dir lacks the file is not compared with nothing. A plain
+file or another link in stow's way does not count: stray copies must not
+outvote the right file. Whether a link or a plain file is compared only among
+the machines stow does not own.
 
 Findings, all with the rule's path as subject:
 - missing: file.copy (normal) from the source, or no fix when no machine has
@@ -54,6 +57,7 @@ class _Facts:
     unreadable: str | None = None
     stow: str | None = None      # the path relative to $HOME, for the stow lines
     packages: dict[str, list[str] | None] = field(default_factory=dict)  # to local ignore
+    linked: set[str] = field(default_factory=set)  # packages whose file the path is
     global_ignore: list[str] | None = None
 
 
@@ -70,9 +74,10 @@ def judge(rule: File, stow: Stow | None, main: str | None,
         except ValueError as e:
             verdict.unknown[machine] = f"unreadable facts: {e}"
             continue
-        if _stows(stow, f):
+        owners = _owners(stow, f)
+        if owners:
             stows.add(machine)
-            if f.resolves == "file" and f.content is not None:
+            if f.linked & owners and f.resolves == "file" and f.content is not None:
                 have[machine] = f
             continue
         if f.kind == "missing":
@@ -182,17 +187,15 @@ def _kinds(path: str, agree: Mapping[str, _Facts]) -> list[Finding]:
     ]
 
 
-def _stows(stow: Stow | None, f: _Facts) -> bool:
-    """Whether a package the stow check judges on this machine holds the path."""
+def _owners(stow: Stow | None, f: _Facts) -> set[str]:
+    """The packages the stow check judges on this machine that hold the path."""
     if stow is None:
-        return False
-    for name, local in f.packages.items():
-        if stow.packages != "all" and name not in stow.packages:
-            continue
-        if stow_judge.ignorer(local, f.global_ignore)(f.stow):
-            continue
-        return True
-    return False
+        return set()
+    return {
+        name for name, local in f.packages.items()
+        if (stow.packages == "all" or name in stow.packages)
+        and not stow_judge.ignorer(local, f.global_ignore)(f.stow)
+    }
 
 
 def _kind(f: _Facts) -> str:
@@ -238,13 +241,17 @@ def _parse(lines: Sequence[str]) -> _Facts:
             f.global_ignore = []
         elif kind == "global-ignore-line" and len(values) == 1:
             _known(f.global_ignore, "~/.stow-global-ignore").append(values[0])
-        elif kind == "package" and len(values) == 1:
+        elif kind == "package" and len(values) == 2:
             if f.stow is None:
                 raise ValueError("a package before the stow line")
-            name = _line(values[0])
+            name, linked = _line(values[0]), values[1]
             if not name or "/" in name or name in f.packages:
                 raise ValueError(f"package name {name!r}")
+            if linked not in ("linked", "not-linked"):
+                raise ValueError(f"package {name!r} {_line(linked)!r}")
             f.packages[name] = None
+            if linked == "linked":
+                f.linked.add(name)
         elif kind == "local-ignore" and len(values) == 1:
             if f.packages.get(_package(f, values[0])) is not None:
                 raise ValueError(f"{values[0]}/.stow-local-ignore twice")

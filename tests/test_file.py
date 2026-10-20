@@ -194,6 +194,19 @@ class UnknownTest(FileTest):
         self.assertEqual(self.states(r)["crate"], "unknown")
         self.assertIn("Permission denied", r.machines["crate"].unknown[ID])
 
+    @unittest.skipIf(os.geteuid() == 0, "root enters every directory")
+    def test_a_link_into_a_directory_it_cannot_enter_is_unknown_not_dangling(self):
+        self.write("anvil", "bench")
+        self.fleet.write("crate", "locked/hosts", HOSTS)
+        self.fleet.link("crate", REL, "../../locked/hosts")
+        locked = self.fleet.path("crate", "locked")
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o755)
+        r = self.run_()
+        self.assertEqual(self.found(r), {})
+        self.assertEqual(self.states(r)["crate"], "unknown")
+        self.assertIn("Permission denied", r.machines["crate"].unknown[ID])
+
     def test_a_directory_or_a_fifo_is_unknown(self):
         self.write("anvil")
         self.fleet.mkdir("bench", REL)
@@ -221,8 +234,10 @@ class UnknownTest(FileTest):
             "content of a dir": ["path\tdir\t/x", f"content\t{sha}\t3"],
             "unknown line": [*good, "nonsense"],
             "control": ["path\tlink\t/x", "link\t~/y\x1b\tfile", f"content\t{sha}\t3"],
-            "package first": [*good, "package\tfleetdrop"],
-            "package name": [*good, f"stow\t{REL}", "package\ta/b"],
+            "package first": [*good, "package\tfleetdrop\tlinked"],
+            "package name": [*good, f"stow\t{REL}", "package\ta/b\tlinked"],
+            "package linked": [*good, f"stow\t{REL}", "package\tfleetdrop\tyes"],
+            "package fields": [*good, f"stow\t{REL}", "package\tfleetdrop"],
             "stow path": [*good, "stow\t../x"],
             "ignore first": [*good, f"stow\t{REL}", "local-ignore\tfleetdrop"],
         }
@@ -294,7 +309,7 @@ class StowOwnedTest(FileTest):
         r = self.run_()
         self.assertEqual(self.found(r), {})
         self.assertIn(f"stow\t{REL}", r.machines["crate"].facts[ID])
-        self.assertIn("package\tfleetdrop", r.machines["crate"].facts[ID])
+        self.assertIn("package\tfleetdrop\tlinked", r.machines["crate"].facts[ID])
 
     def test_a_path_stow_ignores_is_not_owned(self):
         for name in ("anvil", "bench"):
@@ -315,6 +330,35 @@ class StowOwnedTest(FileTest):
         r = self.run_()
         self.assertEqual(self.files(r), {f"file:crate:{PATH}": [("file.copy", "destructive")]})
         self.assertEqual(self.finding(r, f"file:crate:{PATH}").facts["source"], "anvil")
+
+    def test_plain_copies_in_stows_way_do_not_count(self):
+        # bench and crate hold an old plain copy where stow's link should be:
+        # the stow check's findings, and no vote against anvil's good file.
+        (self.fleet.path("anvil", f"dotfiles/fleetdrop/{REL}")).unlink()
+        self.write("anvil")
+        self.write("bench", "crate", text="old\n")
+        r = self.run_()
+        self.assertEqual(self.files(r), {})
+        self.assertIn(f"stow:bench:~/{REL}", self.found(r))
+        self.assertIn(f"stow:crate:~/{REL}", self.found(r))
+        self.assertIn("package\tfleetdrop\tnot-linked", r.machines["bench"].facts[ID])
+
+    def test_a_link_elsewhere_in_stows_way_does_not_count(self):
+        (self.fleet.path("anvil", f"dotfiles/fleetdrop/{REL}")).unlink()
+        self.write("anvil")
+        for name in ("bench", "crate"):
+            self.fleet.write(name, "old/hosts", "old\n")
+            self.fleet.link(name, REL, "../../old/hosts")
+        self.assertEqual(self.files(self.run_()), {})
+
+    def test_stowed_content_is_the_reference(self):
+        self.stow("anvil")
+        self.fleet.link("bench", ".config/fleetdrop", "../dotfiles/fleetdrop/.config/fleetdrop")
+        (self.fleet.path("crate", f"dotfiles/fleetdrop/{REL}")).unlink()
+        self.write("crate", text="old\n")
+        r = self.run_()
+        self.assertEqual(self.files(r), {f"file:crate:{PATH}": [("file.copy", "destructive")]})
+        self.assertIn("package\tfleetdrop\tlinked", r.machines["bench"].facts[ID])
 
     def test_stow_owned_machines_never_get_a_finding(self):
         self.stow("anvil")
@@ -367,7 +411,7 @@ class CollectTest(FileTest):
             "content\t5467a426a0023cbdd3c9778f81fb14037139a2e887496efde625b61fec966d61\t51",
             f"stow\t{REL}",
             "global-ignore", "global-ignore-line\t\\\\.git",
-            "package\tfleetdrop", "local-ignore\tfleetdrop",
+            "package\tfleetdrop\tlinked", "local-ignore\tfleetdrop",
             "local-ignore-line\tfleetdrop\tREADME.*",
         ))
 

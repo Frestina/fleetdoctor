@@ -102,6 +102,11 @@ class GroupTest(unittest.TestCase):
         c = group({"a": {"x": 1, "y": [1]}, "b": {"y": (1,), "x": 1}, "c": {"x": 2}})
         self.assertEqual(c.reference.machines, ("a", "b"))
 
+    def test_no_values_is_not_split(self):
+        c = group({})
+        self.assertEqual((c.groups, c.reference, c.outside), ((), None, ()))
+        self.assertFalse(c.split)
+
     def test_named_reference_without_a_value(self):
         c = group({"a": 1, "b": 1}, reference="c")
         self.assertIsNone(c.reference)
@@ -156,6 +161,9 @@ class CompareTest(unittest.TestCase):
 
     def test_all_the_same_finds_nothing(self):
         self.assertEqual(compare("file", "~/a", {"anvil": 1, "bench": 1}), Judgement())
+
+    def test_no_values_finds_nothing(self):
+        self.assertEqual(compare("file", "~/a", {}), Judgement())
 
     def test_fix_is_given_the_machine_value_and_reference(self):
         seen = []

@@ -162,8 +162,11 @@ class Comparison:
 
     @property
     def split(self) -> bool:
-        """No named reference and no largest group: one finding lists the groups."""
-        return self.named is None and self.reference is None
+        """No named reference and no largest group: one finding lists the groups.
+
+        False with no groups at all: there is nothing to list.
+        """
+        return self.named is None and self.reference is None and bool(self.groups)
 
 
 def group(values: Mapping[str, object], reference: str | None = None) -> Comparison:
@@ -222,6 +225,8 @@ def compare(
         )])
 
     ref = c.reference
+    if ref is None:
+        return Judgement()
     where = f"{reference} (the reference)" if reference else ", ".join(ref.machines)
     findings = [
         Finding(

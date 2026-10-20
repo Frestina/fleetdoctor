@@ -20,8 +20,11 @@
 #                                               when the stow dir is there
 #   global-ignore                               ~/.stow-global-ignore exists
 #   global-ignore-line <line>
-#   package <name>                              a package in the stow dir
-#                                               holding the path
+#   package <name> <linked|not-linked>          a package in the stow dir
+#                                               holding the path, and whether
+#                                               the path is that package's
+#                                               file (a stowed link, or inside
+#                                               a folded directory)
 #   local-ignore <package>                      its .stow-local-ignore exists
 #   local-ignore-line <package> <line>
 #
@@ -30,8 +33,9 @@
 # stow collector finds its files: the package directory may be a link,
 # directories inside it may not. The judge applies the ignore lists.
 #
-# A path it cannot look at (a parent directory it may not enter) ends the
-# collector with an error, so the check reads unknown and never missing.
+# A path it cannot look at (a parent directory it may not enter, of the path
+# or of a link's target) ends the collector with an error, so the check reads
+# unknown and never missing.
 set -u
 fd_need sha256sum
 
@@ -64,6 +68,22 @@ kind() {
   fi
 }
 
+# seen <stat option>... <path>: nothing when stat can look at the path or it
+# is not there; else ends the collector with stat's error, since the path may
+# be hidden behind a directory it may not enter.
+seen() {
+  local err
+  if ! err=$(LC_ALL=C stat -c %n "$@" 2>&1); then
+    case $err in
+      *"No such file or directory"* | *"Not a directory"*) ;;
+      *)
+        echo "${err##*$'\n'}" >&2
+        exit 1
+        ;;
+    esac
+  fi
+}
+
 # lines <file> <field>...: one line of facts per line of the file, after the
 # fields given.
 lines() {
@@ -89,21 +109,11 @@ if [[ -L $path ]]; then
     target="~/${target#"$home"/}"
   fi
   resolves=$(kind "$path")
+  [[ $resolves == missing ]] && seen -L -- "$path"
   fd_put link "$target" "$resolves"
 else
   resolves=$(kind "$path")
-  if [[ $resolves == missing ]]; then
-    # Missing, or hidden behind a directory it may not enter.
-    if ! err=$(LC_ALL=C stat -c %n -- "$path" 2>&1); then
-      case $err in
-        *"No such file or directory"* | *"Not a directory"*) ;;
-        *)
-          echo "${err##*$'\n'}" >&2
-          exit 1
-          ;;
-      esac
-    fi
-  fi
+  [[ $resolves == missing ]] && seen -- "$path"
   fd_put path "$resolves" "$path"
 fi
 
@@ -153,7 +163,12 @@ for pkgdir in "$dir"/*/; do
   done
   f=$pkgdir/$rel
   if [[ $held == yes ]] && { [[ -L $f ]] || [[ -e $f && ! -d $f ]]; }; then
-    fd_put package "$pkg"
+    # -ef follows links on both sides: the same file, so stow's own.
+    if [[ $path -ef $f ]]; then
+      fd_put package "$pkg" linked
+    else
+      fd_put package "$pkg" not-linked
+    fi
     if [[ -e $pkgdir/.stow-local-ignore ]]; then
       fd_put local-ignore "$pkg"
       lines "$pkgdir/.stow-local-ignore" local-ignore-line "$pkg"
