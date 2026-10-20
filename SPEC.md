@@ -316,10 +316,13 @@ Notes on the table:
   in the reference group: the main machine when it is in the group, otherwise
   the first in the config's machine list. A path that belongs to a stow
   package on a machine is the stow check's there, whatever state it is in, so
-  it is never reported twice. Its content there still counts in the
-  comparison, so a stale copy on a machine whose stow dir lacks the file is
-  not compared with nothing; whether the path is a link or a plain file is
-  compared only among machines stow does not own. With `same = false` there is
+  it is never reported twice. Where the path is the package's own file there
+  (a stow link, or inside a folded directory), its content still counts in
+  the comparison, so a stale copy on a machine whose stow dir lacks the file
+  is not compared with nothing. A plain file or another link in stow's way
+  does not count, so stray copies cannot outvote the right file. Whether the
+  path is a link or a plain file is compared only among machines stow does
+  not own. With `same = false` there is
   no reference, so a missing file has no copy to offer either. A stow package
   holds the path only where the stow check judges it: a package in `packages`,
   and a file stow's ignore lists keep. A file on a machine outside `machines`
