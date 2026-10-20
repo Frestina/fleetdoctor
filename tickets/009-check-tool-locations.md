@@ -34,10 +34,10 @@ running from an old copy.
 
 ## Done when
 
-- [ ] A command link pointing into an old checkout on one machine: finding
+- [x] A command link pointing into an old checkout on one machine: finding
       with both paths. (Scenario 3a.)
-- [ ] A plugin directory linked to an old dev path: finding. (Scenario 3b.)
-- [ ] A test process started from a copy in a temp dir: finding naming its
+- [x] A plugin directory linked to an old dev path: finding. (Scenario 3b.)
+- [x] A test process started from a copy in a temp dir: finding naming its
       path; the process is still running afterwards. (Scenario 3c.)
-- [ ] Versions differ across machines: finding.
-- [ ] No fix offered on any of these.
+- [x] Versions differ across machines: finding.
+- [x] No fix offered on any of these.

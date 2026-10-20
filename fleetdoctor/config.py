@@ -381,6 +381,15 @@ def _tool(table: dict, where: str) -> Tool:
                        ("version_file", version_file)):
         if value is not None:
             _text(value, f"{where}.{key}")
+    for key, value in (("command", command), ("process", process)):
+        if value is not None and ("/" in value or value in (".", "..")):
+            raise ConfigError(f"{where}.{key}: must be a file name, not {value!r}")
+    if version_file is not None and (
+        version_file.startswith(("/", "~")) or ".." in version_file.split("/")
+    ):
+        raise ConfigError(
+            f"{where}.version_file: must be a path inside path, not {version_file!r}"
+        )
     return Tool(
         name=_name(_take(table, where, "name", str), f"{where}.name"),
         command=command,

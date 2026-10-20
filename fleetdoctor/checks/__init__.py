@@ -87,7 +87,7 @@ class Check:
 def for_config(config: Config) -> list[Check]:
     """Every check the config asks for. Each built-in check adds its own here."""
     # Imported here: each check's module imports Check from this one.
-    from fleetdoctor.checks import file, repo, stow
+    from fleetdoctor.checks import file, repo, stow, tool
 
     wanted = []
     if config.stow is not None:
@@ -95,4 +95,5 @@ def for_config(config: Config) -> list[Check]:
     main = next((m.name for m in config.machines if m.local), None)
     wanted.extend(repo.check(r, main) for r in config.repos)
     wanted.extend(file.check(f, config.stow, main) for f in config.files)
+    wanted.extend(tool.check(t) for t in config.tools)
     return wanted

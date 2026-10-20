@@ -336,6 +336,25 @@ Notes on the table:
   others into dev checkouts (`fleetdrop`, `git-whoami`), so any of the three
   can happen. The check catches all of them rather than guessing which one
   happened.
+- **Tool locations, in detail.** Locations are paths with links followed,
+  written `~/...` inside `$HOME`. The command is the first match in
+  `~/.local/bin`, then the `PATH`: a non-interactive ssh shell often lacks
+  `~/.local/bin`, and a login shell usually puts it first. With `path`, the
+  command and every process must resolve inside the directory `path`
+  resolves to on that machine; without it, they are compared across
+  machines, processes only among the machines running one. The directory
+  itself is always compared across machines, which is how a link to an old
+  dev path stands out. The version is the version file's first line,
+  compared across the machines that have the directory. A command not
+  found, a link to nothing, a missing directory or version file, and a
+  process whose file has since been removed or replaced are findings; a
+  process running nowhere is not. A process matches when it is the user's
+  own and its executable, its `argv[0]` or the script its interpreter runs
+  has the file name `process`; one whose file cannot be placed is unknown.
+  Findings are one per machine and subject, `command:<name>`,
+  `path:<name>`, `version:<name>` and `process:<name>`
+  (`tool:desktop:path:fleetwatch`), none with a fix. `command` and
+  `process` are file names, and `version_file` is a path inside `path`.
 - **Diffs at fix time.** The hourly call collects hashes, not contents. A diff
   shown before a destructive fix is fetched when the user asks for it.
 
