@@ -19,13 +19,25 @@ Tell the user about new drift once, on the machine they are sitting at.
 ## Scope
 
 - `shown.json` on the main machine, keyed by finding id and fingerprint.
-- `fleetdoctor news [--mark-shown]`: open findings, new unknowns and the stale
-  notice not yet shown. `--mark-shown` records them.
-- `notify`: `auto` resolves per viewer: badge where Fleetwatch is installed
-  (its plugin directory exists), otherwise notification.
+- `fleetdoctor news [--mark-shown [KEY...]]`: open findings, new unknowns and
+  the stale notice not yet shown, each with a `key` (what `shown.json`
+  records: the finding id and fingerprint, or what identifies the unknown or
+  the stale notice) in `--json`. `--mark-shown` records them: only the keys
+  given, else everything listed.
+- `notify`: `auto` resolves on the viewer: badge where Fleetwatch is
+  installed there (its plugin directory exists), otherwise notification. The
+  timer takes `notify` from the main machine's answer.
 - `fleetdoctor timers install --notify` on a viewer: a user timer every 10
-  minutes running `news --mark-shown` and `notify-send`, one notification per
-  item, grouped into one when there are more than three.
+  minutes. It runs `news --json`, raises one notification per item with
+  `notify-send` (grouped into one when there are more than three), and only
+  when `notify-send` succeeded runs `news --mark-shown` with exactly those
+  keys. Badge only: no notification, nothing marked.
+- The main machine unreachable from the timer: one notification, "Fleet
+  doctor: cannot reach <main>", per outage. The viewer notes it in
+  `~/.local/state/fleetdoctor/unreachable-said` and removes the note when
+  the main machine answers again.
+- `notify-send` joins the test guard (`tests/guard/sitecustomize.py`), with
+  a loud stand-in in `tests/bin`, so no test raises a real notification.
 - The main machine never notifies other machines.
 
 ## Done when
@@ -33,5 +45,11 @@ Tell the user about new drift once, on the machine they are sitting at.
 - [ ] A finding shown via one viewer is not news on another.
 - [ ] A finding whose fingerprint changes is news again.
 - [ ] A new unknown and the stale notice are news, the stale notice once.
-- [ ] `notify = "auto"` resolves to badge with Fleetwatch present, notification
-      without.
+- [ ] `notify = "auto"` resolves to badge with Fleetwatch present on the
+      viewer, notification without.
+- [ ] A `notify-send` that fails marks nothing shown: the next timer run
+      raises the same news again.
+- [ ] News that arrives between the two calls is not marked shown.
+- [ ] The main machine unreachable: one notification for the outage, not
+      one per timer run, and one again after it answered and went away.
+- [ ] No test reaches the real `notify-send`: the guard refuses it.

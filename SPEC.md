@@ -209,9 +209,11 @@ On the main machine:
 On a viewer: `~/.config/fleetdoctor/config.toml` holding `main = "<alias>"`,
 and optionally `main_command` (see Command), `ssh_options` (see The ssh
 call) and `machine`, the name in the main machine's list of the viewer
-itself, when it is a checked machine too (see Classes). Nothing else that
-matters lives there. `$XDG_CONFIG_HOME` and
-`$XDG_STATE_HOME` are honoured.
+itself, when it is a checked machine too (see Classes). With the
+notification timer, `~/.local/state/fleetdoctor/unreachable-said` notes that
+the viewer has already said it cannot reach the main machine (see
+Notifications). Nothing else that matters lives there. `$XDG_CONFIG_HOME`
+and `$XDG_STATE_HOME` are honoured.
 
 ## Checks
 
@@ -885,7 +887,7 @@ Omarchy or `gum`.
 | `fleetdoctor fix --approved` | Apply every open finding covered by an approval, without asking (see Permission modes). Exits as `fix` does. |
 | `fleetdoctor leave <finding-id> [--always] [--note TEXT]` | Write a "leave it" rule. |
 | `fleetdoctor diff <finding-id>` | Fetch and show what a fix would change. |
-| `fleetdoctor news [--mark-shown]` | Findings and unknowns not yet shown to the user. |
+| `fleetdoctor news [--mark-shown [KEY...]]` | Findings, unknowns and the stale notice not yet shown to the user, each with a `key` in `--json`. `--mark-shown` records them as shown: those keys only when given, else everything it lists. |
 | `fleetdoctor edit` | Open the config in `$EDITOR`. |
 | `fleetdoctor init` | First run, as above. |
 | `fleetdoctor timers [install\|remove\|status] [--notify]` | Manage the systemd user timers: the hourly run and the 5-minute retry on the main machine, the notification timer on a viewer (`--notify`). `init` offers this; it can also be run later. `status` is the default, and exits 0 when both timers run and lingering is on, 1 when not, 2 when systemd cannot tell. `install` needs the main machine's config to load; `remove` and `status` need none, so a broken config never keeps the timers in place. |
@@ -999,9 +1001,23 @@ per new finding, or both, as `notify` says.
   to breaking rule 3.
 - For Fleetwatch users the badge's fetch carries the news too.
 - Without Fleetwatch, a viewer that should show notifications runs a small
-  user timer (every 10 minutes) calling `fleetdoctor news --mark-shown` and
-  `notify-send`. It is opt-in, offered by `init`, and only for machines the
-  user sits at.
+  user timer (every 10 minutes). It is opt-in, offered by `init`, and only
+  for machines the user sits at. Each time, it asks the main machine for the
+  news without marking it (`fleetdoctor news --json`), raises the
+  notifications with `notify-send`, and only once they went out marks
+  exactly those items shown (`fleetdoctor news --mark-shown <key>...`), so
+  news is never marked shown on a desktop where nothing appeared: a locked
+  or logged-out session, or no notification daemon. A second call, made
+  only when there is news.
+- `notify = "auto"` is decided on the viewer, where it matters: the timer
+  takes `notify` from the main machine's answer and looks for Fleetwatch's
+  plugin directory on the viewer itself. A badge only (`badge`, or `auto`
+  with Fleetwatch there) raises no notification and marks nothing.
+- When the timer cannot reach the main machine, it says so in one
+  notification, "Fleet doctor: cannot reach <main>", once per outage: the
+  viewer keeps a note that it has said so (`unreachable-said`) and removes it
+  when the main machine answers again. While the main machine is off nothing
+  is checked anywhere, which the user must hear about (rule 1).
 - The main machine records what has been shown in `shown.json`, keyed by
   finding id and fingerprint, so a finding seen on xps does not pop up again on
   desktop, and a finding that changes is news again.
