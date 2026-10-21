@@ -52,6 +52,7 @@ At the end, the user can fix or leave every finding, in manual or auto mode.
 | 014 | [Destructive fixes and diff](014-destructive-fixes.md) | 013 | done |
 | 015 | [Needs-key fixes](015-needs-key-fixes.md) | 013 | done |
 | 016 | [Permission modes and approvals](016-permission-modes.md) | 014, 015 | todo |
+| 024 | [A push updates the main machine's clone](024-push-updates-main-clone.md) | 015 | todo |
 
 ### M3 Run on its own: timers, viewers, notifications
 
@@ -78,7 +79,7 @@ At the end, a new user gets a working config by answering questions.
 | # | Ticket | Depends on | Status |
 | --- | --- | --- | --- |
 | 022 | [Fleet doctor section in Fleetwatch](022-fleetwatch-section.md) (in the omarchy-fleetwatch repo) | 019 | blocked: Fleetwatch v0.1.0, badge design |
-| 023 | [README and live acceptance](023-readme-and-live-acceptance.md) | 020, 021 | todo |
+| 023 | [README and live acceptance](023-readme-and-live-acceptance.md) | 020, 021, 024 | todo |
 
 ## Dependency graph
 
@@ -90,12 +91,13 @@ graph LR
   006 & 008 & 011 --> 013
   013 --> 014 & 015
   014 & 015 --> 016
+  015 --> 024
   016 --> 017 & 018
   017 & 018 --> 019
   007 & 009 & 010 & 017 --> 020
   018 & 019 --> 021
   019 --> 022
-  020 & 021 --> 023
+  020 & 021 & 024 --> 023
 ```
 
 006 to 011 are independent of each other and can be done in any order or in

@@ -615,7 +615,13 @@ would end up approving nearly every finding once.
   with `--no-rebase --ff-only`. Neither rewrites history. A `git.pull-ff`
   that needs no key (see Built-in checks) runs in Fleet doctor's own call,
   where nothing may prompt: no terminal prompt, and ssh in batch mode with
-  no agent, as the check's fetch.
+  no agent, as the check's fetch. After a `git.push` that exited 0 on a
+  machine other than the main one, the main machine's clone fetches its
+  upstream's remote, in front of the user like the push and holding the main
+  machine's lock, before the re-check: without it the re-check cannot place
+  the commits just pushed, and a push that worked would read `failed`. It
+  only fetches. A fetch that fails leaves the push `failed`, with the
+  fetch's error in the reason.
 - **Choosing among fixes.** A finding may offer more than one fix, such as
   `stow.adopt` beside `stow.replace`. When Fleet doctor asks about such a
   finding, it offers each fix, numbered, and the answer picks one by its

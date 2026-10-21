@@ -61,14 +61,6 @@ Paths already ruled out are not here; they are under
   upstream. Behind another machine with nothing new in that fetch, it says
   the pull fetches first, without listing the commits; the main machine's
   clone could list them. Worth it with 015. Found in 014.
-- **A push from a machine whose commits the main machine's clone lacks.**
-  After `git.push` from any machine but the main one, the re-check places
-  that machine's new HEAD with the main machine's clone, which has not
-  fetched it, so it is unknown and the push reads `failed` until the clone
-  fetches (or the next run, after it has). Safe under rule 1, but it says
-  failed after a push that worked. The main machine could fetch its own
-  clone after a push the user ran, in front of them like the push. Found in
-  015.
 - **Several needs-key fixes on one machine in one `ssh -t`.** Each is its
   own connection, since its exit code counts towards `fixed`, so six of them
   within 30 seconds would meet `ufw limit`. Each also waits for the user's
