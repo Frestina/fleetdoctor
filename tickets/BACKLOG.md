@@ -14,6 +14,12 @@ Paths already ruled out are not here; they are under
 
 ## Later
 
+- **The ssh agent under the timers.** A systemd user service sees the
+  user manager's environment, which has no `SSH_AUTH_SOCK` unless the
+  session imports it. With a key that needs an agent, every timer run then
+  reads each machine as unreachable ("Permission denied"): safe under rule
+  1, but useless. 023's live run will show whether the services need an
+  `SSH_AUTH_SOCK`, or the README a word. Found in 017.
 - **`-o` spellings of the options that stop the remote command.** 003
   refuses `-N`, `-n`, `-f`, `-G`, `-V`, `-W`, `-s`, `-O` and `-Q`, but
   `-o SessionType=none`, `-o StdinNull=yes`, `-o ForkAfterAuthentication=yes`

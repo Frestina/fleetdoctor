@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# A stand-in loginctl for tests. tests/fleet.py puts it first on the PATH, so a
+# test that reaches the timers without a fake loginctl of its own fails loudly
+# here, and never changes the real systemd of the person running the tests.
+echo "a test reached the real loginctl: put a fake loginctl first on the PATH" >&2
+exit 1

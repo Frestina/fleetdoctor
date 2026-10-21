@@ -36,13 +36,13 @@ Run hourly without the user, and check a machine as soon as it comes back.
 
 ## Done when
 
-- [ ] Unit files are tested for content (paths resolved, no shell needed).
-- [ ] `--unreachable` touches no reachable machine (fake `ssh`).
-- [ ] A machine that comes back is checked by the next retry and its state
+- [x] Unit files are tested for content (paths resolved, no shell needed).
+- [x] `--unreachable` touches no reachable machine (fake `ssh`).
+- [x] A machine that comes back is checked by the next retry and its state
       updates. (Scenario 7.)
-- [ ] Without a yes, linger is not changed.
-- [ ] `--unreachable` applies no fix in auto mode with unattended on, even
+- [x] Without a yes, linger is not changed.
+- [x] `--unreachable` applies no fix in auto mode with unattended on, even
       for an approved fix on the machine that came back.
-- [ ] The services set `Nice=10` and `IOSchedulingClass=idle`.
-- [ ] No test can reach the real `systemctl` or `loginctl`: inside the fake
+- [x] The services set `Nice=10` and `IOSchedulingClass=idle`.
+- [x] No test can reach the real `systemctl` or `loginctl`: inside the fake
       fleet both are stand-ins that fail loudly.

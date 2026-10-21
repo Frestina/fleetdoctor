@@ -162,6 +162,24 @@ it closely.
   `IOSchedulingClass=idle`), so the Python on the main machine does not
   compete with what the user runs there either, such as the long-running service on
   old-laptop (rule 3).
+- The retry tries the machines whose last result is unreachable. One never
+  checked yet is left to the hourly run. With none unreachable it makes no
+  call and writes nothing.
+- `fleetdoctor timers install` writes the units to
+  `$XDG_CONFIG_HOME/systemd/user`: `fleetdoctor-check` hourly (`Persistent`,
+  so an hour missed while off runs at boot) and `fleetdoctor-retry` at 2
+  minutes past and every 5 minutes after, off the hour so it never waits on
+  the hourly run's lock. Each service runs the installing Python and that
+  checkout's `bin/fleetdoctor` by absolute path, with the `XDG_CONFIG_HOME`
+  and `XDG_STATE_HOME` the install saw, so it needs no shell and no `PATH`;
+  a path systemd would read differently (holding `%`, `$`, `\` or `"`) is
+  refused. Exit 1 counts as success (`SuccessExitStatus=1`): drift is a
+  result, and only an error marks the service failed. The retry's report goes
+  to `/dev/null`, so the journal does not hold 288 reports a day; its errors
+  still reach it.
+- Each unit starts with a line saying `timers install` wrote it. `install`
+  will not overwrite a unit without it, and `remove` takes away only units
+  with it. `remove` leaves lingering as it is.
 - A lock (`flock`) keeps runs, retries and fixes from overlapping on the same
   machine. A run that finds the lock held waits up to the call deadline and
   then reports that machine as unknown for this run, never as clean.
@@ -843,7 +861,7 @@ Omarchy or `gum`.
 | `fleetdoctor news [--mark-shown]` | Findings and unknowns not yet shown to the user. |
 | `fleetdoctor edit` | Open the config in `$EDITOR`. |
 | `fleetdoctor init` | First run, as above. |
-| `fleetdoctor timers [install\|remove\|status] [--notify]` | Manage the systemd user timers: the hourly run and the 5-minute retry on the main machine, the notification timer on a viewer (`--notify`). `init` offers this; it can also be run later. |
+| `fleetdoctor timers [install\|remove\|status] [--notify]` | Manage the systemd user timers: the hourly run and the 5-minute retry on the main machine, the notification timer on a viewer (`--notify`). `init` offers this; it can also be run later. `status` is the default, and exits 0 when both timers run and lingering is on, 1 when not, 2 when systemd cannot tell. `install` needs the main machine's config to load; `remove` and `status` need none, so a broken config never keeps the timers in place. |
 | `fleetdoctor check --scheduled` / `--unreachable` | What the timers run: the hourly run (applies approved fixes only when `unattended` is on), and the retry of unreachable machines only, which never applies a fix. |
 | `--json` | Machine-readable output for any of the above that prints results. |
 

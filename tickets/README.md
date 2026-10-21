@@ -61,7 +61,7 @@ tells the user about new drift once.
 
 | # | Ticket | Depends on | Status |
 | --- | --- | --- | --- |
-| 017 | [Timers on the main machine](017-timers.md) | 016 | todo |
+| 017 | [Timers on the main machine](017-timers.md) | 016 | done |
 | 018 | [Viewer mode](018-viewer-mode.md) | 016 | todo |
 | 019 | [News and notifications](019-news-and-notifications.md) | 017, 018 | todo |
 

@@ -12,7 +12,7 @@ import sys
 from collections.abc import Sequence
 
 from fleetdoctor import (__version__, approve, checks, config, diff, findings, fix, key,
-                         results, run, show)
+                         results, run, show, timers)
 from fleetdoctor.show import EXIT_ERROR
 
 
@@ -42,9 +42,13 @@ def build_parser() -> argparse.ArgumentParser:
                        help="machine-readable output")
     check.add_argument("--all", action="store_true", default=argparse.SUPPRESS,
                        help="show findings left on purpose too")
-    check.add_argument("--scheduled", action="store_true",
+    timed = check.add_mutually_exclusive_group()
+    timed.add_argument("--scheduled", action="store_true",
                        help="the hourly run: checks every machine, and applies "
                        "approved fixes only with unattended = true")
+    timed.add_argument("--unreachable", action="store_true",
+                       help="the retry: checks only the machines unreachable now, "
+                       "and never applies a fix")
 
     fix = commands.add_parser(
         "fix", help="fix findings, asking before each",
@@ -75,6 +79,17 @@ def build_parser() -> argparse.ArgumentParser:
     leave.add_argument("--note", default="", metavar="TEXT", help="why, for the config")
 
     commands.add_parser("edit", help="open the config in $EDITOR")
+
+    timers_ = commands.add_parser(
+        "timers", help="install, remove or show the systemd user timers",
+        description="The systemd user timers on the main machine: the hourly run "
+        "and the retry of unreachable machines every 5 minutes. install also "
+        "offers to turn lingering on, without which they stop when you log out. "
+        "status exits 0 when both run and lingering is on, 1 when not, 2 when "
+        "systemd cannot tell.")
+    timers_.add_argument("action", nargs="?", default="status",
+                         choices=("install", "remove", "status"),
+                         help="default: status")
     return parser
 
 
@@ -89,9 +104,11 @@ def main(argv: list[str] | None = None) -> int:
             return _fix(args)
         if args.command == "diff":
             return _diff(args)
+        if args.command == "timers":
+            return _timers(args)
         return _show(args)
     except (_Error, config.ConfigError, results.ResultsError, fix.FixError,
-            diff.Unavailable) as e:
+            diff.Unavailable, timers.TimersError) as e:
         print(f"fleetdoctor: {e}", file=sys.stderr)
         return EXIT_ERROR
     except Exception as e:  # noqa: BLE001: a bug must never read as exit 1, drift
@@ -119,11 +136,25 @@ def _show(args) -> int:
         if args.scheduled and args.machines:
             raise _Error("check --scheduled checks every machine; it takes no "
                          "machine names")
-        stored = run.run(cfg.machines, wanted, args.machines or None,
-                         ssh_options=cfg.ssh_options, leaves=cfg.leaves)
+        if args.unreachable and args.machines:
+            raise _Error("check --unreachable checks the machines unreachable now; "
+                         "it takes no machine names")
+        if args.unreachable:
+            stored = results.load(results.state_dir() / results.FILE)
+            gone = [n for n in cfg.machine_names
+                    if (r := stored.machines.get(n)) is not None and r.state == "unreachable"]
+            if gone:
+                stored = run.run(cfg.machines, wanted, gone,
+                                 ssh_options=cfg.ssh_options, leaves=cfg.leaves)
+        else:
+            stored = run.run(cfg.machines, wanted, args.machines or None,
+                             ssh_options=cfg.ssh_options, leaves=cfg.leaves)
         # Auto mode applies approved fixes after a run the user started, and
         # after the hourly run only with unattended = true (which needs auto).
-        if cfg.mode == "auto" and (cfg.unattended or not args.scheduled):
+        # A retry only checks: a machine back gets its fixes from the next of
+        # those, so fixes happen at few, predictable times.
+        if cfg.mode == "auto" and not args.unreachable and (
+                cfg.unattended or not args.scheduled):
             stored = _auto(cfg, wanted, stored, args.machines or cfg.machine_names,
                            sys.stderr if args.json else sys.stdout)
     else:
@@ -377,6 +408,21 @@ def _diff(args) -> int:
     print(f"{show.plain(finding.id)}\n  {show.plain(finding.summary)}")
     print("\n".join(shown.text))
     return 0
+
+
+def _timers(args) -> int:
+    """Install, remove or show the timers.
+
+    install needs the main machine's config to load: on a viewer, or with a
+    config the runs would refuse, the timers would only fail. remove and
+    status need no config, so a broken one never keeps the timers in place.
+    """
+    if args.action == "install":
+        _main_config()
+        return timers.install()
+    if args.action == "remove":
+        return timers.remove()
+    return timers.status()
 
 
 def _edit() -> int:

@@ -4,11 +4,13 @@ FakeFleet gives every machine a throwaway fixture home and puts tests/bin/ssh
 first on the PATH. That fake ssh records each call and runs the remote command
 here, with HOME set to the machine's fixture home. tests/bin/xdg-terminal-exec,
 also $TERMINAL, stands in for a terminal window: it runs nothing and fails,
-so no test opens a real window unless it puts a fake terminal first. The local machine runs with
-HOME set to its own fixture home in the same way, and no machine sees the
-XDG_*_HOME variables of the person running the tests, which point into
-their real home. A machine whose home is removed with unreachable() answers
-like a machine that is off.
+so no test opens a real window unless it puts a fake terminal first.
+tests/bin/systemctl and tests/bin/loginctl stand in for systemd in the same
+way, so no test changes the real timers or lingering. The local machine runs
+with HOME set to its own fixture home in the same way, and no machine sees
+the XDG_*_HOME variables of the person running the tests, which point into
+their real home. A machine whose home is moved aside with unreachable()
+answers like a machine that is off, until back() puts it back.
 
     class MyTest(FleetTest):
         def test_something(self):
@@ -62,7 +64,13 @@ class FakeFleet:
         return self.root / "homes" / name
 
     def unreachable(self, name: str) -> None:
-        shutil.rmtree(self.home(name))
+        off = self.root / "off" / name
+        off.parent.mkdir(exist_ok=True)
+        self.home(name).rename(off)
+
+    def back(self, name: str) -> None:
+        """The machine answers again, its home as unreachable() left it."""
+        (self.root / "off" / name).rename(self.home(name))
 
     def path(self, name: str, rel: str) -> Path:
         """A path in a machine's home. rel is relative, as "~/" would be."""
