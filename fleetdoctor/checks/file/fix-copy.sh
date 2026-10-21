@@ -1,14 +1,16 @@
 # shellcheck shell=bash disable=SC2154
 # The second half of file.copy: write the file where it is missing. fix.py
 # sets FD_PATH (the file as the config writes it, ~ not yet expanded, which
-# it has checked), FD_CONTENT (the source's bytes, base64) and FD_SHA256
-# (their hash) before it.
+# it has checked), FD_CONTENT (the source's bytes, base64), FD_SHA256
+# (their hash) and FD_MODE (the source's permission bits, octal) before it.
 #
 # It never overwrites. The bytes go to a temp file beside the path, and a
 # hard link puts them at the path, which fails if anything is there by then,
 # so the file appears whole or not at all. Missing parent directories are
 # made, but only inside $HOME once links are followed. The file gets the
-# mode a new file gets here (0666 less the umask).
+# source's read and write bits, less what a new file here would not have
+# (0666 less the umask): never more readable than the source, never
+# executable.
 set -u
 fd_need base64
 fd_need sha256sum
@@ -34,6 +36,10 @@ for p in "${parts[@]}"; do
   fi
 done
 path=$home/$rel
+if [[ ! $FD_MODE =~ ^[0-7]{1,4}$ ]]; then
+  echo "not a file mode: $FD_MODE" >&2
+  exit 1
+fi
 
 if [[ -e $path || -L $path ]]; then
   echo "$FD_PATH is there now; not overwritten" >&2
@@ -56,7 +62,7 @@ if [[ ${sum%% *} != "$FD_SHA256" ]]; then
   echo "the copy written here does not match the source's" >&2
   exit 1
 fi
-chmod "$(printf '%o' $((0666 & ~$(umask))))" -- "$tmp" || exit 1
+chmod "$(printf '%o' $((8#$FD_MODE & 0666 & ~$(umask))))" -- "$tmp" || exit 1
 if ! err=$(ln -T -- "$tmp" "$path" 2>&1); then
   if [[ -e $path || -L $path ]]; then
     echo "$FD_PATH appeared meanwhile; not overwritten" >&2

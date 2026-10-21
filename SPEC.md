@@ -543,9 +543,14 @@ would end up approving nearly every finding once.
   hashes to what the check found. It never overwrites: the bytes go to a temp
   file beside the path and a hard link puts them in place, which fails if
   anything is there by then. Missing parent directories are made, inside
-  `$HOME` only. The file gets the mode a new file gets there.
+  `$HOME` only. The copy gets the source's read and write bits, less what
+  a new file there would not have (0666 less the umask), so it is never more
+  readable than the source and never executable.
 - `stow.link` and `stow.unlink` run `stow` itself; a conflict makes stow
-  change nothing and the fix fails with it. `stow.remove-stale-link` removes
+  change nothing and the fix fails with it. stow adds the options in a
+  `~/.stowrc` to its own, and one such as `--adopt` would make it do more
+  than was approved, so with a `~/.stowrc` on the machine they fail before
+  stow runs (see the backlog's "Reading `.stowrc`"). `stow.remove-stale-link` removes
   the path only while it is still a link, in `$HOME` once links are followed,
   pointing into the stow dir at nothing; a link already gone is nothing to
   do.

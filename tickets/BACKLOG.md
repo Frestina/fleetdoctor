@@ -52,7 +52,10 @@ Paths already ruled out are not here; they are under
 - **`file.copy` of files over 64 KiB.** The bytes travel base64 in the
   fix's `bash -c` argument, so 013 refuses a larger file with a message.
   Sending them on the call's stdin, outside the framed fix, would lift the
-  limit. Config files are rarely that large. Found in 013.
+  limit, and would keep the bytes out of the far side's process list,
+  where other users on that machine can read a `bash -c` argument for as
+  long as the fix runs. Config files are rarely that large, and the
+  author's machines are single-user. Found in 013.
 - **`--json` for `fleetdoctor fix`.** It prints one line per outcome; the
   results, `--json` included, show `fixed` and `failed` afterwards. Worth it
   if Fleetwatch (022) wants the outcomes themselves. Found in 013.

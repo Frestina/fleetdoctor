@@ -3,7 +3,8 @@
 # sets FD_PATH (the file as the config writes it, ~ not yet expanded) and
 # FD_MAX (the most bytes a copy carries) before it. It changes nothing.
 #
-#   content <base64>    the file's bytes, links followed
+#   content <base64> <mode>   the file's bytes and its permission bits
+#                             (stat %a), links followed
 #
 # fix.py checks the bytes against the sha256 the check found, so a file that
 # changed since is never copied.
@@ -33,5 +34,6 @@ if ((size > FD_MAX)); then
   echo "$FD_PATH is $size bytes, over the $FD_MAX bytes a copy carries" >&2
   exit 1
 fi
+mode=$(stat -L -c %a -- "$path") || exit 1
 data=$(base64 -w 0 <"$path") || exit 1
-fd_put content "$data"
+fd_put content "$data" "$mode"

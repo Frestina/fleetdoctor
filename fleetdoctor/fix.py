@@ -30,6 +30,7 @@ import datetime
 import hashlib
 import math
 import os
+import re
 import socket
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -46,6 +47,7 @@ LOG = "log"
 # bash -c argument, which collect.py keeps under 100,000 bytes with the
 # template; 64 KiB is 87,384 bytes of base64.
 COPY_MAX = 64 * 1024
+_MODE = re.compile(r"[0-7]{1,4}")
 
 
 class FixError(Exception):
@@ -60,8 +62,9 @@ class Refused(Exception):
 class Read:
     """A file to read from its source machine before a fix can run.
 
-    code reads it there and prints `content <base64>`. The bytes must hash to
-    sha256, what the check found, and reach the fix as FD_CONTENT.
+    code reads it there and prints `content <base64> <mode>`. The bytes must
+    hash to sha256, what the check found, and reach the fix as FD_CONTENT,
+    with the file's permission bits, octal, as FD_MODE.
     """
 
     machine: str
@@ -163,7 +166,7 @@ def apply(
     for i, s in steps.items():
         name = chosen[i][0].machine
         calls.setdefault(name, _Call(machines[name])).steps[i] = s
-    worst = "A" * (4 * math.ceil(COPY_MAX / 3))
+    worst = {"FD_CONTENT": "A" * (4 * math.ceil(COPY_MAX / 3)), "FD_MODE": "7777"}
     for call in calls.values():
         try:
             collect.build_script(call.checks(checks, dict.fromkeys(call.steps, worst)),
@@ -224,13 +227,13 @@ class _Call:
         ids = {s.recheck for s in self.steps.values()}
         return [c for c in checks if c.id in ids]
 
-    def checks(self, checks: Sequence[Check], contents: Mapping[int, str]) -> list[Check]:
+    def checks(self, checks: Sequence[Check],
+               contents: Mapping[int, Mapping[str, str]]) -> list[Check]:
         """The fixes, framed as checks, then the re-checks."""
         fixes = [
             Check(
                 _fix_id(i), s.code,
-                variables={**s.variables,
-                           **({"FD_CONTENT": contents[i]} if s.read else {})},
+                variables={**s.variables, **(contents[i] if s.read else {})},
                 machines=(self.machine.name,),
             )
             for i, s in self.steps.items()
@@ -252,17 +255,18 @@ def _read(
     deadline: float,
     limit: int,
     state_dir: Path,
-) -> dict[int, str]:
+) -> dict[int, dict[str, str]]:
     """Read the files steps need, one call per source machine.
 
-    Returns step index to the file's bytes, base64. A file that cannot be
-    read, or that changed since the check, fails its fix here.
+    Returns step index to the variables the fix gets from the read:
+    FD_CONTENT and FD_MODE. A file that cannot be read, or that changed
+    since the check, fails its fix here.
     """
     sources: dict[str, dict[int, Read]] = {}
     for i, s in steps.items():
         if s.read is not None:
             sources.setdefault(s.read.machine, {})[i] = s.read
-    contents: dict[int, str] = {}
+    contents: dict[int, dict[str, str]] = {}
 
     def visit(name: str):
         reads = sources[name]
@@ -288,7 +292,8 @@ def _read(
     return contents
 
 
-def _content(facts: collect.MachineFacts | None, i: int, r: Read, deadline: float) -> str:
+def _content(facts: collect.MachineFacts | None, i: int, r: Read,
+             deadline: float) -> dict[str, str]:
     if facts is None:
         raise Refused(f"busy: another run or fix held it past the {deadline:g}s deadline")
     if facts.unreachable is not None:
@@ -298,15 +303,16 @@ def _content(facts: collect.MachineFacts | None, i: int, r: Read, deadline: floa
         raise Refused(facts.unknown[rid])
     try:
         [line] = facts.facts[rid]
-        kind, data = fields(line)
-        if kind != "content":
+        kind, data, mode = fields(line)
+        if kind != "content" or not _MODE.fullmatch(mode):
             raise ValueError(kind)
         raw = base64.b64decode(data, validate=True)
     except ValueError:
         raise Refused("it did not read back as a file") from None
     if len(raw) > COPY_MAX or "sha256:" + hashlib.sha256(raw).hexdigest() != r.sha256:
         raise Refused("it has changed since the check; check again first")
-    return data
+    # Only the permission bits: no setuid, setgid or sticky bit travels.
+    return {"FD_CONTENT": data, "FD_MODE": f"{int(mode, 8) & 0o777:o}"}
 
 
 def _record(

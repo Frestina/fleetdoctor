@@ -47,6 +47,9 @@ and logged.
     for `run`. A call whose fixes together would still be too large is
     refused with a message before anything runs, never cut short.
 - No fix touches a running process.
+- Review follow-ups: `stow.link` and `stow.unlink` do not run stow where a
+  `~/.stowrc` could change what it does; `file.copy` never makes a file more
+  readable than its source.
 
 ## Done when
 
@@ -58,3 +61,8 @@ and logged.
 - [x] Every attempt is logged, failures included.
 - [x] Empty input at the manual prompt does nothing.
 - [x] A `fix` snippet over 64 KiB is a config error naming the check.
+- [x] With a `~/.stowrc` on the machine (for example one holding `--adopt`),
+      `stow.link` and `stow.unlink` fail with a reason naming it, and nothing
+      in `$HOME` or the stow dir changes.
+- [x] `file.copy` of a source file with mode 600 gives a copy no more
+      readable than 600; the spec says what mode a copy gets.

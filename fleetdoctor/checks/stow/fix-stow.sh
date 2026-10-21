@@ -7,6 +7,10 @@
 # stow itself does the work, so it links what stow would link and, with -D,
 # removes only links into the package. Anything in the way makes stow change
 # nothing for the package and fail, with the first conflict as the reason.
+#
+# stow adds the options in ./.stowrc and ~/.stowrc to its own, and one such
+# as --adopt would make it do more than the fix that was approved. It runs
+# from $HOME, so both are ~/.stowrc, and with one there the fix does not run.
 set -u
 fd_need stow
 
@@ -28,6 +32,11 @@ if [[ $FD_PACKAGE == */* || $FD_PACKAGE == -* || $FD_PACKAGE == . || $FD_PACKAGE
 fi
 if [[ ! -d $dir/$FD_PACKAGE ]]; then
   echo "$FD_PACKAGE is not in $FD_DIR here" >&2
+  exit 1
+fi
+cd "$home" || exit 1
+if [[ -e .stowrc || -L .stowrc ]]; then
+  echo "~/.stowrc may change what stow does, and Fleet doctor does not read it; stow was not run" >&2
   exit 1
 fi
 

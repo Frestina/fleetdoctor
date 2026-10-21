@@ -439,6 +439,35 @@ class StowFixTest(FixTest):
         self.assertEqual(self.fleet.path("bench", ".profile").read_text(), "mine\n")
         self.assertFalse(os.path.lexists(self.fleet.path("bench", ".bashrc")))
 
+    def test_a_stowrc_stops_stow_before_it_runs(self):
+        # Scenario from review: --adopt would move the local edit over the
+        # package's file, more than the stow.link that was approved.
+        self.fleet.write("bench", "dotfiles/app/.config/app/a.conf", "package version\n")
+        self.fleet.write("bench", "dotfiles/app/.config/app/b.conf", "pkg-b\n")
+        self.fleet.write("bench", ".config/app/a.conf", "LOCAL EDIT\n")
+        self.fleet.write("bench", ".stowrc", "--adopt\n")
+        self.main("check")
+        code, out, _ = self.fix("stow:bench:app")
+        self.assertEqual(code, 1)
+        self.assertIn("failed stow:bench:app: exit 1: ~/.stowrc may change what stow "
+                      "does, and Fleet doctor does not read it; stow was not run", out)
+        self.assertEqual(self.fleet.path("bench", "dotfiles/app/.config/app/a.conf")
+                         .read_text(), "package version\n")
+        self.assertEqual(self.fleet.path("bench", ".config/app/a.conf").read_text(),
+                         "LOCAL EDIT\n")
+        self.assertFalse(os.path.lexists(self.fleet.path("bench", ".config/app/b.conf")))
+
+        # Unlinking is stopped the same way.
+        self.main("check")
+        code, out, _ = self.fix("stow:crate:starship")
+        self.assertEqual(code, 0)  # crate has no .stowrc
+        self.fleet.path("bench", ".stowrc").unlink()
+        self.fleet.link("bench", ".stowrc", "nowhere")
+        code, out, _ = self.fix("stow:bench:starship")
+        self.assertEqual(code, 1)
+        self.assertIn("~/.stowrc may change what stow does", out)
+        self.assertTrue(self.fleet.path("bench", ".config/starship.toml").is_symlink())
+
     def test_stow_missing_on_the_machine_fails(self):
         self.fleet.path("bench", ".bashrc").unlink()
         self.main("check")
@@ -480,6 +509,17 @@ class FileCopyTest(FixTest):
         # Read on anvil without ssh, written on bench in one call.
         self.assertEqual(len(self.fleet.calls()), calls + 1)
         self.assertEqual(self.states()[0], {self.id: "fixed"})
+
+    def test_a_copy_is_never_more_readable_than_its_source(self):
+        for mode in (0o600, 0o640, 0o755, 0o400):
+            with self.subTest(mode=f"{mode:o}"):
+                self.fleet.path("bench", self.PATH).unlink(missing_ok=True)
+                self.fleet.path("anvil", self.PATH).chmod(mode)
+                self.main("check")
+                code, out, err = self.fix(self.id)
+                self.assertEqual(code, 0, out + err)
+                got = stat.S_IMODE(self.fleet.path("bench", self.PATH).stat().st_mode)
+                self.assertEqual(got, mode & 0o666 & ~_umask())
 
     def test_a_file_that_appeared_meanwhile_is_never_overwritten(self):
         self.main("check")
