@@ -10,7 +10,7 @@ import shlex
 import subprocess
 import sys
 
-from fleetdoctor import __version__, checks, config, findings, results, run, show
+from fleetdoctor import __version__, checks, config, findings, fix, results, run, show
 from fleetdoctor.show import EXIT_ERROR
 
 
@@ -41,6 +41,12 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--all", action="store_true", default=argparse.SUPPRESS,
                        help="show findings left on purpose too")
 
+    fix = commands.add_parser(
+        "fix", help="fix findings, asking before each",
+        description="Fix findings, asking before each; the default answer is No. "
+        "Exit codes: 0 every fix said yes to is fixed, 1 one failed, 2 error.")
+    fix.add_argument("findings", nargs="+", metavar="finding-id")
+
     leave = commands.add_parser(
         "leave", help="mark a finding as on purpose, with a rule in the config")
     leave.add_argument("finding", metavar="finding-id")
@@ -59,8 +65,10 @@ def main(argv: list[str] | None = None) -> int:
             return _edit()
         if args.command == "leave":
             return _leave(args)
+        if args.command == "fix":
+            return _fix(args)
         return _show(args)
-    except (_Error, config.ConfigError, results.ResultsError) as e:
+    except (_Error, config.ConfigError, results.ResultsError, fix.FixError) as e:
         print(f"fleetdoctor: {e}", file=sys.stderr)
         return EXIT_ERROR
     except Exception as e:  # noqa: BLE001: a bug must never read as exit 1, drift
@@ -123,6 +131,57 @@ def _leave(args) -> int:
     how = "whatever it becomes" if args.always else "until it changes"
     print(f"left {show.plain(finding.id)} {how}; the rule is at the end of {cfg.path}")
     return 0
+
+
+def _fix(args) -> int:
+    """Ask about each finding's fix, then carry out those said yes to.
+
+    Every finding named must be a current one with a normal fix, or nothing
+    runs. The answers all come first, so each machine's fixes go in one call.
+    """
+    cfg = _main_config()
+    stored = results.load(results.state_dir() / results.FILE)
+    wanted = checks.for_config(cfg)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    current = {f.id: f for f in show.report(cfg, stored, wanted, now).findings}
+    chosen = []
+    for fid in dict.fromkeys(args.findings):
+        finding = current.get(fid)
+        if finding is None:
+            raise _Error(f"{show.plain(fid)!r} is not a current finding; "
+                         "fleetdoctor --all lists them")
+        if finding.state == "fixed":
+            raise _Error(f"{show.plain(fid)} is fixed already; fleetdoctor check "
+                         "looks again")
+        if finding.fix is None:
+            raise _Error(f"{show.plain(fid)} has no fix")
+        if finding.fix.fix_class != "normal":
+            raise _Error(f"{show.plain(fid)}: its fix, {finding.fix.kind}, is "
+                         f"{finding.fix.fix_class.replace('_', ' ')}, which is not "
+                         "yet supported")
+        chosen.append((finding, finding.fix))
+
+    said_yes = [(f, x) for f, x in chosen if _ask(f, x)]
+    if not said_yes:
+        print("nothing fixed")
+        return 0
+    outcomes = fix.apply(cfg, wanted, said_yes)
+    for o in outcomes:
+        if o.fixed:
+            print(f"fixed {show.plain(o.finding.id)}")
+        else:
+            print(f"failed {show.plain(o.finding.id)}: {show.plain(o.reason or '')}")
+    return 0 if all(o.fixed for o in outcomes) else show.EXIT_ATTENTION
+
+
+def _ask(finding: findings.Finding, fx: findings.Fix) -> bool:
+    """Whether the user says yes to this fix. Anything but y or yes is No."""
+    print(f"{show.plain(finding.id)}\n  {show.plain(finding.summary)}")
+    print(f"fix: {show.plain(fx.description)} ({fx.kind})? [y/N] ", end="", flush=True)
+    answer = sys.stdin.readline()
+    if not answer.endswith("\n"):
+        print()  # no line was typed, so end the prompt's
+    return answer.strip().lower() in ("y", "yes")
 
 
 def _edit() -> int:

@@ -21,7 +21,7 @@ import shlex
 import signal
 import subprocess
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -132,8 +132,13 @@ def collect(
     ssh_options: Sequence[str] = (),
     deadline: float = DEADLINE,
     limit: int = OUTPUT_LIMIT,
+    may_be_empty: Collection[str] = (),
 ) -> MachineFacts:
-    """Run the checks that apply to one machine, in one call."""
+    """Run the checks that apply to one machine, in one call.
+
+    may_be_empty names checks for which exit 0 with no output is a result,
+    not unknown: the fixes a fix call runs before its re-checks (fix.py).
+    """
     checks = [c for c in checks if c.applies_to(machine)]
     nonce = secrets.token_hex(16)
     script = build_script(checks, nonce).encode()
@@ -147,13 +152,13 @@ def collect(
         )
     except OSError as e:
         return parse(machine, checks, nonce, "", f"cannot run {cmd[0]}: {e.strerror}",
-                     None, None, checked_at)
+                     None, None, checked_at, may_be_empty)
 
     out, err, stopped = _talk(proc, script, deadline, limit)
     return parse(
         machine, checks, nonce,
         out.decode("utf-8", "replace"), err.decode("utf-8", "replace"),
-        proc.returncode, stopped, checked_at,
+        proc.returncode, stopped, checked_at, may_be_empty,
     )
 
 
@@ -235,6 +240,7 @@ def parse(
     returncode: int | None,
     stopped: str | None,
     checked_at: datetime.datetime,
+    may_be_empty: Collection[str] = (),
 ) -> MachineFacts:
     """Turn one call's output into facts per check, or unknown with a reason.
 
@@ -267,7 +273,7 @@ def parse(
         if frame is None or frame.rc is None:
             unknown[check.id] = cut_off
         elif frame.rc == 0:
-            if any(line.strip() for line in frame.lines):
+            if check.id in may_be_empty or any(line.strip() for line in frame.lines):
                 facts[check.id] = tuple(frame.lines)
             else:
                 unknown[check.id] = "printed nothing"

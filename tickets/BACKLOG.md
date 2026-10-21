@@ -49,6 +49,13 @@ Paths already ruled out are not here; they are under
   `~/.local/state/fleetdoctor/backup/` on its machine before deleting or
   overwriting it. Not in the spec; worth deciding once destructive fixes
   exist (014).
+- **`file.copy` of files over 64 KiB.** The bytes travel base64 in the
+  fix's `bash -c` argument, so 013 refuses a larger file with a message.
+  Sending them on the call's stdin, outside the framed fix, would lift the
+  limit. Config files are rarely that large. Found in 013.
+- **`--json` for `fleetdoctor fix`.** It prints one line per outcome; the
+  results, `--json` included, show `fixed` and `failed` afterwards. Worth it
+  if Fleetwatch (022) wants the outcomes themselves. Found in 013.
 - **An uninstall command**, like `fleetwatch --uninstall`. 023 documents
   removal by hand for now.
 - **Reading results through Fleetwatch's existing ssh call** to the main

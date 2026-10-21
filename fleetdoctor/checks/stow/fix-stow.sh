@@ -1,0 +1,45 @@
+# shellcheck shell=bash disable=SC2154
+# The stow.link and stow.unlink fixes, for one package. fix.py sets FD_DIR
+# (the stow dir as the config writes it, ~ not yet expanded), FD_PACKAGE (a
+# package name it has checked) and FD_ACTION (-S to link, -D to unlink)
+# before it.
+#
+# stow itself does the work, so it links what stow would link and, with -D,
+# removes only links into the package. Anything in the way makes stow change
+# nothing for the package and fail, with the first conflict as the reason.
+set -u
+fd_need stow
+
+home=${HOME:-}
+home=${home%/}
+if [[ $home != /* ]]; then
+  echo "HOME is not an absolute path: '${HOME:-}'" >&2
+  exit 1
+fi
+case $FD_DIR in
+  "~") dir=$home ;;
+  "~/"*) dir=$home/${FD_DIR#"~/"} ;;
+  *) dir=$FD_DIR ;;
+esac
+dir=${dir%/}
+if [[ $FD_PACKAGE == */* || $FD_PACKAGE == -* || $FD_PACKAGE == . || $FD_PACKAGE == .. ]]; then
+  echo "not a stow package name: $FD_PACKAGE" >&2
+  exit 1
+fi
+if [[ ! -d $dir/$FD_PACKAGE ]]; then
+  echo "$FD_PACKAGE is not in $FD_DIR here" >&2
+  exit 1
+fi
+
+if ! out=$(stow --dir="$dir" --target="$home" "$FD_ACTION" "$FD_PACKAGE" 2>&1); then
+  # stow ends with "All operations aborted."; its first conflict says why.
+  why=$(grep -m 1 -- '^ *\* ' <<<"$out")
+  why=${why#*\* }
+  if [[ -z $why ]]; then
+    why=${out%"${out##*[![:space:]]}"}
+    why=${why##*$'\n'}
+  fi
+  echo "stow failed: ${why:-no reason given}" >&2
+  exit 1
+fi
+echo "stow $FD_ACTION $FD_PACKAGE"

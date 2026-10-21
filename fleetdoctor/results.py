@@ -22,7 +22,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fleetdoctor.findings import Finding, Fix
+from fleetdoctor.findings import DRIFT, Finding, Fix
 
 VERSION = 1
 FILE = "results.json"
@@ -85,9 +85,9 @@ def machine_state(
     """drift, unknown or clean, for a machine whose call reached it.
 
     Clean only when every applicable check has facts, none is unknown, and no
-    open finding concerns the machine.
+    open finding, or finding whose fix failed, concerns the machine.
     """
-    if any(f.state == "open" and name in f.machines for f in findings):
+    if any(f.state in DRIFT and name in f.machines for f in findings):
         return "drift"
     if unknown or any(check not in facts for check in applicable):
         return "unknown"

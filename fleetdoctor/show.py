@@ -7,7 +7,9 @@ has nothing for yet is unknown, "not checked yet", never left out (rule 1).
 Findings are open or left as the config's "leave it" rules say now, not as
 they said at the last run, so a rule takes effect as soon as it is written.
 The text hides left findings and counts them, unless asked for all; the JSON
-always has them, with their state.
+always has them, with their state. A finding whose fix failed is still drift
+and always shown; one a fix fixed is shown only with all, until the next run
+drops it.
 
 Text that came from a checked machine (summaries, subjects, reasons, errors)
 is printed only through plain(), so it cannot send escape sequences to the
@@ -23,7 +25,7 @@ from dataclasses import dataclass, field
 from fleetdoctor import results
 from fleetdoctor.checks import Check
 from fleetdoctor.config import Config
-from fleetdoctor.findings import ACROSS, Finding, Fix, leave
+from fleetdoctor.findings import ACROSS, DRIFT, Finding, Fix, leave
 from fleetdoctor.results import Results
 
 SCHEMA = 1
@@ -65,7 +67,7 @@ class Report:
     def exit_code(self) -> int:
         if self.stale or any(m.state != "clean" for m in self.machines):
             return EXIT_ATTENTION
-        if any(f.state == "open" for f in self.findings):
+        if any(f.state in DRIFT for f in self.findings):
             return EXIT_ATTENTION
         return EXIT_CLEAN
 
@@ -175,7 +177,7 @@ def to_json(rep: Report) -> str:
 
 
 def to_text(rep: Report, all_: bool = False) -> str:
-    """The report for people. all_ shows left findings too, marked as left."""
+    """The report for people. all_ shows left and fixed findings too, marked."""
     lines = []
     if rep.stale:
         if rep.last_full_run is None:
@@ -184,7 +186,7 @@ def to_text(rep: Report, all_: bool = False) -> str:
             lines.append(f"Fleet doctor hasn't run since {_local(rep.last_full_run)}.")
         lines.append("")
 
-    open_ = [f for f in rep.findings if f.state == "open" or all_]
+    open_ = [f for f in rep.findings if f.state in DRIFT or all_]
     width = max((len(m.name) for m in rep.machines), default=0)
     for m in rep.machines:
         lines.append(f"{m.name:<{width}}  {_state(m)}")
@@ -220,9 +222,11 @@ def _state(m: MachineRow) -> str:
     return m.state
 
 
+_MARKS = {"left": " (left)", "fixed": " (fixed)", "failed": " (fix failed)"}
+
+
 def _finding(f: Finding, rep: Report) -> list[str]:
-    left = " (left)" if f.state == "left" else ""
-    lines = [f"  {plain(f.id)}{left}", f"    {plain(f.summary)}"]
+    lines = [f"  {plain(f.id)}{_MARKS.get(f.state, '')}", f"    {plain(f.summary)}"]
     for i, fix in enumerate(f.fixes):
         tags = [fix.kind, fix.fix_class.replace("_", " ")]
         if (f.id, fix.kind) in rep.approved:

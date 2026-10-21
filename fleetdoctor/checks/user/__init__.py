@@ -1,11 +1,15 @@
 """User-written checks (ticket 011): the [[check]]'s run snippet on each
-machine, judge.py here."""
+machine, judge.py here. Its fix snippet (ticket 013) runs as the template of
+its fix kind, user.<name>."""
 
 import functools
 
 from fleetdoctor.checks import Check
 from fleetdoctor.checks.user import judge
 from fleetdoctor.config import Check as Rule
+from fleetdoctor.config import Config
+from fleetdoctor.findings import Finding, Fix
+from fleetdoctor.fix import Refused, Step
 
 
 def check(rule: Rule) -> Check:
@@ -20,3 +24,20 @@ def check(rule: Rule) -> Check:
         machines=rule.machines,
         judge=functools.partial(judge.judge, rule),
     )
+
+
+def fix(finding: Finding, fix: Fix, config: Config) -> Step:
+    """The step for a [[check]]'s fix, as the config has it now, or Refused.
+
+    The subject goes to the snippet as $FD_SUBJECT, exported, exactly as the
+    check printed it: shell-quoted, never pasted into the snippet.
+    """
+    rule = next((c for c in config.checks if judge.check_id(c) == fix.kind), None)
+    if rule is None or rule.fix is None:
+        raise Refused(f"the config has no fix for {fix.kind} now")
+    if rule.fix_class != fix.fix_class:
+        raise Refused(f"the fix of {fix.kind} is {rule.fix_class} in the config now")
+    if finding.check != fix.kind or finding.machine not in rule.machines:
+        raise Refused(f"{fix.kind} does not run on {finding.machine} in the config now")
+    return Step("export FD_SUBJECT\n" + rule.fix, {"FD_SUBJECT": finding.subject},
+                recheck=judge.check_id(rule))

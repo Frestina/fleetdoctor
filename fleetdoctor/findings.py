@@ -16,8 +16,11 @@ from dataclasses import dataclass, field, replace
 from fleetdoctor.config import FIX_CLASSES, FIX_KINDS, Leave
 
 ACROSS = "*"  # the machine of a finding across machines
-# Finding states. 013 adds "fixed" and "failed".
-STATES = ("open", "left")
+# Finding states. A fix (fix.py) makes a finding fixed or failed until the
+# next run judges its machine again.
+STATES = ("open", "left", "fixed", "failed")
+# States that are drift: a failed fix leaves the drift there.
+DRIFT = ("open", "failed")
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -129,7 +132,8 @@ def leave(findings: Iterable[Finding], rules: Sequence[Leave]) -> list[Finding]:
     """The findings, each open or left as the rules say now.
 
     A rule removed from the config, or an as-is rule whose finding has
-    changed, makes the finding open again.
+    changed, makes the finding open again. Fixed and failed findings keep
+    their state: they say what the last fix did.
     """
     out = []
     for f in findings:

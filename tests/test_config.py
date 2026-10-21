@@ -421,6 +421,16 @@ class TypeTest(ConfigTest):
                          f"check[1].run: check 'huge' is {config.MAX_RUN + 1} bytes",
                          "over the limit of 65536 bytes (64 KiB)")
 
+    def test_a_fix_snippet_over_the_limit_is_refused(self):
+        def text(size):
+            return (MACHINES + '[[check]]\nname = "huge fix"\nrun = "echo ok"\n'
+                    f'fix = "{"#" * size}"\nfix_class = "normal"\n')
+        self.assertEqual(len(self.load(text(config.MAX_RUN)).checks[0].fix),
+                         config.MAX_RUN)
+        self.assertError(text(config.MAX_RUN + 1),
+                         f"check[1].fix: check 'huge fix' is {config.MAX_RUN + 1} bytes",
+                         "over the limit of 65536 bytes (64 KiB)")
+
     def test_the_limit_leaves_room_in_the_call(self):
         # The longest snippet, with the helpers before it, still fits.
         rule = config.Check(name="huge", run="#" * config.MAX_RUN, machines=("bench",))

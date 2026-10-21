@@ -50,11 +50,11 @@ and logged.
 
 ## Done when
 
-- [ ] Stale links removed and re-checked clean. (Scenario 2, fix.)
-- [ ] A fix whose re-check still finds the drift is `failed`.
-- [ ] Paths with `..`, outside `$HOME`, or containing `$(touch pwned)` are
+- [x] Stale links removed and re-checked clean. (Scenario 2, fix.)
+- [x] A fix whose re-check still finds the drift is `failed`.
+- [x] Paths with `..`, outside `$HOME`, or containing `$(touch pwned)` are
       rejected or stay inert; nothing is created.
-- [ ] Three fixes on one machine use one ssh call (fake `ssh`).
-- [ ] Every attempt is logged, failures included.
-- [ ] Empty input at the manual prompt does nothing.
-- [ ] A `fix` snippet over 64 KiB is a config error naming the check.
+- [x] Three fixes on one machine use one ssh call (fake `ssh`).
+- [x] Every attempt is logged, failures included.
+- [x] Empty input at the manual prompt does nothing.
+- [x] A `fix` snippet over 64 KiB is a config error naming the check.

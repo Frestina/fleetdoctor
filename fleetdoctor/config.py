@@ -27,8 +27,9 @@ MODES = ("manual", "auto")
 NOTIFY = ("auto", "badge", "notification", "both")
 FIX_CLASSES = ("normal", "destructive", "needs_key")
 LEAVE_SCOPES = ("as-is", "always")
-# Bytes of a [[check]]'s run snippet. collect.py refuses a collector over
-# 100,000 bytes with its helpers and variables, so this leaves room for them.
+# Bytes of a [[check]]'s run or fix snippet. collect.py refuses a collector
+# (or fix) over 100,000 bytes with its helpers and variables, so this leaves
+# room for them.
 MAX_RUN = 64 * 1024
 
 # Built-in fix kinds from the spec's check table. User checks add user.<name>.
@@ -524,17 +525,13 @@ def _check(table: dict, where: str, names: tuple[str, ...]) -> Check:
     run = _take(table, where, "run", str)
     if not run.strip():
         raise ConfigError(f"{where}.run: is empty")
-    size = len(run.encode())
-    if size > MAX_RUN:
-        raise ConfigError(
-            f"{where}.run: check {name!r} is {size} bytes, over the limit of "
-            f"{MAX_RUN} bytes (64 KiB); put a longer script in a file on each "
-            "machine and run that"
-        )
+    _snippet_size(run, f"{where}.run", name)
     fix = _take(table, where, "fix", str, None)
     fix_class = _take(table, where, "fix_class", str, None)
     if fix is not None and not fix.strip():
         raise ConfigError(f"{where}.fix: is empty")
+    if fix is not None:
+        _snippet_size(fix, f"{where}.fix", name)
     if fix is not None and fix_class is None:
         raise ConfigError(
             f"{where}.fix_class: is required with fix, one of {_or(FIX_CLASSES)}"
@@ -553,6 +550,17 @@ def _check(table: dict, where: str, names: tuple[str, ...]) -> Check:
         fix=fix,
         fix_class=fix_class,
     )
+
+
+def _snippet_size(snippet: str, where: str, name: str) -> None:
+    """A run or fix snippet travels in one call as a bash -c argument."""
+    size = len(snippet.encode())
+    if size > MAX_RUN:
+        raise ConfigError(
+            f"{where}: check {name!r} is {size} bytes, over the limit of "
+            f"{MAX_RUN} bytes (64 KiB); put a longer script in a file on each "
+            "machine and run that"
+        )
 
 
 def _approve(

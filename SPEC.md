@@ -171,7 +171,10 @@ On the main machine:
 - `~/.local/state/fleetdoctor/shown.json`: which findings have been shown to
   the user, so a notification seen on xps does not pop up again on desktop.
 - `~/.local/state/fleetdoctor/log`: one line per fix attempted: when, which
-  machine, which fix kind, which subject, from which viewer, and the outcome.
+  machine, which fix kind, which subject, from which viewer, and the outcome
+  (`fixed`, or `failed: <reason>`), separated by tabs. Text from a checked
+  machine has its control characters written `\xNN`, so each attempt stays on
+  its line.
 
 On a viewer: `~/.config/fleetdoctor/config.toml` holding `main = "<alias>"`,
 and optionally `main_command` (see Command) and `ssh_options` (see The ssh
@@ -435,7 +438,10 @@ fix = 'rm -rf -- "$FD_SUBJECT"'
 fix_class = "destructive"   # normal | destructive | needs_key
 ```
 
-The fix runs on the same machine with the finding's subject in `$FD_SUBJECT`.
+The fix runs on the same machine with the finding's subject in `$FD_SUBJECT`,
+exported, exactly as the check printed it. A `fix` snippet travels in the
+same call as the re-check, so it has the same 64 KiB limit as `run`, refused
+when the config loads.
 A user check's id, the check part of its findings' ids, and its fix kind
 are all `user.<name>`. `fix_class` is required with `fix`, so a fix is never
 classed by default.
@@ -460,7 +466,11 @@ classed by default.
 - **States** in results: `open`, `left` (covered by a "leave it" rule, hidden
   by default), `fixed` (the fix ran and the re-check came back clean), `failed`
   (the fix ran and the re-check still shows it, or the fix could not run).
-- **Machine states:** `clean`, `drift` (open findings), `unknown` (at least one
+  `fixed` and `failed` last until the next run judges that machine again. A
+  failed finding is still drift and always shown; a fixed one is shown only
+  with `--all`.
+- **Machine states:** `clean`, `drift` (open findings, or findings whose fix
+  failed), `unknown` (at least one
   check unknown and no open findings), `unreachable` (with the time of the last
   successful check and the ssh error).
 - **A run for some machines** (`fleetdoctor check desktop`, the retry of
@@ -515,9 +525,30 @@ would end up approving nearly every finding once.
   script as shell-quoted variables, never pasted into it.
 - All fixes for one machine in one go travel in one ssh call, the same rule as
   checks. After the fixes, the same call re-runs the affected checks'
-  collectors. A finding is `fixed` only when that re-check no longer produces
-  it, otherwise `failed`. "Done" is never reported on the strength of an exit
-  code alone (rule 1).
+  collectors. A finding is `fixed` only when its fix exited 0 and that
+  re-check came back complete and no longer produces it, otherwise `failed`,
+  with the reason. "Done" is never reported on the strength of an exit code
+  alone (rule 1). The call holds the machine's lock, as a run's does.
+- Each fix is framed and timed like a collector, and travels as one argument
+  to `bash -c`, so each has a size limit: a `fix` snippet is held to 64 KiB
+  when the config loads, and `file.copy` carries at most 64 KiB. A call whose
+  fixes would still not fit (a long snippet with a long subject) is refused
+  with a message before any call is made, never cut short.
+- `fleetdoctor fix` asks about every finding named first, and then carries
+  out those it was told yes to, so each machine's fixes go in one call. Only
+  `y` or `yes` is yes. Every finding named must be current, not already
+  fixed, and have a fix it supports, or nothing runs.
+- `file.copy` to a machine without the file reads it from the source in a
+  call of its own, which changes nothing, and copies it only when it still
+  hashes to what the check found. It never overwrites: the bytes go to a temp
+  file beside the path and a hard link puts them in place, which fails if
+  anything is there by then. Missing parent directories are made, inside
+  `$HOME` only. The file gets the mode a new file gets there.
+- `stow.link` and `stow.unlink` run `stow` itself; a conflict makes stow
+  change nothing and the fix fails with it. `stow.remove-stale-link` removes
+  the path only while it is still a link, in `$HOME` once links are followed,
+  pointing into the stow dir at nothing; a link already gone is nothing to
+  do.
 - **Choosing among fixes.** A finding may offer more than one fix, such as
   `stow.adopt` beside `stow.replace`. When Fleet doctor asks about such a
   finding, it offers each fix and the answer picks one; the default is still
@@ -690,7 +721,7 @@ Omarchy or `gum`.
 | --- | --- |
 | `fleetdoctor [--all]` | Show the latest results: machines, open findings, unknowns. `--all` also shows findings left on purpose. |
 | `fleetdoctor check [machine...]` | Run now, for all or some machines. |
-| `fleetdoctor fix <finding-id>... [--use KIND] [--approve]` | Fix those findings, asking as the mode and class require. `--use` picks which of a finding's fixes runs (see Carrying out a fix). `--approve` also records an approval for the fix kind used, on that machine. |
+| `fleetdoctor fix <finding-id>... [--use KIND] [--approve]` | Fix those findings, asking as the mode and class require. `--use` picks which of a finding's fixes runs (see Carrying out a fix). `--approve` also records an approval for the fix kind used, on that machine. Exits 0 when every fix it ran is fixed (or it ran none), 1 when one failed, 2 on an error. |
 | `fleetdoctor fix --approved` | Apply every open finding covered by an approval. |
 | `fleetdoctor leave <finding-id> [--always] [--note TEXT]` | Write a "leave it" rule. |
 | `fleetdoctor diff <finding-id>` | Fetch and show what a fix would change. |

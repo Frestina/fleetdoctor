@@ -1,0 +1,426 @@
+"""Carrying out fixes (ticket 013): one call per machine, re-checked in it, logged.
+
+Each fix kind has a fixed bash template beside its check
+(checks/<check>/fix-*.sh), and that check's fix() turns a finding into a
+Step: the template and the variables it needs. Values that came from a
+checked machine (paths, package names, subjects) are checked there against
+what the config covers, then reach the template only as shell-quoted
+variables (collect.py), never pasted into it. A finding that no longer fits
+is refused, and its fix does not run.
+
+All the fixes for one machine travel in one call, each framed like a
+collector (sh/frame.sh), followed by the collectors of the checks they
+affect. A finding is fixed only when its fix exited 0 and the re-check came
+back complete without it; otherwise it failed, with the reason. A clean exit
+alone never counts (rule 1). The results are recorded as a run of that
+machine records them, with the fixed and failed findings marked, and every
+attempt gets a line in the log.
+
+Every call's script is built before any call is made, so fixes too large to
+send stop the command before anything runs, never part way. file.copy reads
+the file from its source first, in a call of its own that changes nothing.
+
+A call holds its machine's lock, as a run's does, so fixes never overlap a
+run or another fix on the same machine.
+"""
+
+import base64
+import dataclasses
+import datetime
+import hashlib
+import math
+import os
+import socket
+from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from fleetdoctor import collect, locks, results, run
+from fleetdoctor.checks import CONTROL, Check, fields, shown
+from fleetdoctor.config import Config, Machine
+from fleetdoctor.findings import ACROSS, Finding, Fix
+
+LOG = "log"
+# Bytes of a file file.copy carries. The bytes travel base64 in the fix's
+# bash -c argument, which collect.py keeps under 100,000 bytes with the
+# template; 64 KiB is 87,384 bytes of base64.
+COPY_MAX = 64 * 1024
+
+
+class FixError(Exception):
+    """Nothing was run. str() is the message to show."""
+
+
+class Refused(Exception):
+    """One fix cannot run as things stand. str() is why."""
+
+
+@dataclass(frozen=True)
+class Read:
+    """A file to read from its source machine before a fix can run.
+
+    code reads it there and prints `content <base64>`. The bytes must hash to
+    sha256, what the check found, and reach the fix as FD_CONTENT.
+    """
+
+    machine: str
+    code: str
+    variables: Mapping[str, str]
+    sha256: str
+
+
+@dataclass(frozen=True)
+class Step:
+    """One fix, ready to run on its finding's machine.
+
+    code: the kind's template. variables: its FD_ values, set shell-quoted
+        before it. recheck: the id of the check whose collector runs again
+        after it. read: a file it needs from another machine first.
+    """
+
+    code: str
+    variables: Mapping[str, str]
+    recheck: str
+    read: Read | None = None
+
+
+@dataclass(frozen=True)
+class Outcome:
+    finding: Finding
+    fix: Fix
+    fixed: bool
+    reason: str | None = None  # why it failed
+
+
+def in_home(path: str) -> str:
+    """A ~/... path, relative to $HOME, or Refused.
+
+    No empty, . or .. parts, and no control characters: what reaches a
+    template is a plain path inside $HOME.
+    """
+    if not path.startswith("~/") or CONTROL.search(path):
+        raise Refused(f"{shown(path)} is not a path in ~")
+    rel = path[2:]
+    if any(p in ("", ".", "..") for p in rel.split("/")):
+        raise Refused(f"{shown(path)} is not a plain path in ~ (an empty, . or .. part)")
+    return rel
+
+
+def step(finding: Finding, fix: Fix, config: Config) -> Step:
+    """The step for one fix, from its finding and the config as it is now."""
+    # Imported here: each check's module imports Step from this one.
+    from fleetdoctor.checks import file, stow, user
+
+    if finding.machine == ACROSS or finding.machine not in config.machine_names:
+        raise Refused(f"{shown(finding.machine)} is not a machine in the config")
+    if fix.kind.startswith("stow."):
+        return stow.fix(finding, fix, config)
+    if fix.kind == "file.copy":
+        return file.fix(finding, fix, config)
+    if fix.kind.startswith(user.judge.PREFIX):
+        return user.fix(finding, fix, config)
+    raise Refused(f"{fix.kind} is not supported yet")
+
+
+def apply(
+    config: Config,
+    checks: Sequence[Check],
+    chosen: Sequence[tuple[Finding, Fix]],
+    *,
+    requested_from: str | None = None,
+    deadline: float = collect.DEADLINE,
+    limit: int = collect.OUTPUT_LIMIT,
+    state_dir: Path | None = None,
+) -> list[Outcome]:
+    """Carry out each chosen fix, record the results and log every attempt.
+
+    chosen holds each finding with the fix to run, which the user has
+    approved. Returns an outcome for each, in the same order. Raises
+    FixError, with nothing run, when the fixes for a machine are too large
+    for one call.
+    """
+    state_dir = results.state_dir() if state_dir is None else state_dir
+    if requested_from is None:
+        requested_from = next((m.name for m in config.machines if m.local),
+                              socket.gethostname())
+    machines = {m.name: m for m in config.machines}
+    by_id = {c.id: c for c in checks}
+    outcomes: dict[int, Outcome] = {}
+    steps: dict[int, Step] = {}
+    for i, (finding, fix) in enumerate(chosen):
+        try:
+            s = step(finding, fix, config)
+            check = by_id.get(s.recheck)
+            if check is None or not check.applies_to(machines[finding.machine]):
+                raise Refused(f"its check, {shown(s.recheck)}, does not run on "
+                              f"{finding.machine} in the config now")
+            steps[i] = s
+        except Refused as e:
+            outcomes[i] = Outcome(finding, fix, False, str(e))
+
+    calls: dict[str, _Call] = {}
+    for i, s in steps.items():
+        name = chosen[i][0].machine
+        calls.setdefault(name, _Call(machines[name])).steps[i] = s
+    worst = "A" * (4 * math.ceil(COPY_MAX / 3))
+    for call in calls.values():
+        try:
+            collect.build_script(call.checks(checks, dict.fromkeys(call.steps, worst)),
+                                 "0" * 32)
+        except ValueError as e:
+            raise FixError(f"the fixes for {call.machine.name} do not fit in one "
+                           f"call ({e}); nothing was run") from None
+
+    started = datetime.datetime.now(datetime.timezone.utc)
+    contents = _read(config, machines, chosen, steps, outcomes, deadline, limit,
+                     state_dir)
+    for call in calls.values():
+        call.steps = {i: s for i, s in call.steps.items() if i not in outcomes}
+
+    def visit(call: _Call) -> collect.MachineFacts | None:
+        lock = state_dir / "locks" / f"{call.machine.name}.lock"
+        with locks.held(lock, wait=deadline) as got:
+            if not got:
+                return None
+            return collect.collect(
+                call.machine, call.checks(checks, contents), config.ssh_options,
+                deadline, limit, may_be_empty=[_fix_id(i) for i in call.steps],
+            )
+
+    todo = [c for c in calls.values() if c.steps]
+    with ThreadPoolExecutor(max(len(todo), 1)) as pool:
+        visits = dict(zip((c.machine.name for c in todo), pool.map(visit, todo)))
+
+    try:
+        with locks.held(state_dir / results.LOCK):
+            path = state_dir / results.FILE
+            new = _record(results.load(path), config, checks, calls, visits, started)
+            for name, call in calls.items():
+                for i in call.steps:
+                    outcomes[i] = _outcome(i, chosen[i], call, visits.get(name), new,
+                                           deadline)
+            _mark(new, config, checks, [outcomes[i] for i in sorted(outcomes)])
+            results.save(new, path)
+    except BaseException as e:
+        why = f"its outcome could not be recorded: {type(e).__name__}: {e}"
+        for i in steps:
+            outcomes.setdefault(i, Outcome(*chosen[i], False, why))
+        raise
+    finally:
+        _log(state_dir, [outcomes[i] for i in sorted(outcomes)], requested_from)
+    return [outcomes[i] for i in range(len(chosen))]
+
+
+@dataclass
+class _Call:
+    """One machine's fix call: its steps by their place in the chosen list."""
+
+    machine: Machine
+    steps: dict[int, Step] = field(default_factory=dict)
+
+    def rechecks(self, checks: Sequence[Check]) -> list[Check]:
+        """The checks to run again, in the config's order."""
+        ids = {s.recheck for s in self.steps.values()}
+        return [c for c in checks if c.id in ids]
+
+    def checks(self, checks: Sequence[Check], contents: Mapping[int, str]) -> list[Check]:
+        """The fixes, framed as checks, then the re-checks."""
+        fixes = [
+            Check(
+                _fix_id(i), s.code,
+                variables={**s.variables,
+                           **({"FD_CONTENT": contents[i]} if s.read else {})},
+                machines=(self.machine.name,),
+            )
+            for i, s in self.steps.items()
+        ]
+        return fixes + self.rechecks(checks)
+
+
+def _fix_id(i: int) -> str:
+    # Check ids hold no such prefix, so a fix's frame is never taken for a check's.
+    return f"fix:{i}"
+
+
+def _read(
+    config: Config,
+    machines: Mapping[str, Machine],
+    chosen: Sequence[tuple[Finding, Fix]],
+    steps: Mapping[int, Step],
+    outcomes: dict[int, Outcome],
+    deadline: float,
+    limit: int,
+    state_dir: Path,
+) -> dict[int, str]:
+    """Read the files steps need, one call per source machine.
+
+    Returns step index to the file's bytes, base64. A file that cannot be
+    read, or that changed since the check, fails its fix here.
+    """
+    sources: dict[str, dict[int, Read]] = {}
+    for i, s in steps.items():
+        if s.read is not None:
+            sources.setdefault(s.read.machine, {})[i] = s.read
+    contents: dict[int, str] = {}
+
+    def visit(name: str):
+        reads = sources[name]
+        lock = state_dir / "locks" / f"{name}.lock"
+        with locks.held(lock, wait=deadline) as got:
+            if not got:
+                return None
+            return collect.collect(
+                machines[name],
+                [Check(f"read:{i}", r.code, r.variables, machines=(name,))
+                 for i, r in reads.items()],
+                config.ssh_options, deadline, limit,
+            )
+
+    with ThreadPoolExecutor(max(len(sources), 1)) as pool:
+        got = dict(zip(sources, pool.map(visit, sources)))
+    for name, facts in got.items():
+        for i, r in sources[name].items():
+            try:
+                contents[i] = _content(facts, i, r, deadline)
+            except Refused as e:
+                outcomes[i] = Outcome(*chosen[i], False, f"cannot copy it from {name}: {e}")
+    return contents
+
+
+def _content(facts: collect.MachineFacts | None, i: int, r: Read, deadline: float) -> str:
+    if facts is None:
+        raise Refused(f"busy: another run or fix held it past the {deadline:g}s deadline")
+    if facts.unreachable is not None:
+        raise Refused(f"unreachable: {facts.unreachable}")
+    rid = f"read:{i}"
+    if rid in facts.unknown:
+        raise Refused(facts.unknown[rid])
+    try:
+        [line] = facts.facts[rid]
+        kind, data = fields(line)
+        if kind != "content":
+            raise ValueError(kind)
+        raw = base64.b64decode(data, validate=True)
+    except ValueError:
+        raise Refused("it did not read back as a file") from None
+    if len(raw) > COPY_MAX or "sha256:" + hashlib.sha256(raw).hexdigest() != r.sha256:
+        raise Refused("it has changed since the check; check again first")
+    return data
+
+
+def _record(
+    old: results.Results,
+    config: Config,
+    checks: Sequence[Check],
+    calls: Mapping[str, _Call],
+    visits: Mapping[str, collect.MachineFacts | None],
+    started: datetime.datetime,
+) -> results.Results:
+    """The results after the fix calls, as a run of those machines records them.
+
+    A machine reached keeps the facts of the checks not run again. A busy
+    machine is left as it was: its fixes did not run.
+    """
+    seen: dict[str, collect.MachineFacts] = {}
+    for name, facts in visits.items():
+        if facts is None:
+            continue
+        if facts.unreachable is not None:
+            seen[name] = facts
+            continue
+        again = {c.id for c in calls[name].rechecks(checks)}
+        before = old.machines.get(name)
+        kept = {} if before is None else before.facts
+        unknown = {} if before is None else before.unknown
+        seen[name] = collect.MachineFacts(
+            facts.machine, facts.checked_at,
+            facts={**{c: v for c, v in kept.items() if c not in again},
+                   **{c: v for c, v in facts.facts.items() if c in again}},
+            unknown={**{c: v for c, v in unknown.items() if c not in again},
+                     **{c: v for c, v in facts.unknown.items() if c in again}},
+        )
+    return run.record(old, config.machines, checks, seen, busy="", full=False,
+                      now=started, leaves=config.leaves)
+
+
+def _outcome(
+    i: int,
+    chosen: tuple[Finding, Fix],
+    call: _Call,
+    facts: collect.MachineFacts | None,
+    new: results.Results,
+    deadline: float,
+) -> Outcome:
+    """Fixed only when the fix exited 0 and a complete re-check lacks the finding.
+
+    new is the results as recorded after the call. Where a run recorded its
+    machine since, that run's call came after this one, so it judges the
+    fix too.
+    """
+    def failed(why: str) -> Outcome:
+        return Outcome(*chosen, False, why)
+
+    finding = chosen[0]
+    if facts is None:
+        return failed(f"busy: another run or fix held {call.machine.name} past the "
+                      f"{deadline:g}s deadline; nothing was run")
+    if facts.unreachable is not None:
+        return failed(f"unreachable: {facts.unreachable}")
+    if _fix_id(i) in facts.unknown:
+        return failed(facts.unknown[_fix_id(i)])
+    recheck = call.steps[i].recheck
+    r = new.machines.get(call.machine.name)
+    why = facts.unknown.get(recheck) or (r.unknown.get(recheck) if r else None)
+    if why is None and (r is None or recheck not in r.facts):
+        why = "it did not run"
+    if why is not None:
+        return failed(f"the re-check is unknown: {why}")
+    if any(f.id == finding.id for f in new.findings):
+        return failed("the re-check still finds it")
+    return Outcome(*chosen, True)
+
+
+def _mark(new: results.Results, config: Config, checks: Sequence[Check],
+          outcomes: Sequence[Outcome]) -> None:
+    """Mark each attempted finding fixed or failed, and judge the machines again."""
+    where = {f.id: n for n, f in enumerate(new.findings)}
+    for o in outcomes:
+        state = "fixed" if o.fixed else "failed"
+        n = where.get(o.finding.id)
+        if n is None:
+            where[o.finding.id] = len(new.findings)
+            new.findings.append(dataclasses.replace(o.finding, state=state))
+        else:
+            new.findings[n] = dataclasses.replace(new.findings[n], state=state)
+    for machine in config.machines:
+        r = new.machines.get(machine.name)
+        if r is not None and r.state != "unreachable" and r.error is None:
+            r.state = results.machine_state(
+                machine.name, [c.id for c in checks if c.applies_to(machine)],
+                r.facts, r.unknown, new.findings,
+            )
+
+
+def _log(state_dir: Path, outcomes: Sequence[Outcome], requested_from: str) -> None:
+    """One line per attempt: time, machine, fix kind, subject, from where, outcome.
+
+    Fields are separated by tabs. Text from a checked machine has its
+    control characters written \\xNN, so each attempt stays on its line.
+    """
+    if not outcomes:
+        return
+    now = results.stamp(datetime.datetime.now(datetime.timezone.utc))
+    lines = []
+    for o in outcomes:
+        outcome = "fixed" if o.fixed else f"failed: {o.reason}"
+        lines.append("\t".join(shown(x) for x in (
+            now, o.finding.machine, o.fix.kind, o.finding.subject, requested_from, outcome,
+        )) + "\n")
+    state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(state_dir / LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC,
+                 0o600)
+    try:
+        os.write(fd, "".join(lines).encode())
+    finally:
+        os.close(fd)
