@@ -397,7 +397,9 @@ run = "pacman -Q neovim | cut -d' ' -f2"
 compare = true
 ```
 
-Empty output, a non-zero exit or a timeout is unknown.
+The whole output is the value, and the check's name is the subject:
+`user.neovim version:desktop:neovim version`. Empty output, a non-zero exit
+or a timeout is unknown.
 
 Either form may set `machines = [...]` to run only on those machines. By
 default a user check runs on every machine in the list.
@@ -405,7 +407,12 @@ default a user check runs on every machine in the list.
 **Report form:** it judges on the machine itself and prints either `ok` or one
 line per finding, `finding<TAB><subject><TAB><message>`. Printing nothing is
 unknown, not clean (rule 1), which is why a clean result must say `ok`.
-It may carry a fix:
+Any other output, a blank line included, makes the check unknown on that
+machine, with none of its findings: output that does not read right says
+nothing for sure. Lines sharing a subject are one finding, and a subject with
+a control character is unknown, since the fix gets it as written.
+
+Either form may carry a fix, offered on each finding on one machine:
 
 ```toml
 [[check]]
@@ -415,15 +422,16 @@ found=0
 for d in ~/Projects/*/build-tmp; do
   [ -d "$d" ] && { printf 'finding\t%s\tleftover build dir\n' "$d"; found=1; }
 done
-[ "$found" = 0 ] && echo ok
+[ "$found" = 1 ] || echo ok   # exits 0 either way: non-zero is unknown
 '''
 fix = 'rm -rf -- "$FD_SUBJECT"'
 fix_class = "destructive"   # normal | destructive | needs_key
 ```
 
 The fix runs on the same machine with the finding's subject in `$FD_SUBJECT`.
-A user check's fix kind is `user.<name>`. `fix_class` is required with `fix`,
-so a fix is never classed by default.
+A user check's id, the check part of its findings' ids, and its fix kind
+are all `user.<name>`. `fix_class` is required with `fix`, so a fix is never
+classed by default.
 
 ## Findings
 

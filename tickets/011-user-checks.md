@@ -30,8 +30,8 @@ report form, under the same "unknown" rules as built-in checks.
 
 ## Done when
 
-- [ ] Compare: same everywhere is clean; one differs is a finding; empty
+- [x] Compare: same everywhere is clean; one differs is a finding; empty
       output and non-zero exit are unknown.
-- [ ] Report: `ok` is clean; finding lines become findings with their
+- [x] Report: `ok` is clean; finding lines become findings with their
       subjects; nothing is unknown; a malformed line is unknown.
-- [ ] A bad `fix_class` is a config error.
+- [x] A bad `fix_class` is a config error.
