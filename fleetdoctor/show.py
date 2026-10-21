@@ -22,7 +22,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from fleetdoctor import results
+from fleetdoctor import approve, results
 from fleetdoctor.checks import Check
 from fleetdoctor.config import Config
 from fleetdoctor.findings import ACROSS, DRIFT, Finding, Fix, leave
@@ -61,7 +61,8 @@ class Report:
     last_full_run: datetime.datetime | None
     machines: list[MachineRow]
     findings: list[Finding]
-    approved: set[tuple[str, str]]  # (finding id, fix kind) an approval covers
+    # (finding id, fix kind) of the fix that would run without asking (approve.py)
+    approved: set[tuple[str, str]]
 
     @property
     def exit_code(self) -> int:
@@ -103,8 +104,8 @@ def report(
                 r.facts, unknown, findings)
         rows.append(MachineRow(machine.name, state, r.last_checked, r.error, unknown))
 
-    approved = {(f.id, fix.kind) for f in findings for fix in f.fixes
-                if _approved(config, f, fix)}
+    approved = {(f.id, fix.kind) for f in findings
+                if (fix := approve.chosen(config, f)) is not None}
     return Report(
         generated_at=now,
         stale=stored.stale(config.stale_after, now),
@@ -113,18 +114,6 @@ def report(
         findings=findings,
         approved=approved,
     )
-
-
-def _approved(config: Config, finding: Finding, fix: Fix) -> bool:
-    """An approval covers the fix's kind on the finding's machine.
-
-    Only normal fixes can be approved: destructive ones always ask, and
-    needs-key ones always wait for the user.
-    """
-    if fix.fix_class != "normal":
-        return False
-    return any(a.fix == fix.kind and finding.machine in a.machines
-               for a in config.approvals)
 
 
 def to_json(rep: Report) -> str:

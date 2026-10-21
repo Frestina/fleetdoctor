@@ -167,6 +167,14 @@ class ShapeTest(ConfigTest):
     def test_main_command_in_a_main_config(self):
         self.assertError('main_command = "~/x"\n' + MACHINES, "main_command:")
 
+    def test_unattended_only_in_auto_mode(self):
+        for mode in ("", 'mode = "manual"\n'):
+            with self.subTest(mode=mode):
+                self.assertError(mode + "unattended = true\n" + MACHINES,
+                                 'unattended: only goes with mode = "auto"')
+        self.assertFalse(self.load('mode = "manual"\nunattended = false\n' + MACHINES)
+                         .unattended)
+
     def test_toml_syntax_error(self):
         self.assertError("[machines\n", str(self.path))
 

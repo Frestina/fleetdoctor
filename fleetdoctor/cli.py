@@ -11,8 +11,8 @@ import subprocess
 import sys
 from collections.abc import Sequence
 
-from fleetdoctor import (__version__, checks, config, diff, findings, fix, key, results,
-                         run, show)
+from fleetdoctor import (__version__, approve, checks, config, diff, findings, fix, key,
+                         results, run, show)
 from fleetdoctor.show import EXIT_ERROR
 
 
@@ -42,6 +42,9 @@ def build_parser() -> argparse.ArgumentParser:
                        help="machine-readable output")
     check.add_argument("--all", action="store_true", default=argparse.SUPPRESS,
                        help="show findings left on purpose too")
+    check.add_argument("--scheduled", action="store_true",
+                       help="the hourly run: checks every machine, and applies "
+                       "approved fixes only with unattended = true")
 
     fix = commands.add_parser(
         "fix", help="fix findings, asking before each",
@@ -50,9 +53,15 @@ def build_parser() -> argparse.ArgumentParser:
         "terminal to ask on. A needs-key fix runs in front of you, with your own "
         "ssh, in this terminal or a new window. "
         "Exit codes: 0 every fix said yes to is fixed, 1 one failed, 2 error.")
-    fix.add_argument("findings", nargs="+", metavar="finding-id")
+    fix.add_argument("findings", nargs="*", metavar="finding-id")
     fix.add_argument("--use", metavar="KIND",
                      help="the fix to offer, where a finding has more than one")
+    fix.add_argument("--approve", action="store_true",
+                     help="also approve the kind of each fix said yes to, on its "
+                     "finding's machine, so auto mode applies it without asking")
+    fix.add_argument("--approved", action="store_true",
+                     help="apply every open finding's approved fix, without asking, "
+                     "in place of naming findings")
 
     diff_ = commands.add_parser(
         "diff", help="fetch and show what a finding's fix would change")
@@ -107,14 +116,68 @@ def _show(args) -> int:
         unknown = [n for n in args.machines if n not in cfg.machine_names]
         if unknown:
             raise _Error(f"not in [machines]: {', '.join(unknown)}")
+        if args.scheduled and args.machines:
+            raise _Error("check --scheduled checks every machine; it takes no "
+                         "machine names")
         stored = run.run(cfg.machines, wanted, args.machines or None,
                          ssh_options=cfg.ssh_options, leaves=cfg.leaves)
+        # Auto mode applies approved fixes after a run the user started, and
+        # after the hourly run only with unattended = true (which needs auto).
+        if cfg.mode == "auto" and (cfg.unattended or not args.scheduled):
+            stored = _auto(cfg, wanted, stored, args.machines or cfg.machine_names,
+                           sys.stderr if args.json else sys.stdout)
     else:
         stored = results.load(results.state_dir() / results.FILE)
     now = datetime.datetime.now(datetime.timezone.utc)
     rep = show.report(cfg, stored, wanted, now)
     sys.stdout.write(show.to_json(rep) if args.json else show.to_text(rep, args.all))
     return rep.exit_code
+
+
+def _auto(cfg: config.Config, wanted, stored: results.Results, names: Sequence[str],
+          out) -> results.Results:
+    """Apply the approved fixes on the machines this run judged; the results after.
+
+    A machine this run did not reach (unreachable, busy) keeps its findings
+    as they were, unfixed. Fixes too large to send are a warning: the
+    results still show their findings open.
+    """
+    reached = [n for n in names if (r := stored.machines.get(n)) is not None
+               and r.state != "unreachable" and r.error is None]
+    now = datetime.datetime.now(datetime.timezone.utc)
+    current = show.report(cfg, stored, wanted, now).findings
+    try:
+        outcomes = _apply_approved(cfg, wanted, current, reached, out)
+    except fix.FixError as e:
+        print(f"fleetdoctor: approved fixes not applied: {e}", file=sys.stderr)
+        return stored
+    if not outcomes:
+        return stored
+    print(file=out)
+    return results.load(results.state_dir() / results.FILE)
+
+
+def _apply_approved(cfg: config.Config, wanted, current: Sequence[findings.Finding],
+                    machines: Sequence[str] | None, out) -> list[fix.Outcome]:
+    """Carry out the approved fix of each open finding, on those machines or
+    all, without asking; warn about each approval ignored. The outcomes."""
+    todo = approve.pending(cfg, current, machines)
+    for warning in todo.warnings:
+        print(f"fleetdoctor: warning: {show.plain(warning)}", file=sys.stderr)
+    if not todo.fixes:
+        return []
+    outcomes = fix.apply(cfg, wanted, todo.fixes)
+    for o in outcomes:
+        _said(o, out)
+    return outcomes
+
+
+def _said(o: fix.Outcome, out=None) -> None:
+    """Print one fix's outcome: fixed, or failed and why."""
+    if o.fixed:
+        print(f"fixed {show.plain(o.finding.id)}", file=out)
+    else:
+        print(f"failed {show.plain(o.finding.id)}: {show.plain(o.reason or '')}", file=out)
 
 
 def _leave(args) -> int:
@@ -174,8 +237,17 @@ def _fix(args) -> int:
     offer the --use kind when one is given, or nothing runs. A destructive
     fix needs a terminal to ask on, and its diff is fetched and shown before
     it is asked about. The answers all come first, so each machine's fixes
-    go in one call.
+    go in one call. With --approve, the kind of each fix said yes to is
+    approved on its finding's machine before any fix runs. With --approved,
+    every open finding's approved fix runs, without asking.
     """
+    if args.approved:
+        if args.findings or args.use is not None or args.approve:
+            raise _Error("fix --approved takes no finding ids, --use or --approve: "
+                         "it applies what the approvals in the config cover")
+        return _fix_approved()
+    if not args.findings:
+        raise _Error("fix needs finding ids, or --approved")
     cfg = _main_config()
     wanted = checks.for_config(cfg)
     offered: list[tuple[findings.Finding, tuple[findings.Fix, ...]]] = []
@@ -213,18 +285,53 @@ def _fix(args) -> int:
     if not said_yes:
         print("nothing fixed")
         return 0
+    if args.approve:
+        _approve(cfg, said_yes)
     outcomes = fix.apply(cfg, wanted, said_yes,
                          diffs={i: d.guard for i, d in shown.items()}, in_front=key.run)
     for o in outcomes:
-        if o.fixed:
-            print(f"fixed {show.plain(o.finding.id)}")
-        else:
-            print(f"failed {show.plain(o.finding.id)}: {show.plain(o.reason or '')}")
+        _said(o)
         d = shown.get(o.finding.id)
         report = d.after.get(o.fix.kind) if d is not None else None
         change = report(o.said) if report is not None else None
         if change is not None:
             print("\n".join(f"  {line}" for line in change.split("\n")))
+    return 0 if all(o.fixed for o in outcomes) else show.EXIT_ATTENTION
+
+
+def _approve(cfg: config.Config,
+             said_yes: Sequence[tuple[findings.Finding, findings.Fix]]) -> None:
+    """Approve each kind said yes to on its finding's machine only.
+
+    An approval of a fix that is not normal would be ignored, so none is
+    written; nor is one already there.
+    """
+    seen = set()
+    for finding, x in said_yes:
+        kind, machine = show.plain(x.kind), finding.machine
+        if (x.kind, machine, x.fix_class) in seen:
+            continue
+        seen.add((x.kind, machine, x.fix_class))
+        if x.fix_class != "normal":
+            print(f"not approved: {kind} on {machine}: {approve.IGNORED[x.fix_class]}; "
+                  "an approval would be ignored, so none was written")
+        elif approve.covers(cfg, finding, x):
+            print(f"{kind} is approved on {machine} already; nothing written")
+        else:
+            cfg = config.add_approve(config.Approve(x.kind, (machine,)), cfg.path)
+            print(f"approved {kind} on {machine}; the rule is at the end of {cfg.path}")
+
+
+def _fix_approved() -> int:
+    """Apply every open finding's approved fix, without asking."""
+    cfg = _main_config()
+    wanted = checks.for_config(cfg)
+    stored = results.load(results.state_dir() / results.FILE)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    outcomes = _apply_approved(cfg, wanted, show.report(cfg, stored, wanted, now).findings,
+                               None, sys.stdout)
+    if not outcomes:
+        print("nothing fixed: no open finding has an approved fix")
     return 0 if all(o.fixed for o in outcomes) else show.EXIT_ATTENTION
 
 

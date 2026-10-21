@@ -545,13 +545,40 @@ classed by default.
 - **auto:** after a run the user started, fixes of an approved kind on an
   approved machine are applied without asking.
 - **unattended** (separate setting, default off): when on, the hourly run also
-  applies auto-approved fixes. When off, the hourly run only reports.
+  applies auto-approved fixes. When off, the hourly run only reports. It goes
+  only with `mode = "auto"`: in manual mode every fix asks, so a config with
+  `unattended = true` and manual mode is refused rather than doing nothing.
 
 **Approval is per fix kind**, such as "re-link broken stow links", and each
 approval lists the machines it covers. Approving from a finding ("fix this,
 and always fix this kind here") covers only that finding's machine by default;
 the user widens it in the config. Approval per instance was rejected: the user
 would end up approving nearly every finding once.
+
+In detail:
+
+- Only open findings are fixed without asking. A left one is on purpose, and
+  an approval of its kind does not undo that. A failed one waits for the next
+  run to judge its machine again, so a fix that fails is not tried every
+  hour.
+- After a run, auto mode fixes only on the machines that run reached: a
+  machine unreachable or busy keeps its findings as they were. Each outcome
+  is printed (`fixed <id>` or `failed <id>: <reason>`) before the results,
+  on stderr with `--json` so stdout stays the JSON. The fixes are a call of
+  their own per machine after the check's, as `fleetdoctor fix` makes. Fixes
+  too large to send are a warning, and the results show them still open.
+- An approval that covers a destructive or needs-key fix is ignored as if it
+  were not there, with a warning on stderr naming the finding, each time
+  approved fixes are applied. When the finding offers a normal fix that an
+  approval covers after it, that one runs.
+- `fix --approve` writes an `[[approve]]` table (the same append rules as
+  "leave it") for each kind said yes to, on its finding's machine, once the
+  answers are in and before any fix runs, so a config that cannot take it
+  stops the command with nothing run. It writes nothing for a kind already
+  approved there, and nothing for a fix that is not normal, saying why: such
+  an approval would be ignored.
+- `check --scheduled` always checks every machine, and takes no machine
+  names.
 
 ### Carrying out a fix
 
@@ -686,7 +713,7 @@ Fleet doctor refuses to run if the file is writable by anyone but its owner.
 
 ```toml
 mode = "manual"            # manual | auto
-unattended = false         # hourly run applies auto-approved fixes
+unattended = false         # hourly run applies auto-approved fixes (mode = "auto" only)
 notify = "auto"            # auto | badge | notification | both
 stale_after = "2h"
 ssh_options = ""
@@ -801,7 +828,7 @@ Omarchy or `gum`.
 | `fleetdoctor [--all]` | Show the latest results: machines, open findings, unknowns. `--all` also shows findings left on purpose. |
 | `fleetdoctor check [machine...]` | Run now, for all or some machines. |
 | `fleetdoctor fix <finding-id>... [--use KIND] [--approve]` | Fix those findings, asking as the mode and class require. `--use` picks which of a finding's fixes runs (see Carrying out a fix). `--approve` also records an approval for the fix kind used, on that machine. Exits 0 when every fix it ran is fixed (or it ran none), 1 when one failed, 2 on an error. |
-| `fleetdoctor fix --approved` | Apply every open finding covered by an approval. |
+| `fleetdoctor fix --approved` | Apply every open finding covered by an approval, without asking (see Permission modes). Exits as `fix` does. |
 | `fleetdoctor leave <finding-id> [--always] [--note TEXT]` | Write a "leave it" rule. |
 | `fleetdoctor diff <finding-id>` | Fetch and show what a fix would change. |
 | `fleetdoctor news [--mark-shown]` | Findings and unknowns not yet shown to the user. |
@@ -868,8 +895,9 @@ only grows in backwards-compatible ways within one version:
 - Every machine in the config is listed. One with no result yet reads
   `unknown`, with `error` "not checked yet".
 - `approved` is true when an approval covers the fix's kind on the finding's
-  machine and the fix is normal. Destructive and needs-key fixes are never
-  approved (see Classes).
+  machine and the fix is normal, for the first such fix only: the one a fix
+  applied without asking would run (see Carrying out a fix). Destructive and
+  needs-key fixes are never approved (see Classes).
 - `alternatives` lists other fixes for the same finding, shaped like `fix`,
   such as `stow.adopt` beside `stow.replace`. `fix` is the one proposed
   first. It is empty when there is no other fix.

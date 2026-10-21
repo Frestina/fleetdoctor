@@ -42,8 +42,8 @@ that no setting can override.
 
 ## Done when
 
-- [ ] Defaults: a scheduled run changes nothing on any machine. (Scenario 9.)
-- [ ] Auto with unattended on: a destructive fix still asks, a needs-key fix
+- [x] Defaults: a scheduled run changes nothing on any machine. (Scenario 9.)
+- [x] Auto with unattended on: a destructive fix still asks, a needs-key fix
       still waits. (Scenario 10.)
-- [ ] `--approve` records the kind for that one machine only.
-- [ ] Approved kinds on unapproved machines still ask.
+- [x] `--approve` records the kind for that one machine only.
+- [x] Approved kinds on unapproved machines still ask.

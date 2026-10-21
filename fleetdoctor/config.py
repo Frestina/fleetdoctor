@@ -3,8 +3,9 @@
 The only module that reads the config file. Everything else gets a Config with
 every default filled in, so no other code reads TOML or guesses a default.
 
-Fleet doctor writes to the config only by appending a [[leave]] table
-(add_leave), so every byte the user wrote stays as it was.
+Fleet doctor writes to the config only by appending a [[leave]] or an
+[[approve]] table (add_leave, add_approve), so every byte the user wrote
+stays as it was.
 
 Paths stay as written (~/...): they are expanded on the machine they apply to.
 """
@@ -215,21 +216,32 @@ def _loads(text: bytes, path: Path) -> Config:
 
 
 def add_leave(rule: Leave, path: Path | str | None = None) -> Config:
-    """Append rule to the config as a [[leave]] table; return the config after.
+    """Append rule to the config as a [[leave]] table; return the config after."""
+    return _append(_leave_table(rule), lambda cfg: cfg.leaves[-1:] == (rule,),
+                   "leave it rules", path)
+
+
+def add_approve(rule: Approve, path: Path | str | None = None) -> Config:
+    """Append rule to the config as an [[approve]] table; return the config after."""
+    return _append(_approve_table(rule), lambda cfg: cfg.approvals[-1:] == (rule,),
+                   "approvals", path)
+
+
+def _append(added: bytes, reads_back, what: str, path: Path | str | None) -> Config:
+    """Append a table to the config; return the config after.
 
     Every byte already in the file stays as it was: the table only goes after
     them. The file is locked (flock on the file itself) while it is read,
     written and loaded again. When the file does not load after the write,
-    or does not end with the rule, what was appended is cut off again and
-    ConfigError says why.
+    or reads_back(config) says it does not end with the rule, what was
+    appended is cut off again and ConfigError says why.
     """
     path = config_path() if path is None else Path(path)
-    added = _leave_table(rule)
     with _locked(path) as fd:
         before = _read(fd)
         cfg = _loads(before, path)
         if cfg.is_viewer:
-            raise ConfigError(f"{path} is a viewer's config; leave it rules belong in "
+            raise ConfigError(f"{path} is a viewer's config; {what} belong in "
                               "the main machine's")
         sep = b"" if not before or before.endswith(b"\n\n") else (
             b"\n" if before.endswith(b"\n") else b"\n\n")
@@ -239,7 +251,7 @@ def add_leave(rule: Leave, path: Path | str | None = None) -> Config:
         after = _read(fd)
         try:
             cfg = _loads(after, path)
-            if not cfg.leaves or cfg.leaves[-1] != rule:
+            if not reads_back(cfg):
                 raise ConfigError(f"{path}: the rule written does not read back as written")
         except ConfigError as e:
             if after == before + text:  # cut off only what this wrote
@@ -260,6 +272,12 @@ def _leave_table(rule: Leave) -> bytes:
     if rule.added is not None:
         lines.append(f"added = {rule.added.isoformat()}")
     return ("\n".join(lines) + "\n").encode()
+
+
+def _approve_table(rule: Approve) -> bytes:
+    machines = ", ".join(_quoted(m, "machine") for m in rule.machines)
+    return (f"[[approve]]\nfix = {_quoted(rule.fix, 'fix')}\n"
+            f"machines = [{machines}]\n").encode()
 
 
 def _quoted(text: str, what: str) -> str:
@@ -381,10 +399,18 @@ def _main(data: dict, path: Path) -> Config:
     tools = tuple(_tool(t, w, names) for t, w in _tables(data, "tool"))
     _unique(tools, "tool", "name")
 
+    mode = _choice(_take(data, "", "mode", str, "manual"), "mode", MODES)
+    unattended = _take(data, "", "unattended", bool, False)
+    if unattended and mode != "auto":
+        raise ConfigError(
+            'unattended: only goes with mode = "auto"; in manual mode every fix '
+            "asks, so the hourly run would still apply nothing"
+        )
+
     return Config(
         path=path,
-        mode=_choice(_take(data, "", "mode", str, "manual"), "mode", MODES),
-        unattended=_take(data, "", "unattended", bool, False),
+        mode=mode,
+        unattended=unattended,
         notify=_choice(_take(data, "", "notify", str, "auto"), "notify", NOTIFY),
         stale_after=_duration(_take(data, "", "stale_after", str, "2h"), "stale_after"),
         ssh_options=_ssh_options(_take(data, "", "ssh_options", str, ""), "ssh_options"),
