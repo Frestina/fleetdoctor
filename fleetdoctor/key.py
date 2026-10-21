@@ -163,12 +163,16 @@ def _in_window(argv: list[str], then: str | None, status: Path) -> list[int | st
 
 
 def _error(path: Path, rc: int) -> str:
-    """The first line of the error written to path, or the exit code."""
+    """The first line of the error written to path, or the exit code.
+
+    git's "From <url>" line, before a ref it could not update, says nothing.
+    """
     try:
         text = path.read_text(errors="replace")
     except OSError:
         text = ""
-    line = next((x.strip() for x in text.splitlines() if x.strip()), "")
+    line = next((x.strip() for x in text.splitlines()
+                 if x.strip() and not x.startswith("From ")), "")
     return shown(line[:_ERROR_KEEP]) if line else f"it exited {rc}"
 
 

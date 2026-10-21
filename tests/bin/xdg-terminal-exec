@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# A stand-in terminal for tests. tests/fleet.py puts it first on the PATH and
+# names it in $TERMINAL, so a test that reaches key.py's new window without
+# a fake terminal of its own fails loudly here, and never opens a real
+# window, which could run its command outside the fixture home.
+echo "a test reached a real terminal window: put a fake terminal first on the PATH" >&2
+exit 1

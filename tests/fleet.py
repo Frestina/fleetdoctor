@@ -2,7 +2,9 @@
 
 FakeFleet gives every machine a throwaway fixture home and puts tests/bin/ssh
 first on the PATH. That fake ssh records each call and runs the remote command
-here, with HOME set to the machine's fixture home. The local machine runs with
+here, with HOME set to the machine's fixture home. tests/bin/xdg-terminal-exec,
+also $TERMINAL, stands in for a terminal window: it runs nothing and fails,
+so no test opens a real window unless it puts a fake terminal first. The local machine runs with
 HOME set to its own fixture home in the same way, and no machine sees the
 XDG_*_HOME variables of the person running the tests, which point into
 their real home. A machine whose home is removed with unreachable() answers
@@ -37,6 +39,7 @@ class FakeFleet:
         env = {
             "PATH": f"{BIN}{os.pathsep}{os.environ.get('PATH', '')}",
             "FD_FAKE_FLEET": str(self.root),
+            "TERMINAL": str(BIN / "xdg-terminal-exec"),
         }
         if local is not None:
             env["HOME"] = str(self.home(local))

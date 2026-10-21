@@ -44,6 +44,7 @@ another machine would look like a failure.
   reason, so the user knows the push itself may have worked.
 - The backlog line "A push from a machine whose commits the main machine's
   clone lacks" goes.
+- Review follow-ups: no test can open a real terminal window.
 
 ## Not in this ticket
 
@@ -60,3 +61,6 @@ another machine would look like a failure.
 - [x] A fetch that fails gives `failed` with the fetch's error in the
       reason, and is logged.
 - [x] A push from the main machine itself makes no extra fetch.
+- [x] No test can open a real terminal window: inside the fake fleet,
+      `xdg-terminal-exec` and `$TERMINAL` are a stand-in that runs nothing
+      and fails loudly, unless a test puts its own fake terminal first.

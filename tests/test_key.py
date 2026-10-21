@@ -20,12 +20,14 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from fleetdoctor import config, fix, key, locks
 from fleetdoctor.checks import for_config
 from fleetdoctor.config import Machine
 from fleetdoctor.fix import Step
+from tests.fleet import BIN
 from tests.test_destructive import Terminal
 from tests.test_repo import GIT_ENV, git
 from tests.test_show import CommandTest
@@ -530,6 +532,32 @@ fix_class = "needs_key"
         self.assertTrue(self.fleet.path("bench", "token").exists())
 
 
+class NoRealWindowTest(KeyTest):
+    """Inside the fake fleet, a new window is the stand-in, which runs nothing."""
+
+    def test_the_terminal_is_the_stand_in(self):
+        stand_in = str(BIN / "xdg-terminal-exec")
+        self.assertEqual(key.terminal(), [stand_in])
+        self.assertEqual(os.environ["TERMINAL"], stand_in)
+
+    def test_a_fix_that_reaches_a_window_runs_nothing(self):
+        self.over_ssh("bench")
+        self.commit("bench")
+        self.main("check")
+        [finding] = [f for f in self.stored().findings
+                     if f.id == "repo:bench:~/dotfiles"]
+        before = git(self.remote, "rev-parse", "main")
+        with mock.patch("sys.stdin", io.StringIO("")), screen() as shown:
+            [o] = fix.apply(config.load(self.config), self.checks,
+                            [(finding, finding.fix)], in_front=key.run,
+                            state_dir=self.state)
+        self.assertIn("a test reached a real terminal window", shown[0])
+        self.assertFalse(o.fixed)
+        self.assertEqual(o.reason, "the terminal window closed before it finished "
+                         "(xdg-terminal-exec exited 1)")
+        self.assertEqual(git(self.remote, "rev-parse", "main"), before)
+
+
 class CommandLineTest(unittest.TestCase):
     """The command line: quoting, and nothing of Fleet doctor's own for ssh."""
 
@@ -567,6 +595,15 @@ class CommandLineTest(unittest.TestCase):
             done = subprocess.run(argv, cwd=tmp, capture_output=True, text=True)
             self.assertEqual(done.stdout, f"{self.SUBJECT}\na b\n")
             self.assertEqual(os.listdir(tmp), [])
+
+    def test_the_error_skips_gits_from_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            err = Path(tmp) / "error"
+            err.write_text("From forge.example:dotfiles\n"
+                           " ! [rejected]        main -> origin/main  (would clobber)\n")
+            self.assertEqual(key._error(err, 1),
+                             "! [rejected]        main -> origin/main  (would clobber)")
+            self.assertEqual(key._error(Path(tmp) / "none", 128), "it exited 128")
 
     def test_too_large(self):
         step = Step("true", {"FD_SUBJECT": "x" * 95_000}, recheck="x")
