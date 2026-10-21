@@ -558,9 +558,10 @@ would end up approving nearly every finding once.
 In detail:
 
 - Only open findings are fixed without asking. A left one is on purpose, and
-  an approval of its kind does not undo that. A failed one waits for the next
-  run to judge its machine again, so a fix that fails is not tried every
-  hour.
+  an approval of its kind does not undo that. A failed one is not tried
+  again until a run judges its machine again; that run makes it open, so
+  auto mode tries it once more. A fix that keeps failing is tried, and
+  logged, once per run: hourly, with unattended on.
 - After a run, auto mode fixes only on the machines that run reached: a
   machine unreachable or busy keeps its findings as they were. Each outcome
   is printed (`fixed <id>` or `failed <id>: <reason>`) before the results,

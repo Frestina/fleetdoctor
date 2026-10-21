@@ -199,6 +199,47 @@ class AutoTest(StaleLinksTest):
         self.assertEqual(len(self.log()), 3)
 
 
+class RetryTest(CommandTest):
+    """A fix that keeps failing is tried, and logged, once per run."""
+
+    names = ("anvil", "bench")
+    TEXT = """\
+mode = "auto"
+unattended = true
+
+[machines]
+anvil = { local = true }
+bench = {}
+
+[[check]]
+name = "x"
+run = "printf 'finding\\\\ts\\\\tbad\\\\n'"
+machines = ["bench"]
+fix = "exit 1"
+fix_class = "normal"
+""" + approval("bench", kind="user.x")
+
+    def setUp(self):
+        super().setUp()
+        self.config = self.write_config(text=self.TEXT)
+        self.checks[:] = for_config(config.load(self.config))
+
+    def test_each_scheduled_run_tries_it_once(self):
+        log = self.state / "log"
+        for n in (1, 2, 3):
+            with self.subTest(run=n), mock.patch("sys.stdin", NoOneThere()):
+                code, out, _ = self.main("check", "--scheduled")
+                self.assertEqual(code, 1)
+                self.assertIn("failed user.x:bench:s: exit 1\n", out)
+                _, data = self.json()
+                self.assertEqual([f["state"] for f in data["findings"]], ["failed"])
+                # The check's call and the fix's, each run.
+                self.assertEqual(len(self.fleet.calls("bench")), 2 * n)
+                lines = [line.split("\t") for line in log.read_text().splitlines()]
+                self.assertEqual([line[1:] for line in lines],
+                                 [["bench", "user.x", "s", "anvil", "failed: exit 1"]] * n)
+
+
 class FixApprovedTest(StaleLinksTest):
     config_text = STOW + approval("bench")
 

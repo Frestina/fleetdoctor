@@ -39,6 +39,8 @@ that no setting can override.
 - Only open findings are fixed without asking: a `left` one (012) is on
   purpose, and an approval for its kind does not undo that.
 - `approved` in `--json`.
+- Review follow-ups: a fix that keeps failing is tried once per run, as the
+  spec now says, and a test holds it.
 
 ## Done when
 
@@ -47,3 +49,6 @@ that no setting can override.
       still waits. (Scenario 10.)
 - [x] `--approve` records the kind for that one machine only.
 - [x] Approved kinds on unapproved machines still ask.
+- [x] An unattended hourly run tries a failing approved fix again on each
+      run: three scheduled runs give three attempts in the log, each
+      `failed`, and one fix call per machine per run on top of the check's.
