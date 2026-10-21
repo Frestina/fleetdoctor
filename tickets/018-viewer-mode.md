@@ -34,6 +34,8 @@ machine, which does the work.
   of running it; the viewer runs it as in 015, then asks the main machine to
   re-check that machine.
 - The fix log records which viewer asked.
+- Review follow-ups: no test reaches a real terminal, ssh or systemd, even
+  with `tests/bin` off the `PATH`.
 
 ## Done when
 
@@ -41,9 +43,15 @@ machine, which does the work.
 - [x] The viewer's `ssh_options` appear in the call to the main machine, and
       `-A` or `ForwardAgent` there is refused as on the main machine.
 - [x] Main unreachable: exit 2, no results shown as current.
-- [x] Main off for three hours: the viewer shows "hasn't run since <time>".
+- [x] Main off: the viewer says it cannot reach it, exit 2. Back after
+      three hours off: the viewer shows "hasn't run since <time>".
       (Scenario 8.)
 - [x] A fix approved from a viewer runs on the main machine, re-checks, and is
       `fixed` only if clean. (Scenario 12.)
 - [x] A needs-key fix from a viewer runs in the viewer's terminal and the main
       machine re-checks.
+- [x] No test reaches the real `xdg-terminal-exec`, `$TERMINAL`, `ssh`,
+      `systemctl` or `loginctl`, even one that takes `tests/bin` off the
+      `PATH`, in the test process or in a `bin/fleetdoctor` it starts: a
+      guard refuses them, and a test shows it for a child run with
+      `tests/bin` off the `PATH`.

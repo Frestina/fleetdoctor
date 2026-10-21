@@ -12,6 +12,12 @@ the XDG_*_HOME variables of the person running the tests, which point into
 their real home. A machine whose home is moved aside with unreachable()
 answers like a machine that is off, until back() puts it back.
 
+A test that needs a fake of its own puts its directory in front of the
+PATH, and never drops tests/bin from it. Should one do so anyway, the guard
+(guard/sitecustomize.py) refuses to start a real terminal, ssh, systemctl or
+loginctl, in the test process and, through PYTHONPATH, in every
+bin/fleetdoctor started inside the fake fleet.
+
     class MyTest(FleetTest):
         def test_something(self):
             self.fleet.write("bench", ".config/x/hosts", "a\\n")
@@ -29,6 +35,7 @@ from unittest import mock
 from fleetdoctor.config import Machine
 
 BIN = Path(__file__).resolve().parent / "bin"
+GUARD = Path(__file__).resolve().parent / "guard"
 
 
 class FakeFleet:
@@ -42,6 +49,8 @@ class FakeFleet:
             "PATH": f"{BIN}{os.pathsep}{os.environ.get('PATH', '')}",
             "FD_FAKE_FLEET": str(self.root),
             "TERMINAL": str(BIN / "xdg-terminal-exec"),
+            "PYTHONPATH": os.pathsep.join(
+                p for p in (str(GUARD), os.environ.get("PYTHONPATH", "")) if p),
         }
         if local is not None:
             env["HOME"] = str(self.home(local))

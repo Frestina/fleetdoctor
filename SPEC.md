@@ -207,8 +207,10 @@ On the main machine:
   removed after a day if it never does.
 
 On a viewer: `~/.config/fleetdoctor/config.toml` holding `main = "<alias>"`,
-and optionally `main_command` (see Command) and `ssh_options` (see The ssh
-call). Nothing else that matters lives there. `$XDG_CONFIG_HOME` and
+and optionally `main_command` (see Command), `ssh_options` (see The ssh
+call) and `machine`, the name in the main machine's list of the viewer
+itself, when it is a checked machine too (see Classes). Nothing else that
+matters lives there. `$XDG_CONFIG_HOME` and
 `$XDG_STATE_HOME` are honoured.
 
 ## Checks
@@ -583,7 +585,10 @@ classed by default.
   push's fetch into the main machine's clone runs through the viewer's ssh
   too, right after the push, and writes its error to a file on the main
   machine for the reason. The command runs between two calls, so the lock
-  is held for the re-check only. With no terminal on the viewer to run it
+  is held for the re-check only. A fix for the viewer's own machine, the
+  one its config names as `machine`, runs on the viewer without ssh, as one
+  for the main machine does there; without `machine`, every fix goes
+  through ssh, the viewer's own machine included. With no terminal on the viewer to run it
   in, `fix` refuses before anything runs, as above.
 
 ### Permission modes
@@ -859,8 +864,9 @@ starting config for the user to read and accept. Proposing changes nothing.
    hourly timer, lingering and, on viewers, the notification timer, each
    separately.
 
-`init` on a viewer only asks which machine is the main one and checks that it
-answers. If it does not, `init` shows the ssh error and lets the user give
+`init` on a viewer asks which machine is the main one and checks that it
+answers, then which machine in the main machine's list this one is, if any
+(`machine`). If it does not, `init` shows the ssh error and lets the user give
 `ssh_options` and try again; options that worked are kept in the viewer's
 config.
 
@@ -1052,8 +1058,10 @@ Each of these must hold, and each should have a test.
    the machine never reads clean.
 7. A machine that is off reads "unreachable, last checked <time>". When it
    comes back, it is checked within 5 minutes.
-8. With the main machine off for three hours, every viewer shows "Fleet doctor
-   hasn't run since <time>".
+8. With the main machine off, every viewer says it cannot reach the main
+   machine, naming it, as an error and never as clean. When it answers again
+   after three hours off, every viewer shows "Fleet doctor hasn't run since
+   <time>" until its next full run.
 9. With default settings, the hourly run changes nothing on any machine.
 10. In auto mode with unattended fixes on, a destructive fix still asks, and a
     needs-key fix still waits.

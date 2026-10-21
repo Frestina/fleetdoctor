@@ -474,9 +474,12 @@ def _handed(args) -> int:
     if not viewer.TOKEN.fullmatch(args.token):
         raise _Error(f"{show.plain(args.token)!r} is not a hand-back")
     path = results.state_dir() / HANDED / f"{args.token}.json"
+    taken = path.with_suffix(".taken")
     try:
-        kept = json.loads(path.read_text())
-        path.unlink()
+        # Claimed by the rename, so two answers cannot both read it.
+        os.rename(path, taken)
+        kept = json.loads(taken.read_text())
+        taken.unlink()
         chosen = []
         for x in kept["fixes"]:
             finding = results.load_finding(x["finding"])
@@ -485,6 +488,7 @@ def _handed(args) -> int:
         raise _Error(f"nothing was handed back as {args.token}, or its answer came "
                      "already") from None
     except (ValueError, KeyError, TypeError, StopIteration) as e:
+        taken.unlink(missing_ok=True)
         raise _Error(f"{path}: cannot read it ({type(e).__name__}: {e})") from None
     try:
         ran = json.loads(args.ran)

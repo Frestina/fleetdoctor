@@ -117,7 +117,7 @@ the tickets whose "Done when" covers them.
 | 5. starship only on xps; as-is rule re-reports on change | 006, 012 |
 | 6. Failing or silent check is unknown | 003 |
 | 7. Unreachable machine, checked again when back | 003, 017 |
-| 8. Main machine off: "hasn't run since" | 005, 018, 022 |
+| 8. Main machine off: cannot reach it; back: "hasn't run since" | 005, 018, 022 |
 | 9. Defaults change nothing on a scheduled run | 016 |
 | 10. Destructive still asks and needs-key still waits in auto | 016 |
 | 11. Forwarded agent session survives a run | 003, 023 (live) |
