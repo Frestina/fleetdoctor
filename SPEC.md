@@ -153,7 +153,15 @@ it closely.
 - **When an unreachable machine answers again:** a second timer on the main
   machine every 5 minutes tries only the machines currently unreachable. The
   retry call is the full check for that machine, so a machine that answers is
-  checked in the same connection.
+  checked in the same connection. A retry only checks: it applies no fix
+  whatever `mode` and `unattended` say, and a machine that came back gets its
+  approved fixes from the next hourly run or the user's next `check`. Fixes
+  then happen at few, predictable times, and a fix that keeps failing on a
+  machine that keeps dropping off is not tried every 5 minutes.
+- Both timers' services run at low priority (`Nice=10`,
+  `IOSchedulingClass=idle`), so the Python on the main machine does not
+  compete with what the user runs there either, such as the long-running service on
+  old-laptop (rule 3).
 - A lock (`flock`) keeps runs, retries and fixes from overlapping on the same
   machine. A run that finds the lock held waits up to the call deadline and
   then reports that machine as unknown for this run, never as clean.
@@ -836,7 +844,7 @@ Omarchy or `gum`.
 | `fleetdoctor edit` | Open the config in `$EDITOR`. |
 | `fleetdoctor init` | First run, as above. |
 | `fleetdoctor timers [install\|remove\|status] [--notify]` | Manage the systemd user timers: the hourly run and the 5-minute retry on the main machine, the notification timer on a viewer (`--notify`). `init` offers this; it can also be run later. |
-| `fleetdoctor check --scheduled` / `--unreachable` | What the timers run: the hourly run (applies approved fixes only when `unattended` is on), and the retry of unreachable machines only. |
+| `fleetdoctor check --scheduled` / `--unreachable` | What the timers run: the hourly run (applies approved fixes only when `unattended` is on), and the retry of unreachable machines only, which never applies a fix. |
 | `--json` | Machine-readable output for any of the above that prints results. |
 
 On a viewer every command is passed to the main machine over ssh with the
