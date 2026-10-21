@@ -5,15 +5,25 @@ Exit codes: 0 clean, 1 drift, unknown, unreachable or stale, 2 error.
 
 import argparse
 import datetime
+import json
 import os
+import secrets
 import shlex
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
+from pathlib import Path
 
-from fleetdoctor import (__version__, approve, checks, config, diff, findings, fix, key,
-                         results, run, show, timers)
+from fleetdoctor import (__version__, approve, checks, collect, config, diff, findings, fix,
+                         key, results, run, show, timers, viewer)
 from fleetdoctor.show import EXIT_ERROR
+
+# In the state dir: needs-key fixes handed back to a viewer, until it says
+# how they went (viewer.py).
+HANDED = "handed"
+# A hand-back the viewer never answered is removed after this many seconds.
+_HANDED_KEEP = 24 * 3600
 
 
 class _Error(Exception):
@@ -33,6 +43,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     parser.add_argument("--all", action="store_true",
                         help="show findings left on purpose too")
+    # Added by a viewer passing its command to the main machine (viewer.py).
+    parser.add_argument("--from-viewer", metavar="NAME", help=argparse.SUPPRESS)
+    parser.add_argument("--hand-back", metavar="NONCE", help=argparse.SUPPRESS)
     commands = parser.add_subparsers(dest="command", metavar="command")
 
     check = commands.add_parser("check", help="run the checks now, then show the results")
@@ -90,12 +103,26 @@ def build_parser() -> argparse.ArgumentParser:
     timers_.add_argument("action", nargs="?", default="status",
                          choices=("install", "remove", "status"),
                          help="default: status")
+
+    # Not listed: a viewer's answer about the needs-key fixes handed back to it.
+    handed = commands.add_parser("handed")
+    handed.add_argument("token")
+    handed.add_argument("ran")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
     args = build_parser().parse_args(argv)
     try:
+        cfg = _viewer_config(args)
+        if cfg is not None:
+            asks = args.command == "edit" or args.command == "fix" and not args.approved
+            return viewer.pass_through(
+                cfg, argv, asks=asks,
+                hand_back=args.command == "fix" and not args.approved and key.can_run())
+        if args.command == "handed":
+            return _handed(args)
         if args.command == "edit":
             return _edit()
         if args.command == "leave":
@@ -108,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
             return _timers(args)
         return _show(args)
     except (_Error, config.ConfigError, results.ResultsError, fix.FixError,
-            diff.Unavailable, timers.TimersError) as e:
+            diff.Unavailable, timers.TimersError, viewer.ViewerError) as e:
         print(f"fleetdoctor: {e}", file=sys.stderr)
         return EXIT_ERROR
     except Exception as e:  # noqa: BLE001: a bug must never read as exit 1, drift
@@ -116,12 +143,31 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ERROR
 
 
+def _viewer_config(args) -> config.Config | None:
+    """The config when this is a viewer, whose commands go to the main machine.
+
+    A command a viewer passed on runs here. edit, and timers other than
+    install, need no config to load here, so a config that does not load
+    leaves them here: edit opens it to mend it.
+    """
+    if args.from_viewer is not None:
+        return None
+    try:
+        cfg = config.load()
+    except config.ConfigError:
+        if args.command == "edit" or args.command == "timers" and args.action != "install":
+            return None
+        raise
+    return cfg if cfg.is_viewer else None
+
+
 def _main_config() -> config.Config:
     cfg = config.load()
     if cfg.is_viewer:
+        # Only a viewer's command passed on gets here.
         raise _Error(
-            f"{cfg.path} is a viewer's config (main = {cfg.main}); passing commands "
-            "to the main machine is not supported yet"
+            f"{cfg.path} is a viewer's config too (main = {cfg.main}); a viewer's "
+            "main must name the machine with the full config"
         )
     return cfg
 
@@ -156,7 +202,7 @@ def _show(args) -> int:
         if cfg.mode == "auto" and not args.unreachable and (
                 cfg.unattended or not args.scheduled):
             stored = _auto(cfg, wanted, stored, args.machines or cfg.machine_names,
-                           sys.stderr if args.json else sys.stdout)
+                           sys.stderr if args.json else sys.stdout, args.from_viewer)
     else:
         stored = results.load(results.state_dir() / results.FILE)
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -166,19 +212,20 @@ def _show(args) -> int:
 
 
 def _auto(cfg: config.Config, wanted, stored: results.Results, names: Sequence[str],
-          out) -> results.Results:
+          out, asker: str | None) -> results.Results:
     """Apply the approved fixes on the machines this run judged; the results after.
 
     A machine this run did not reach (unreachable, busy) keeps its findings
     as they were, unfixed. Fixes too large to send are a warning: the
-    results still show their findings open.
+    results still show their findings open. asker is the viewer that asked,
+    if any, for the log.
     """
     reached = [n for n in names if (r := stored.machines.get(n)) is not None
                and r.state != "unreachable" and r.error is None]
     now = datetime.datetime.now(datetime.timezone.utc)
     current = show.report(cfg, stored, wanted, now).findings
     try:
-        outcomes = _apply_approved(cfg, wanted, current, reached, out)
+        outcomes = _apply_approved(cfg, wanted, current, reached, out, asker)
     except fix.FixError as e:
         print(f"fleetdoctor: approved fixes not applied: {e}", file=sys.stderr)
         return stored
@@ -189,7 +236,8 @@ def _auto(cfg: config.Config, wanted, stored: results.Results, names: Sequence[s
 
 
 def _apply_approved(cfg: config.Config, wanted, current: Sequence[findings.Finding],
-                    machines: Sequence[str] | None, out) -> list[fix.Outcome]:
+                    machines: Sequence[str] | None, out,
+                    asker: str | None) -> list[fix.Outcome]:
     """Carry out the approved fix of each open finding, on those machines or
     all, without asking; warn about each approval ignored. The outcomes."""
     todo = approve.pending(cfg, current, machines)
@@ -197,7 +245,7 @@ def _apply_approved(cfg: config.Config, wanted, current: Sequence[findings.Findi
         print(f"fleetdoctor: warning: {show.plain(warning)}", file=sys.stderr)
     if not todo.fixes:
         return []
-    outcomes = fix.apply(cfg, wanted, todo.fixes)
+    outcomes = fix.apply(cfg, wanted, todo.fixes, requested_from=asker)
     for o in outcomes:
         _said(o, out)
     return outcomes
@@ -276,7 +324,7 @@ def _fix(args) -> int:
         if args.findings or args.use is not None or args.approve:
             raise _Error("fix --approved takes no finding ids, --use or --approve: "
                          "it applies what the approvals in the config cover")
-        return _fix_approved()
+        return _fix_approved(args)
     if not args.findings:
         raise _Error("fix needs finding ids, or --approved")
     cfg = _main_config()
@@ -299,7 +347,11 @@ def _fix(args) -> int:
         raise _Error(f"{show.plain(destructive[0].id)}: its fix is destructive, and "
                      "there is no terminal to ask on; nothing was run")
     keyed = [f for f, fixes in offered if any(x.fix_class == "needs_key" for x in fixes)]
-    if keyed and not key.can_run():
+    if keyed and args.from_viewer is not None and args.hand_back is None:
+        raise _Error(f"{show.plain(keyed[0].id)}: its fix needs your key, and there "
+                     f"is no terminal on {show.plain(args.from_viewer)} to run it in "
+                     "(no xdg-terminal-exec, no $TERMINAL); nothing was run")
+    if keyed and args.from_viewer is None and not key.can_run():
         raise _Error(f"{show.plain(keyed[0].id)}: its fix needs your key, and there "
                      "is no terminal to run it in (no xdg-terminal-exec, no "
                      "$TERMINAL); nothing was run")
@@ -318,8 +370,18 @@ def _fix(args) -> int:
         return 0
     if args.approve:
         _approve(cfg, said_yes)
-    outcomes = fix.apply(cfg, wanted, said_yes,
-                         diffs={i: d.guard for i, d in shown.items()}, in_front=key.run)
+    here, handed, why = said_yes, [], {}
+    token = secrets.token_hex(16)
+    if args.hand_back is not None:
+        here, handed, why = _to_hand_back(cfg, wanted, said_yes, token)
+    outcomes = []
+    if here:
+        outcomes = fix.apply(
+            cfg, wanted, here, diffs={i: d.guard for i, d in shown.items()},
+            # Handing back, a needs-key fix runs here only to fail, with why.
+            in_front=key.run if args.hand_back is None
+            else lambda machine, finding, *_: why.get(finding.id, "it did not run"),
+            requested_from=args.from_viewer)
     for o in outcomes:
         _said(o)
         d = shown.get(o.finding.id)
@@ -327,6 +389,128 @@ def _fix(args) -> int:
         change = report(o.said) if report is not None else None
         if change is not None:
             print("\n".join(f"  {line}" for line in change.split("\n")))
+    if handed:
+        _hand_back(args, token, handed)
+    return 0 if all(o.fixed for o in outcomes) else show.EXIT_ATTENTION
+
+
+def _to_hand_back(cfg: config.Config, wanted,
+                  said_yes: Sequence[tuple[findings.Finding, findings.Fix]], token: str):
+    """Split the fixes said yes to: those to run here, and the needs-key ones
+    to hand back to the viewer, each as the entry viewer.hand_back takes.
+
+    A needs-key fix that cannot run as things stand stays here, where
+    fix.apply refuses it, failed, and logs it. Returns (here, handed, why
+    each needs-key fix still here did not run, by finding id).
+    """
+    here, handed, why = [], [], {}
+    main = next((m.name for m in cfg.machines if m.local), None)
+    for finding, x in said_yes:
+        if x.fix_class != "needs_key":
+            here.append((finding, x))
+            continue
+        try:
+            s = fix.prepare(cfg, wanted, finding, x)
+            entry = {
+                "finding": finding.id, "kind": x.kind, "machine": finding.machine,
+                "main": finding.machine == main,
+                "script": collect.prepared(checks.Check("key", s.code, s.variables)),
+                "then": None, "then_what": None,
+            }
+            if s.then is not None:
+                # Its error goes to a file here, for the reason (key.reason).
+                err = _handed_error(token, len(handed))
+                entry["then"] = collect.prepared(checks.Check(
+                    "key", s.then.code, {**s.then.variables, "FD_ERR": str(err)}))
+                entry["then_what"] = s.then.what
+        except fix.Refused:
+            here.append((finding, x))
+        except ValueError as e:
+            why[finding.id] = f"it does not fit in one command: {e}"
+            here.append((finding, x))
+        else:
+            handed.append(((finding, x), entry))
+    return here, handed, why
+
+
+def _handed_error(token: str, i: int) -> Path:
+    return results.state_dir() / HANDED / f"{token}.{i}.err"
+
+
+def _hand_back(args, token: str, handed) -> None:
+    """Keep the needs-key fixes handed back, under token, and print the
+    hand-back line for the viewer, last.
+
+    What is kept here is the findings as they were said yes to, so the
+    viewer's answer (the handed command) can only be about these.
+    """
+    where = results.state_dir() / HANDED
+    where.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for old in where.iterdir():
+        try:
+            if old.stat().st_mtime < time.time() - _HANDED_KEEP:
+                old.unlink()
+        except FileNotFoundError:
+            pass
+    kept = {"viewer": args.from_viewer,
+            "fixes": [{"finding": results.dump_finding(f), "kind": x.kind}
+                      for (f, x), _ in handed]}
+    fd = os.open(where / f"{token}.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(kept, f)
+    sys.stdout.write(viewer.hand_back(args.hand_back, token, [e for _, e in handed]))
+    sys.stdout.flush()
+
+
+def _handed(args) -> int:
+    """Re-check the needs-key fixes a viewer ran, and record and log them.
+
+    The viewer says, for each fix handed back under the token, what
+    key.in_front returned there. A fix is fixed only when that says it
+    exited 0 and the re-check no longer finds it, as for one run here.
+    """
+    cfg = _main_config()
+    wanted = checks.for_config(cfg)
+    if not viewer.TOKEN.fullmatch(args.token):
+        raise _Error(f"{show.plain(args.token)!r} is not a hand-back")
+    path = results.state_dir() / HANDED / f"{args.token}.json"
+    try:
+        kept = json.loads(path.read_text())
+        path.unlink()
+        chosen = []
+        for x in kept["fixes"]:
+            finding = results.load_finding(x["finding"])
+            chosen.append((finding, next(f for f in finding.fixes if f.kind == x["kind"])))
+    except FileNotFoundError:
+        raise _Error(f"nothing was handed back as {args.token}, or its answer came "
+                     "already") from None
+    except (ValueError, KeyError, TypeError, StopIteration) as e:
+        raise _Error(f"{path}: cannot read it ({type(e).__name__}: {e})") from None
+    try:
+        ran = json.loads(args.ran)
+        if not isinstance(ran, list) or len(ran) != len(chosen):
+            raise ValueError
+    except ValueError:
+        ran = [None] * len(chosen)
+    at = {finding.id: i for i, (finding, _) in enumerate(chosen)}
+
+    def answer(machine, finding, x, step) -> str | None:
+        i = at[finding.id]
+        rcs = ran[i]
+        if not (isinstance(rcs, str) or isinstance(rcs, list) and 1 <= len(rcs) <= 2
+                and type(rcs[0]) is int
+                and all(type(r) is int or isinstance(r, str) for r in rcs[1:])):
+            return f"{show.plain(kept['viewer'])} did not say how it went"
+        return key.reason(x, step.then, rcs, _handed_error(args.token, i))
+
+    try:
+        outcomes = fix.apply(cfg, wanted, chosen, in_front=answer,
+                             requested_from=kept["viewer"])
+    finally:
+        for i in range(len(chosen)):
+            _handed_error(args.token, i).unlink(missing_ok=True)
+    for o in outcomes:
+        _said(o)
     return 0 if all(o.fixed for o in outcomes) else show.EXIT_ATTENTION
 
 
@@ -353,14 +537,14 @@ def _approve(cfg: config.Config,
             print(f"approved {kind} on {machine}; the rule is at the end of {cfg.path}")
 
 
-def _fix_approved() -> int:
+def _fix_approved(args) -> int:
     """Apply every open finding's approved fix, without asking."""
     cfg = _main_config()
     wanted = checks.for_config(cfg)
     stored = results.load(results.state_dir() / results.FILE)
     now = datetime.datetime.now(datetime.timezone.utc)
     outcomes = _apply_approved(cfg, wanted, show.report(cfg, stored, wanted, now).findings,
-                               None, sys.stdout)
+                               None, sys.stdout, args.from_viewer)
     if not outcomes:
         print("nothing fixed: no open finding has an approved fix")
     return 0 if all(o.fixed for o in outcomes) else show.EXIT_ATTENTION

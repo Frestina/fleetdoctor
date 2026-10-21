@@ -179,11 +179,16 @@ class WriteTest(LeaveCommandTest):
         self.assertEqual(len(self.rules()), 2)
 
     def test_a_viewer_config(self):
+        # The command goes to the main machine (ticket 018), here without
+        # fleetdoctor; the viewer's config is never written.
         self.write_config(text='main = "anvil"\n')
         before = self.config.read_bytes()
         code, _, err = self.main("leave", "stow:anvil:starship")
         self.assertEqual(code, 2)
-        self.assertIn("viewer's config", err)
+        self.assertIn("fleetdoctor did not run on anvil", err)
+        self.assertEqual(self.config.read_bytes(), before)
+        with self.assertRaisesRegex(config.ConfigError, "viewer's config"):
+            config.add_leave(config.Leave("stow:anvil:starship", "always"), self.config)
         self.assertEqual(self.config.read_bytes(), before)
 
 

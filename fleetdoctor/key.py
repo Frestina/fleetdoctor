@@ -40,12 +40,12 @@ from fleetdoctor import collect
 from fleetdoctor.checks import Check, shown
 from fleetdoctor.config import Machine
 from fleetdoctor.findings import Finding, Fix
-from fleetdoctor.fix import Step
+from fleetdoctor.fix import Step, Then
 
 # Decodes the script, $0, and runs it. Nothing runs when it does not decode.
 UNPACK = 's=$(printf %s "$0" | base64 -d) && eval "$s"'
 # In a new window: run the command and write its exit code to $1. When it
-# exited 0, run the script $2, if any, here, and add its exit code. Then wait
+# exited 0, run the command line $2, if any, and add its exit code. Then wait
 # for Enter, so the window stays open until the user has read it.
 _WINDOW = ('status=$1 then=$2; shift 2; "$@"; rc=$?; printf "%s\\n" "$rc" >"$status"; '
            'if ((rc == 0)) && [[ -n $then ]]; then '
@@ -66,11 +66,26 @@ def command(machine: Machine, step: Step) -> list[str]:
     script = collect.prepared(Check("key", step.code, step.variables))
     if machine.local:
         return ["bash", "-c", script]
-    packed = base64.b64encode(script.encode()).decode()
-    remote = f"bash -c {shlex.quote(UNPACK)} {packed}"
+    return over_ssh(machine.name, script)
+
+
+def over_ssh(alias: str, script: str) -> list[str]:
+    """ssh -t to alias, running script there with bash, whatever its login shell.
+
+    Raises ValueError when the script is too large for one command.
+    """
+    return ["ssh", "-t", "--", alias, packed(script)]
+
+
+def packed(script: str) -> str:
+    """The remote command that runs script with bash, whatever shell reads it.
+
+    Raises ValueError when it is too large for one command.
+    """
+    remote = f"bash -c {shlex.quote(UNPACK)} {base64.b64encode(script.encode()).decode()}"
     if len(remote) > _MAX_COMMAND:
         raise ValueError(f"{len(remote)} bytes, over {_MAX_COMMAND}")
-    return ["ssh", "-t", "--", machine.name, remote]
+    return remote
 
 
 def terminal() -> list[str] | None:
@@ -108,28 +123,44 @@ def run(machine: Machine, finding: Finding, fix: Fix, step: Step) -> str | None:
         print(f"then {step.then.what} runs here, which can ask for it too", flush=True)
     with tempfile.TemporaryDirectory(prefix="fleetdoctor-") as tmp:
         err = Path(tmp) / "error"
-        then = None if step.then is None else collect.prepared(Check(
-            "key", step.then.code, {**step.then.variables, "FD_ERR": str(err)}))
-        if sys.stdin.isatty():
-            rcs = _inline(argv, then)
-        else:
-            rcs = _in_window(argv, then, Path(tmp) / "status")
-        if isinstance(rcs, str):
-            return rcs
-        if rcs[0] != 0:
-            return f"it exited {rcs[0]}"
-        if then is None:
-            return None
-        if len(rcs) < 2:
-            return (f"{fix.kind} exited 0, but the terminal window closed before "
-                    f"{step.then.what} finished")
-        if rcs[1] == 0:
-            return None
-        why = rcs[1] if isinstance(rcs[1], str) else _error(err, rcs[1])
-        return f"{fix.kind} exited 0, but then {step.then.what} failed: {why}"
+        then = None if step.then is None else ["bash", "-c", collect.prepared(Check(
+            "key", step.then.code, {**step.then.variables, "FD_ERR": str(err)}))]
+        return reason(fix, step.then, in_front(argv, then, Path(tmp)), err)
 
 
-def _inline(argv: list[str], then: str | None) -> list[int | str] | str:
+def in_front(argv: list[str], then: list[str] | None, tmp: Path) -> list[int | str] | str:
+    """Run argv in front of the user, then `then` when it exited 0.
+
+    Inline from a terminal, else in a new window, using tmp for the exit
+    codes. The exit codes (then's, when it ran, may instead be why it could
+    not), or why argv did not run.
+    """
+    if sys.stdin.isatty():
+        return _inline(argv, then)
+    return _in_window(argv, then, tmp / "status")
+
+
+def reason(fix: Fix, then: Then | None, rcs: list[int | str] | str, err: Path) -> str | None:
+    """None when the command, and its then if any, exited 0; else why not.
+
+    rcs is what in_front returned. err is the file the then wrote its error to.
+    """
+    if isinstance(rcs, str):
+        return rcs
+    if rcs[0] != 0:
+        return f"it exited {rcs[0]}"
+    if then is None:
+        return None
+    if len(rcs) < 2:
+        return (f"{fix.kind} exited 0, but the terminal window closed before "
+                f"{then.what} finished")
+    if rcs[1] == 0:
+        return None
+    why = rcs[1] if isinstance(rcs[1], str) else _error(err, rcs[1])
+    return f"{fix.kind} exited 0, but then {then.what} failed: {why}"
+
+
+def _inline(argv: list[str], then: list[str] | None) -> list[int | str] | str:
     """argv's exit code and, when it exited 0, then's (or why it did not run),
     each run in this terminal."""
     rc = _wait(argv, {})
@@ -137,18 +168,18 @@ def _inline(argv: list[str], then: str | None) -> list[int | str] | str:
         return rc
     if rc != 0 or then is None:
         return [rc]
-    return [rc, _wait(["bash", "-c", then], {})]
+    return [rc, _wait(then, {})]
 
 
-def _in_window(argv: list[str], then: str | None, status: Path) -> list[int | str] | str:
+def _in_window(argv: list[str], then: list[str] | None, status: Path) -> list[int | str] | str:
     """The exit codes the window passed back: argv's, then then's when it ran."""
     term = terminal()
     if term is None:
         return "there is no terminal to run it in: no xdg-terminal-exec, no $TERMINAL"
     print(f"opened a terminal window for it ({Path(term[0]).name}); "
           "waiting for it to close", flush=True)
-    rc = _wait([*term, "bash", "-c", _WINDOW, "fleetdoctor", str(status), then or "",
-                *argv],
+    rc = _wait([*term, "bash", "-c", _WINDOW, "fleetdoctor", str(status),
+                shlex.join(then) if then else "", *argv],
                {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL})
     if isinstance(rc, str):
         return rc

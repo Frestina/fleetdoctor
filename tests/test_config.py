@@ -152,6 +152,24 @@ class ShapeTest(ConfigTest):
         cfg = self.load('main = "anvil"\nmain_command = "~/src/fleetdoctor/bin/fleetdoctor"\n')
         self.assertEqual(cfg.main_command, "~/src/fleetdoctor/bin/fleetdoctor")
 
+    def test_viewer_with_ssh_options(self):
+        cfg = self.load('main = "anvil"\nssh_options = "-o IdentityAgent=none -p 2222"\n')
+        self.assertEqual(cfg.ssh_options, ("-o", "IdentityAgent=none", "-p", "2222"))
+        self.assertEqual(self.load('main = "anvil"\n').ssh_options, ())
+
+    def test_viewer_ssh_options_follow_the_main_machines_rules(self):
+        for options, message in (
+            ("-A", "-A is never allowed"),
+            ("-4A", "-A is never allowed"),
+            ("-o ForwardAgent=yes", "ForwardAgent is never allowed"),
+            ("-oforwardagent yes", "ForwardAgent is never allowed"),
+            ("-N", "-N is never allowed"),
+            ("anvil", "'anvil' is not an ssh option"),
+        ):
+            with self.subTest(options=options):
+                self.assertError(f'main = "anvil"\nssh_options = "{options}"\n',
+                                 "ssh_options:", message)
+
     def test_both_shapes_is_an_error(self):
         self.assertError('main = "anvil"\n' + MACHINES, "both [machines]", "main =")
 

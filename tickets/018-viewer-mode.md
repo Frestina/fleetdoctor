@@ -37,13 +37,13 @@ machine, which does the work.
 
 ## Done when
 
-- [ ] Argument quoting through the pass-through survives spaces and quotes.
-- [ ] The viewer's `ssh_options` appear in the call to the main machine, and
+- [x] Argument quoting through the pass-through survives spaces and quotes.
+- [x] The viewer's `ssh_options` appear in the call to the main machine, and
       `-A` or `ForwardAgent` there is refused as on the main machine.
-- [ ] Main unreachable: exit 2, no results shown as current.
-- [ ] Main off for three hours: the viewer shows "hasn't run since <time>".
+- [x] Main unreachable: exit 2, no results shown as current.
+- [x] Main off for three hours: the viewer shows "hasn't run since <time>".
       (Scenario 8.)
-- [ ] A fix approved from a viewer runs on the main machine, re-checks, and is
+- [x] A fix approved from a viewer runs on the main machine, re-checks, and is
       `fixed` only if clean. (Scenario 12.)
-- [ ] A needs-key fix from a viewer runs in the viewer's terminal and the main
+- [x] A needs-key fix from a viewer runs in the viewer's terminal and the main
       machine re-checks.

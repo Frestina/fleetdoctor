@@ -172,6 +172,20 @@ def step(finding: Finding, fix: Fix, config: Config) -> Step:
     raise Refused(f"{fix.kind} is not supported yet")
 
 
+def prepare(config: Config, checks: Sequence[Check], finding: Finding, fix: Fix) -> Step:
+    """The step for one fix, with its re-check running on its machine, or Refused.
+
+    What a destructive fix takes from its diff is added by apply.
+    """
+    s = step(finding, fix, config)
+    check = next((c for c in checks if c.id == s.recheck), None)
+    machine = next(m for m in config.machines if m.name == finding.machine)
+    if check is None or not check.applies_to(machine):
+        raise Refused(f"its check, {shown(s.recheck)}, does not run on "
+                      f"{finding.machine} in the config now")
+    return s
+
+
 def apply(
     config: Config,
     checks: Sequence[Check],
@@ -190,8 +204,9 @@ def apply(
     approved. diffs maps the id of each finding whose diff the user was
     shown to that diff's guard (diff.Diff.guard); a destructive fix runs
     only for those. A needs-key fix runs only through in_front, one at a
-    time, from this thread; without it, it fails. Returns an outcome for
-    each, in the same order. Raises
+    time, from this thread; without it, it fails. requested_from is the
+    machine the user asked from, for the log: by default the main machine.
+    Returns an outcome for each, in the same order. Raises
     FixError, with nothing run, when the fixes for a machine are too large
     for one call.
     """
@@ -201,7 +216,6 @@ def apply(
         requested_from = next((m.name for m in config.machines if m.local),
                               socket.gethostname())
     machines = {m.name: m for m in config.machines}
-    by_id = {c.id: c for c in checks}
     outcomes: dict[int, Outcome] = {}
     steps: dict[int, Step] = {}
     for i, (finding, fix) in enumerate(chosen):
@@ -209,11 +223,7 @@ def apply(
             if fix.fix_class == "needs_key" and in_front is None:
                 raise Refused("it needs your key, which Fleet doctor's own calls "
                               "never carry; fleetdoctor fix runs it in front of you")
-            s = step(finding, fix, config)
-            check = by_id.get(s.recheck)
-            if check is None or not check.applies_to(machines[finding.machine]):
-                raise Refused(f"its check, {shown(s.recheck)}, does not run on "
-                              f"{finding.machine} in the config now")
+            s = prepare(config, checks, finding, fix)
             if fix.fix_class == "destructive":
                 guard = diffs.get(finding.id)
                 if guard is None or any(not guard.get(v) for v in s.guarded):

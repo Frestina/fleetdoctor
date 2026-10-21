@@ -249,10 +249,11 @@ class ExitCodeTest(CommandTest):
         self.assertEqual((code, out), (2, ""))
         self.assertIn("machines.anvil: must be a table", err)
 
+        # A viewer whose main machine has no fleetdoctor (ticket 018).
         self.write_config(text='main = "anvil"\n')
         code, out, err = self.main()
         self.assertEqual((code, out), (2, ""))
-        self.assertIn("viewer's config", err)
+        self.assertIn("fleetdoctor did not run on anvil", err)
 
         (self.config_dir / "fleetdoctor" / "config.toml").unlink()
         code, out, err = self.main()

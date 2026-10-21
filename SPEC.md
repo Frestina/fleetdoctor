@@ -197,10 +197,14 @@ On the main machine:
 - `~/.local/state/fleetdoctor/shown.json`: which findings have been shown to
   the user, so a notification seen on xps does not pop up again on desktop.
 - `~/.local/state/fleetdoctor/log`: one line per fix attempted: when, which
-  machine, which fix kind, which subject, from which viewer, and the outcome
+  machine, which fix kind, which subject, from which machine the user asked
+  (a viewer's host name, or the main machine's name), and the outcome
   (`fixed`, or `failed: <reason>`), separated by tabs. Text from a checked
   machine has its control characters written `\xNN`, so each attempt stays on
   its line.
+- `~/.local/state/fleetdoctor/handed/`: needs-key fixes handed back to a
+  viewer (see Classes), each kept until the viewer says how it went, and
+  removed after a day if it never does.
 
 On a viewer: `~/.config/fleetdoctor/config.toml` holding `main = "<alias>"`,
 and optionally `main_command` (see Command) and `ssh_options` (see The ssh
@@ -524,7 +528,9 @@ classed by default.
   reads unknown for this run.
 - **Run state:** if the last full run is older than `stale_after` (default
   2 hours), every viewer shows "Fleet doctor hasn't run since <time>" in place
-  of the last report.
+  of the last report. A viewer keeps no copy of the results: while it cannot
+  reach the main machine it says so, exit 2, and once the main machine
+  answers again its stale results show the notice until a full run.
 
 ## Fixes
 
@@ -564,6 +570,21 @@ classed by default.
   before the command runs until that re-check is done. A window that closes
   before the command ends is `failed`. `fleetdoctor` lists a needs-key fix
   of an open or failed finding as "waiting for you".
+
+  From a viewer, the key is on the viewer, so the main machine hands the
+  fix back instead of running it. After asking, and after the other fixes,
+  `fix` prints one hand-back line, marked with a nonce the viewer made for
+  that call (so far-side text in the output cannot fake one), holding each
+  needs-key fix's script. The viewer runs each as above, `ssh -t` through
+  its own ssh config, reaching the main machine by its `main` alias, then
+  makes a second call asking the main machine to re-check, which records
+  `fixed` or `failed` and logs it. The main machine keeps the findings it
+  handed back, so that answer can only be about them, and only once. A
+  push's fetch into the main machine's clone runs through the viewer's ssh
+  too, right after the push, and writes its error to a file on the main
+  machine for the reason. The command runs between two calls, so the lock
+  is held for the re-check only. With no terminal on the viewer to run it
+  in, `fix` refuses before anything runs, as above.
 
 ### Permission modes
 
@@ -867,11 +888,19 @@ Omarchy or `gum`.
 
 On a viewer every command is passed to the main machine over ssh with the
 same fixed options as checks, plus the viewer's own `ssh_options`. Commands
-that ask (`fix` on a destructive finding, `edit`, `init` on the main machine)
-use `ssh -t`, so the question appears in the user's terminal. The path to
+that ask (`fix` naming findings, which asks about each, `edit`, `init` on
+the main machine) use `ssh -t` when the viewer has a terminal, so the
+question appears in the user's terminal; without one they use `-T`, and a
+destructive fix refuses there as it would on the main machine. The path to
 `fleetdoctor` on the main machine is a config setting, `main_command`
 (default `~/.local/bin/fleetdoctor`), since `~/.local/bin` is often not on
-the `PATH` of a non-interactive ssh shell.
+the `PATH` of a non-interactive ssh shell. It runs there under `nice -n 10`
+(rule 3). The command line travels base64 to a fixed `bash -c`, as a
+needs-key fix's does, so no login shell there reads its quotes. Output and
+exit code come back unchanged. When ssh exits 255 (it cannot reach the
+main machine, or lost it), the viewer says so with ssh's error and exits 2;
+any other exit code but 0, 1 and 2 means `fleetdoctor` did not run there,
+also exit 2. The fix log names the viewer the user asked from.
 
 Exit codes, the same on the main machine and on a viewer:
 

@@ -72,6 +72,15 @@ Paths already ruled out are not here; they are under
   within 30 seconds would meet `ufw limit`. Each also waits for the user's
   key, so it is unlikely; one call would need the exit codes to come back
   past the terminal. Found in 015.
+- **A needs-key fix for the viewer's own machine.** From a viewer, it runs
+  as `ssh -t <alias>` even when the alias names the viewer itself, so it
+  needs sshd there and an ssh config that reaches it. Running it locally
+  would need the viewer to know which alias is its own, which nothing says
+  today; a viewer setting could. Found in 018.
+- **"Connection to <main> closed." after a viewer's `ssh -t` call.** ssh
+  prints it at the end of every session with a terminal (`fix`, `edit`
+  from a viewer). Harmless; `-o LogLevel=ERROR` on that call would hide it,
+  at the cost of differing from the check call's options. Found in 018.
 - **`file.copy` of files over 64 KiB.** The bytes travel base64 in the
   fix's `bash -c` argument, so 013 refuses a larger file with a message.
   Sending them on the call's stdin, outside the framed fix, would lift the

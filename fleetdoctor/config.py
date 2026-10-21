@@ -75,7 +75,7 @@ _MAIN_KEYS = (
     "approve",
     "leave",
 )
-_VIEWER_KEYS = ("main", "main_command")
+_VIEWER_KEYS = ("main", "main_command", "ssh_options")
 
 _REQUIRED = object()
 
@@ -149,7 +149,8 @@ class Leave:
 
 @dataclass(frozen=True)
 class Config:
-    """One loaded config. A viewer's has `main` set and no machines."""
+    """One loaded config. A viewer's has `main` set, no machines, and only
+    main_command and ssh_options besides."""
 
     path: Path
     main: str | None = None
@@ -366,7 +367,7 @@ def _parse(data: dict, path: Path) -> Config:
 
 def _viewer(data: dict, path: Path) -> Config:
     for key in data:
-        if key in _MAIN_KEYS:
+        if key in _MAIN_KEYS and key not in _VIEWER_KEYS:
             raise ConfigError(
                 f"{_join('', key)}: belongs in the main machine's config, and this "
                 "is a viewer's (it has main =)"
@@ -378,6 +379,8 @@ def _viewer(data: dict, path: Path) -> Config:
         main_command=_path(
             _take(data, "", "main_command", str, DEFAULT_MAIN_COMMAND), "main_command"
         ),
+        # Its own, for its call to the main machine, under the same rules.
+        ssh_options=_ssh_options(_take(data, "", "ssh_options", str, ""), "ssh_options"),
     )
 
 
@@ -731,8 +734,13 @@ def _text(value: str, where: str) -> str:
     return value
 
 
+def is_alias(value) -> bool:
+    """Whether value can be a machine's ssh alias, as the config takes them."""
+    return isinstance(value, str) and _ALIAS.fullmatch(value) is not None
+
+
 def _alias(value: str, where: str) -> str:
-    if not _ALIAS.fullmatch(value):
+    if not is_alias(value):
         raise ConfigError(
             f"{where}: {value!r} is not an ssh alias (letters, digits, '.', '_' "
             "and '-', starting with a letter or digit)"

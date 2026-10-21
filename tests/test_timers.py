@@ -240,10 +240,12 @@ class InstallTest(TimersTest):
         self.assertEqual(self.systemd.calls("systemctl"), [])
 
     def test_not_on_a_viewer(self):
+        # A viewer passes it to the main machine (ticket 018), here without
+        # fleetdoctor, and installs nothing itself.
         self.write_config(text='main = "anvil"\n')
         code, _, err = self.install()
         self.assertEqual(code, 2)
-        self.assertIn("viewer", err)
+        self.assertIn("fleetdoctor did not run on anvil", err)
         self.assertEqual(self.written(), {})
         self.assertEqual(self.systemd.calls("systemctl"), [])
 

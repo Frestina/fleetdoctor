@@ -112,7 +112,7 @@ def load(path: Path) -> Results:
         return Results(
             last_full_run=_time(data["last_full_run"]),
             machines={name: _machine(m) for name, m in data["machines"].items()},
-            findings=[_finding(f) for f in data["findings"]],
+            findings=[load_finding(f) for f in data["findings"]],
         )
     except ResultsError:
         raise
@@ -162,23 +162,25 @@ def _dump(results: Results) -> dict:
             }
             for name, m in results.machines.items()
         },
-        "findings": [
-            {
-                "id": f.id,
-                "check": f.check,
-                "machine": f.machine,
-                "machines": f.machines,
-                "subject": f.subject,
-                "summary": f.summary,
-                "state": f.state,
-                "first_seen": _stamp(f.first_seen),
-                "fingerprint": f.fingerprint,
-                "fix": None if f.fix is None else _dump_fix(f.fix),
-                "alternatives": [_dump_fix(a) for a in f.alternatives],
-                "facts": f.facts,
-            }
-            for f in results.findings
-        ],
+        "findings": [dump_finding(f) for f in results.findings],
+    }
+
+
+def dump_finding(f: Finding) -> dict:
+    """One finding as results.json holds it; load_finding reads it back."""
+    return {
+        "id": f.id,
+        "check": f.check,
+        "machine": f.machine,
+        "machines": f.machines,
+        "subject": f.subject,
+        "summary": f.summary,
+        "state": f.state,
+        "first_seen": _stamp(f.first_seen),
+        "fingerprint": f.fingerprint,
+        "fix": None if f.fix is None else _dump_fix(f.fix),
+        "alternatives": [_dump_fix(a) for a in f.alternatives],
+        "facts": f.facts,
     }
 
 
@@ -199,7 +201,7 @@ def _machine(m: dict) -> MachineResult:
     )
 
 
-def _finding(f: dict) -> Finding:
+def load_finding(f: dict) -> Finding:
     fix = f["fix"]
     return Finding(
         check=_str(f["check"]),
