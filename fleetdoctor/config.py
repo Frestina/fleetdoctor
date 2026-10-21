@@ -21,6 +21,9 @@ MODES = ("manual", "auto")
 NOTIFY = ("auto", "badge", "notification", "both")
 FIX_CLASSES = ("normal", "destructive", "needs_key")
 LEAVE_SCOPES = ("as-is", "always")
+# Bytes of a [[check]]'s run snippet. collect.py refuses a collector over
+# 100,000 bytes with its helpers and variables, so this leaves room for them.
+MAX_RUN = 64 * 1024
 
 # Built-in fix kinds from the spec's check table. User checks add user.<name>.
 FIX_KINDS = (
@@ -406,9 +409,17 @@ def _tool(table: dict, where: str, names: tuple[str, ...]) -> Tool:
 
 def _check(table: dict, where: str, names: tuple[str, ...]) -> Check:
     _known_keys(table, where, ("name", "run", "compare", "machines", "fix", "fix_class"))
+    name = _name(_take(table, where, "name", str), f"{where}.name")
     run = _take(table, where, "run", str)
     if not run.strip():
         raise ConfigError(f"{where}.run: is empty")
+    size = len(run.encode())
+    if size > MAX_RUN:
+        raise ConfigError(
+            f"{where}.run: check {name!r} is {size} bytes, over the limit of "
+            f"{MAX_RUN} bytes (64 KiB); put a longer script in a file on each "
+            "machine and run that"
+        )
     fix = _take(table, where, "fix", str, None)
     fix_class = _take(table, where, "fix_class", str, None)
     if fix is not None and not fix.strip():
@@ -423,7 +434,7 @@ def _check(table: dict, where: str, names: tuple[str, ...]) -> Check:
         _choice(fix_class, f"{where}.fix_class", FIX_CLASSES)
     machines = _take(table, where, "machines", list, None)
     return Check(
-        name=_name(_take(table, where, "name", str), f"{where}.name"),
+        name=name,
         run=run,
         machines=names if machines is None
         else _machine_list(machines, f"{where}.machines", names),

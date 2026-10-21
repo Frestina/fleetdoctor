@@ -27,6 +27,9 @@ report form, under the same "unknown" rules as built-in checks.
 - Report form: `ok`, or one or more `finding<TAB><subject><TAB><message>`
   lines. Nothing, or any other line, is unknown.
 - Parse and validate `fix` and `fix_class` here; running fixes is 013.
+- Review follow-ups: a `run` snippet too large for the call is refused when
+  the config loads. Any unexpected error in a command exits 2 with a
+  message, never a traceback with exit 1.
 
 ## Done when
 
@@ -35,3 +38,7 @@ report form, under the same "unknown" rules as built-in checks.
 - [x] Report: `ok` is clean; finding lines become findings with their
       subjects; nothing is unknown; a malformed line is unknown.
 - [x] A bad `fix_class` is a config error.
+- [x] A `run` snippet over the limit is a config error naming the check,
+      and `fleetdoctor check` exits 2 with nothing on stdout.
+- [x] An unexpected exception in any command exits 2, with a one-line
+      message on stderr and nothing on stdout.

@@ -402,7 +402,9 @@ The whole output is the value, and the check's name is the subject:
 or a timeout is unknown.
 
 Either form may set `machines = [...]` to run only on those machines. By
-default a user check runs on every machine in the list.
+default a user check runs on every machine in the list. A `run` snippet over
+64 KiB is refused when the config loads; a longer script belongs in a file on
+each machine, which the snippet runs.
 
 **Report form:** it judges on the machine itself and prints either `ok` or one
 line per finding, `finding<TAB><subject><TAB><message>`. Printing nothing is

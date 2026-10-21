@@ -50,6 +50,9 @@ def main(argv: list[str] | None = None) -> int:
     except (_Error, config.ConfigError, results.ResultsError) as e:
         print(f"fleetdoctor: {e}", file=sys.stderr)
         return EXIT_ERROR
+    except Exception as e:  # noqa: BLE001: a bug must never read as exit 1, drift
+        print(f"fleetdoctor: internal error: {type(e).__name__}: {e}", file=sys.stderr)
+        return EXIT_ERROR
 
 
 def _show(args) -> int:

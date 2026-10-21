@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fleetdoctor import config
+from fleetdoctor import collect, config
+from fleetdoctor.checks import user as user_check
 from fleetdoctor.config import ConfigError
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -410,6 +411,20 @@ class TypeTest(ConfigTest):
         for text, expected in cases:
             with self.subTest(expected=expected):
                 self.assertError(text, expected)
+
+    def test_a_run_snippet_over_the_limit_is_refused(self):
+        def text(size):
+            return MACHINES + f'[[check]]\nname = "huge"\nrun = "{"#" * size}"\n'
+        self.assertEqual(len(self.load(text(config.MAX_RUN)).checks[0].run),
+                         config.MAX_RUN)
+        self.assertError(text(config.MAX_RUN + 1),
+                         f"check[1].run: check 'huge' is {config.MAX_RUN + 1} bytes",
+                         "over the limit of 65536 bytes (64 KiB)")
+
+    def test_the_limit_leaves_room_in_the_call(self):
+        # The longest snippet, with the helpers before it, still fits.
+        rule = config.Check(name="huge", run="#" * config.MAX_RUN, machines=("bench",))
+        collect.build_script([user_check.check(rule)], "nonce")
 
     def test_finding_subject_may_contain_colons(self):
         cfg = self.load(MACHINES + '[[leave]]\nfinding = "user.x:bench:a:b"\n'

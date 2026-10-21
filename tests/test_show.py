@@ -259,6 +259,21 @@ class ExitCodeTest(CommandTest):
         self.assertEqual((code, out), (2, ""))
         self.assertIn("run fleetdoctor init", err)
 
+    def test_a_run_snippet_over_the_limit_is_an_error(self):
+        path = self.write_config()
+        path.write_text(path.read_text()
+                        + f'[[check]]\nname = "huge"\nrun = "{"#" * 70_000}"\n')
+        code, out, err = self.main("check", "--json")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("check 'huge' is 70000 bytes, over the limit", err)
+        self.assertEqual(self.fleet.calls(), [])
+
+    def test_an_unexpected_error_is_exit_2_and_never_drift(self):
+        with mock.patch("fleetdoctor.run.run", side_effect=ValueError("broke")):
+            code, out, err = self.main("check", "--json")
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(err, "fleetdoctor: internal error: ValueError: broke\n")
+
     def test_bad_arguments(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as e:
             cli.main(["nonsense"])
