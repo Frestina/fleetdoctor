@@ -22,6 +22,12 @@ Make a machine a viewer in one question.
   (`fleetdoctor --version` there), write the viewer config.
 - When the main machine does not answer: show the ssh error and let the user
   give `ssh_options` (for example `-o IdentityAgent=none`) and try again.
+- Then ask which machine in the main machine's list this one is, if any, and
+  write it as `machine`. The viewer config accepts `machine` (an alias, as
+  in `[machines]`), and a needs-key fix handed back for that machine runs
+  on the viewer without ssh, inline or in a window as on the main machine
+  (018's `viewer._run`). This replaces the backlog line "A needs-key fix for
+  the viewer's own machine".
 - Offer the notification timer (019), defaulting to yes only when Fleetwatch
   is not installed.
 
@@ -31,4 +37,8 @@ Make a machine a viewer in one question.
       shown.
 - [ ] A main machine without Fleet doctor installed: says so, nothing written.
 - [ ] Success writes a config holding only `main`, plus `ssh_options` when
-      the user gave options that made the main machine answer.
+      the user gave options that made the main machine answer, and
+      `machine` when the user named one.
+- [ ] With `machine = "<name>"`, a needs-key fix for that machine runs on
+      the viewer with no ssh call (fake `ssh` records none to it), and the
+      main machine re-checks it.
