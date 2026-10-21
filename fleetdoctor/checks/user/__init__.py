@@ -4,6 +4,7 @@ its fix kind, user.<name>."""
 
 import functools
 
+from fleetdoctor import diff as diffs
 from fleetdoctor.checks import Check
 from fleetdoctor.checks.user import judge
 from fleetdoctor.config import Check as Rule
@@ -41,3 +42,18 @@ def fix(finding: Finding, fix: Fix, config: Config) -> Step:
         raise Refused(f"{fix.kind} does not run on {finding.machine} in the config now")
     return Step("export FD_SUBJECT\n" + rule.fix, {"FD_SUBJECT": finding.subject},
                 recheck=judge.check_id(rule))
+
+
+def diff(finding: Finding, config: Config) -> diffs.Plan:
+    """A [[check]]'s fix is the user's own snippet: what it changes is not known.
+
+    The diff shows the snippet as the config has it now, and the subject it
+    would get. Nothing is read.
+    """
+    fix(finding, finding.fix, config)
+    rule = next(c for c in config.checks if judge.check_id(c) == finding.fix.kind)
+    text = (f"{finding.fix.kind} runs this on {finding.machine}, with FD_SUBJECT "
+            f"set to {diffs.safe(finding.subject)}:",
+            *(f"    {diffs.safe(line)}" for line in rule.fix.splitlines()),
+            "Fleet doctor cannot tell what it changes.")
+    return diffs.Plan({}, lambda _: diffs.Diff(text))

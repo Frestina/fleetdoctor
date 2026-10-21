@@ -20,6 +20,11 @@ Every call's script is built before any call is made, so fixes too large to
 send stop the command before anything runs, never part way. file.copy reads
 the file from its source first, in a call of its own that changes nothing.
 
+A destructive fix (ticket 014) runs only for a finding whose diff the user
+was shown (diff.py), and gets from it what was shown as lost (fd_lost, in
+sh/shown.sh): its template checks that is still what is there before it
+destroys anything, so a file edited since is never lost unseen.
+
 A call holds its machine's lock, as a run's does, so fixes never overlap a
 run or another fix on the same machine.
 """
@@ -48,6 +53,8 @@ LOG = "log"
 # template; 64 KiB is 87,384 bytes of base64.
 COPY_MAX = 64 * 1024
 _MODE = re.compile(r"[0-7]{1,4}")
+# fd_lost and fd_show, for destructive fixes and the reads behind diffs.
+SHOWN = Path(collect.__file__).resolve().parent / "sh" / "shown.sh"
 
 
 class FixError(Exception):
@@ -79,21 +86,27 @@ class Step:
 
     code: the kind's template. variables: its FD_ values, set shell-quoted
         before it. recheck: the id of the check whose collector runs again
-        after it. read: a file it needs from another machine first.
+        after it. read: a file it needs from another machine first. guarded:
+        the variables a destructive fix takes from the diff the user was
+        shown (diff.Diff.guard), which it checks against what is there.
     """
 
     code: str
-    variables: Mapping[str, str]
+    variables: Mapping[str, str | tuple[str, ...]]
     recheck: str
     read: Read | None = None
+    guarded: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Outcome:
+    """What one fix did. said: the lines it printed, when it ran and exited 0."""
+
     finding: Finding
     fix: Fix
     fixed: bool
     reason: str | None = None  # why it failed
+    said: tuple[str, ...] = ()
 
 
 def in_home(path: str) -> str:
@@ -131,6 +144,7 @@ def apply(
     checks: Sequence[Check],
     chosen: Sequence[tuple[Finding, Fix]],
     *,
+    diffs: Mapping[str, Mapping[str, str]] | None = None,
     requested_from: str | None = None,
     deadline: float = collect.DEADLINE,
     limit: int = collect.OUTPUT_LIMIT,
@@ -139,10 +153,13 @@ def apply(
     """Carry out each chosen fix, record the results and log every attempt.
 
     chosen holds each finding with the fix to run, which the user has
-    approved. Returns an outcome for each, in the same order. Raises
+    approved. diffs maps the id of each finding whose diff the user was
+    shown to that diff's guard (diff.Diff.guard); a destructive fix runs
+    only for those. Returns an outcome for each, in the same order. Raises
     FixError, with nothing run, when the fixes for a machine are too large
     for one call.
     """
+    diffs = {} if diffs is None else diffs
     state_dir = results.state_dir() if state_dir is None else state_dir
     if requested_from is None:
         requested_from = next((m.name for m in config.machines if m.local),
@@ -158,6 +175,13 @@ def apply(
             if check is None or not check.applies_to(machines[finding.machine]):
                 raise Refused(f"its check, {shown(s.recheck)}, does not run on "
                               f"{finding.machine} in the config now")
+            if fix.fix_class == "destructive":
+                guard = diffs.get(finding.id)
+                if guard is None or any(not guard.get(v) for v in s.guarded):
+                    raise Refused("it is destructive, and what it would change "
+                                  "was not shown first")
+                s = dataclasses.replace(
+                    s, variables={**s.variables, **{v: guard[v] for v in s.guarded}})
             steps[i] = s
         except Refused as e:
             outcomes[i] = Outcome(finding, fix, False, str(e))
@@ -267,22 +291,11 @@ def _read(
         if s.read is not None:
             sources.setdefault(s.read.machine, {})[i] = s.read
     contents: dict[int, dict[str, str]] = {}
-
-    def visit(name: str):
-        reads = sources[name]
-        lock = state_dir / "locks" / f"{name}.lock"
-        with locks.held(lock, wait=deadline) as got:
-            if not got:
-                return None
-            return collect.collect(
-                machines[name],
-                [Check(f"read:{i}", r.code, r.variables, machines=(name,))
-                 for i, r in reads.items()],
-                config.ssh_options, deadline, limit,
-            )
-
-    with ThreadPoolExecutor(max(len(sources), 1)) as pool:
-        got = dict(zip(sources, pool.map(visit, sources)))
+    got = reads(config, {
+        machines[name]: [Check(f"read:{i}", r.code, r.variables, machines=(name,))
+                         for i, r in rs.items()]
+        for name, rs in sources.items()
+    }, deadline, limit, state_dir)
     for name, facts in got.items():
         for i, r in sources[name].items():
             try:
@@ -290,6 +303,31 @@ def _read(
             except Refused as e:
                 outcomes[i] = Outcome(*chosen[i], False, f"cannot copy it from {name}: {e}")
     return contents
+
+
+def reads(
+    config: Config,
+    calls: Mapping[Machine, Sequence[Check]],
+    deadline: float,
+    limit: int,
+    state_dir: Path,
+) -> dict[str, collect.MachineFacts | None]:
+    """Run code that changes nothing: one call per machine, in parallel.
+
+    Each call holds its machine's lock, as a run's does. Returns machine
+    name to its facts, or None when another run or fix held the lock past
+    the deadline.
+    """
+    def visit(machine: Machine) -> collect.MachineFacts | None:
+        lock = state_dir / "locks" / f"{machine.name}.lock"
+        with locks.held(lock, wait=deadline) as got:
+            if not got:
+                return None
+            return collect.collect(machine, calls[machine], config.ssh_options,
+                                   deadline, limit)
+
+    with ThreadPoolExecutor(max(len(calls), 1)) as pool:
+        return dict(zip((m.name for m in calls), pool.map(visit, calls)))
 
 
 def _content(facts: collect.MachineFacts | None, i: int, r: Read,
@@ -381,10 +419,12 @@ def _outcome(
     if why is None and (r is None or recheck not in r.facts):
         why = "it did not run"
     if why is not None:
-        return failed(f"the re-check is unknown: {why}")
+        return Outcome(*chosen, False, f"the re-check is unknown: {why}",
+                       tuple(facts.facts.get(_fix_id(i), ())))
+    said = tuple(facts.facts.get(_fix_id(i), ()))
     if any(f.id == finding.id for f in new.findings):
-        return failed("the re-check still finds it")
-    return Outcome(*chosen, True)
+        return Outcome(*chosen, False, "the re-check still finds it", said)
+    return Outcome(*chosen, True, said=said)
 
 
 def _mark(new: results.Results, config: Config, checks: Sequence[Check],

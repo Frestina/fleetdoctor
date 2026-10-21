@@ -47,8 +47,20 @@ Paths already ruled out are not here; they are under
   unknown reasons when it fails next.
 - **Backups before destructive fixes.** Copy a file to
   `~/.local/state/fleetdoctor/backup/` on its machine before deleting or
-  overwriting it. Not in the spec; worth deciding once destructive fixes
-  exist (014).
+  overwriting it. Not in the spec. Since 014, `stow.replace` already moves
+  what it deletes aside before stow links, so keeping it would be a rename
+  in place of the `rm -rf`; `file.copy` over a file would need a copy.
+- **A directory in stow's way is guarded by its listing, not its
+  contents.** What `stow.replace` checks before deleting a directory is
+  the kind, size, modification time and path of everything in it, so an
+  edit that keeps a file's size and time goes unnoticed. Hashing every
+  file would close it at the cost of reading the whole directory twice.
+  Found in 014.
+- **What a pull would bring from another machine.** The diff of
+  `git.pull-ff` lists the commits in the machine's last fetch of its
+  upstream. Behind another machine with nothing new in that fetch, it says
+  the pull fetches first, without listing the commits; the main machine's
+  clone could list them. Worth it with 015. Found in 014.
 - **`file.copy` of files over 64 KiB.** The bytes travel base64 in the
   fix's `bash -c` argument, so 013 refuses a larger file with a message.
   Sending them on the call's stdin, outside the framed fix, would lift the

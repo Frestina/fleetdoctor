@@ -21,6 +21,7 @@ Findings, all with the rule's path as subject:
   the file, the machines that have it do not agree, or `same = false`
 - a link to nothing: no fix
 - content differs from the reference group: file.copy over it (destructive)
+  where it is a plain file, else no fix
 - no reference group: one finding across machines listing the groups
 - a plain file where the others have a link, or the other way: no fix
 
@@ -131,8 +132,11 @@ def judge(rule: File, stow: Stow | None, main: str | None,
             f"{rule.path} differs here ({_content(content)}) from "
             f"{', '.join(ref.machines)} ({_content(ref.value)})",
             {**content, "reference": ref.value["sha256"], "source": source},
+            # Over a plain file only: through a link it would change a file
+            # elsewhere, and in place of one the path's kind would change.
             fix=Fix("file.copy", "destructive",
-                    f"copy {rule.path} from {source} over the one here"),
+                    f"copy {rule.path} from {source} over the one here")
+            if have[machine].kind == "file" else None,
         ))
     verdict.findings.extend(_kinds(
         rule.path, {m: have[m] for m in ref.machines if m not in stows}))

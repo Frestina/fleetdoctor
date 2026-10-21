@@ -312,7 +312,9 @@ Notes on the table:
   stowed are one finding per package, and so is a package the config expects
   that is not in the stow dir (no fix). Something in the way is one finding
   per path, `~/...`: `stow.replace` for a plain file, directory or other
-  link, with `stow.adopt` beside it for a plain file. Another package's file
+  link, with `stow.adopt` beside it for a plain file at the path of one
+  package's own file (not a plain file where a package has a directory).
+  Another package's file
   in the way is reported with no fix: which package should have the path is
   the user's call.
 - **Config files, in detail.** Existence is judged first, then content. A
@@ -330,7 +332,10 @@ Notes on the table:
   is not compared with nothing. A plain file or another link in stow's way
   does not count, so stray copies cannot outvote the right file. Whether the
   path is a link or a plain file is compared only among machines stow does
-  not own. With `same = false` there is
+  not own. `file.copy` over a file with other content is offered only where
+  that file is a plain file: through a link it would change a file
+  elsewhere, and in place of one it would change the path's kind, so a link
+  with other content is reported with no fix. With `same = false` there is
   no reference, so a missing file has no copy to offer either. A stow package
   holds the path only where the stow check judges it: a package in `packages`,
   and a file stow's ignore lists keep. A file on a machine outside `machines`
@@ -388,7 +393,19 @@ Notes on the table:
   runs on every machine. No hosts file means it does not apply there, which
   is known, not unknown; a hosts file it cannot read is unknown.
 - **Diffs at fix time.** The hourly call collects hashes, not contents. A diff
-  shown before a destructive fix is fetched when the user asks for it.
+  shown before a destructive fix is fetched when the user asks for it, with
+  one read-only call per machine holding its lock, by `fleetdoctor diff` or
+  by `fleetdoctor fix` before it asks. What it shows: for something in the
+  way of a stow link, a unified diff from the plain file to the package's own
+  file (anything else in the way, or several packages, in words: a link's
+  target, a directory's first 200 entries); for `file.copy`, from the file
+  there, or nothing, to the source's; for `git.push` and `git.pull-ff`, the
+  commits they would move as the machine last fetched its upstream; for a
+  user fix, its snippet and subject, since what a snippet changes cannot be
+  known. A file over 1 MiB or not UTF-8 text is described by its size and
+  hash. What was read must still be what the check found (the same hash, the
+  same HEAD), or the diff is refused with "check again first". Contents are
+  shown with control characters other than tab written `\xNN`.
 
 ### User-written checks
 
@@ -490,7 +507,9 @@ classed by default.
 - **normal:** may be approved for auto mode.
 - **destructive:** deletes or overwrites files, or rewrites git history.
   Always asks, in either mode, and shows what will be lost first (the diff, or
-  the commits). Approvals for a destructive kind are ignored with a warning.
+  the commits); the default answer is No. With no terminal to ask on, it
+  refuses and nothing runs: it never assumes yes. Approvals for a destructive
+  kind are ignored with a warning.
   Removing a symlink is not destructive: no data goes with it. Removing a
   regular file or directory, or overwriting one, is.
 - **needs key:** needs the user's ssh key, such as pushing dotfiles. Fleet
@@ -546,6 +565,24 @@ would end up approving nearly every finding once.
   `$HOME` only. The copy gets the source's read and write bits, less what
   a new file there would not have (0666 less the umask), so it is never more
   readable than the source and never executable.
+- **A destructive fix destroys only what was shown.** The read behind its
+  diff reports what each path it would destroy holds: a file's sha256, a
+  link's target, a directory's listing (the kind, size, modification time
+  and path of everything in it). The fix gets that and checks it again
+  right before it destroys anything; when it differs, the fix changes
+  nothing and fails, "changed since it was shown". The engine refuses a
+  destructive fix whose diff was not shown.
+- `stow.replace` and `stow.adopt` move what is in the way aside first, into
+  a new directory beside it, check it there, and then run `stow` to link the
+  packages. When stow fails, it goes back and nothing changed. `stow.replace`
+  then deletes what was moved aside. `stow.adopt` puts the plain file over
+  the package's own file, which must also still be what was shown, and
+  reports the change it made in the dotfiles as a diff. It adopts that one
+  file itself rather than running `stow --adopt`, which would take every
+  plain file in the package's way. A `~/.stowrc` stops both, as below.
+- `file.copy` over a file renames the copy over it, so it is replaced whole
+  or not at all, and only while it is a plain file. It keeps its own
+  permission bits, less any read or write bit the source lacks.
 - `stow.link` and `stow.unlink` run `stow` itself; a conflict makes stow
   change nothing and the fix fails with it. stow adds the options in a
   `~/.stowrc` to its own, and one such as `--adopt` would make it do more
@@ -556,8 +593,9 @@ would end up approving nearly every finding once.
   do.
 - **Choosing among fixes.** A finding may offer more than one fix, such as
   `stow.adopt` beside `stow.replace`. When Fleet doctor asks about such a
-  finding, it offers each fix and the answer picks one; the default is still
-  No. `--use <kind>` picks one without the choice, and is refused before
+  finding, it offers each fix, numbered, and the answer picks one by its
+  number or kind; anything else, `y` included, is No. `--use <kind>` picks
+  one without the choice, and is still asked about; it is refused before
   anything runs unless every finding named offers that kind. A fix applied
   without asking (auto mode, `fix --approved`, the unattended hourly run) is
   the first offered fix that an approval covers, which is what `approved` in

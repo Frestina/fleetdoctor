@@ -198,7 +198,8 @@ class StaleLinkTest(FixTest):
         for ids, why in (
             (["stow:bench:~/nothing"], "is not a current finding"),
             ([self.ids[0], "stow:bench:~/x"],
-             "its fix, stow.replace, is destructive, which is not yet supported"),
+             "stow:bench:~/x: its fix is destructive, and there is no terminal to "
+             "ask on; nothing was run"),
             (["stow:crate:~/y"], "has no fix"),
         ):
             with self.subTest(ids=ids):
@@ -556,12 +557,13 @@ class FileCopyTest(FixTest):
         self.assertIn("is outside $HOME once links are followed", out)
         self.assertEqual(os.listdir(outside), [])
 
-    def test_a_copy_over_a_file_is_not_yet_supported(self):
+    def test_a_copy_over_a_file_needs_a_terminal(self):
+        # The copy over a file itself is in test_destructive (ticket 014).
         self.fleet.write("bench", self.PATH, "different\n")
         self.main("check")
         code, _, err = self.fix(self.id)
         self.assertEqual(code, 2)
-        self.assertIn("its fix, file.copy, is destructive, which is not yet supported", err)
+        self.assertIn("its fix is destructive, and there is no terminal to ask on", err)
         self.assertEqual(self.fleet.path("bench", self.PATH).read_text(), "different\n")
 
 

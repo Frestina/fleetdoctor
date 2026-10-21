@@ -8,7 +8,8 @@ Findings, by subject:
 - a package: not stowed or partly stowed (stow.link), stowed where `only`
   excludes the machine (stow.unlink), or expected and not in the stow dir
 - a path, ~/...: something in the way of a stow link (stow.replace, and
-  stow.adopt for a plain file), or a stale link into the stow dir
+  stow.adopt for a plain file where one package has its own file), or a
+  stale link into the stow dir
   (stow.remove-stale-link). A plain file in the way carries its sha256 in
   the facts, so its fingerprint changes when it is edited.
 - the stow dir itself, when it is missing on the machine
@@ -139,6 +140,8 @@ def _machine(stow: Stow, machine: str, facts: _Facts) -> list[Finding]:
                     way["sha256"] = "sha256:" + facts.content[f.at]
                 if name not in way["packages"]:
                     way["packages"].append(name)
+                # The package's own file is there, not a directory of it.
+                way["own"] = way.get("own", False) or f.path == f.at
 
     for at, way in sorted(in_the_way.items()):
         findings.append(_in_the_way(stow, machine, at, way))
@@ -198,7 +201,8 @@ def _in_the_way(stow: Stow, machine: str, at: str, way: dict) -> Finding:
         machine, f"~/{at}",
         f"~/{at} is {what} where {packages}'s stow link should be", facts,
         fix=replace,
-        alternatives=(adopt,) if state == "file" and len(way["packages"]) == 1 else (),
+        alternatives=(adopt,) if state == "file" and len(way["packages"]) == 1
+        and way["own"] else (),
     )
 
 

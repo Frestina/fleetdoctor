@@ -9,8 +9,9 @@ import os
 import shlex
 import subprocess
 import sys
+from collections.abc import Sequence
 
-from fleetdoctor import __version__, checks, config, findings, fix, results, run, show
+from fleetdoctor import __version__, checks, config, diff, findings, fix, results, run, show
 from fleetdoctor.show import EXIT_ERROR
 
 
@@ -44,8 +45,16 @@ def build_parser() -> argparse.ArgumentParser:
     fix = commands.add_parser(
         "fix", help="fix findings, asking before each",
         description="Fix findings, asking before each; the default answer is No. "
+        "A destructive fix shows what it would change first, and needs a "
+        "terminal to ask on. "
         "Exit codes: 0 every fix said yes to is fixed, 1 one failed, 2 error.")
     fix.add_argument("findings", nargs="+", metavar="finding-id")
+    fix.add_argument("--use", metavar="KIND",
+                     help="the fix to offer, where a finding has more than one")
+
+    diff_ = commands.add_parser(
+        "diff", help="fetch and show what a finding's fix would change")
+    diff_.add_argument("finding", metavar="finding-id")
 
     leave = commands.add_parser(
         "leave", help="mark a finding as on purpose, with a rule in the config")
@@ -67,8 +76,11 @@ def main(argv: list[str] | None = None) -> int:
             return _leave(args)
         if args.command == "fix":
             return _fix(args)
+        if args.command == "diff":
+            return _diff(args)
         return _show(args)
-    except (_Error, config.ConfigError, results.ResultsError, fix.FixError) as e:
+    except (_Error, config.ConfigError, results.ResultsError, fix.FixError,
+            diff.Unavailable) as e:
         print(f"fleetdoctor: {e}", file=sys.stderr)
         return EXIT_ERROR
     except Exception as e:  # noqa: BLE001: a bug must never read as exit 1, drift
@@ -133,19 +145,13 @@ def _leave(args) -> int:
     return 0
 
 
-def _fix(args) -> int:
-    """Ask about each finding's fix, then carry out those said yes to.
-
-    Every finding named must be a current one with a normal fix, or nothing
-    runs. The answers all come first, so each machine's fixes go in one call.
-    """
-    cfg = _main_config()
+def _current(cfg: config.Config, wanted, ids: Sequence[str]) -> list[findings.Finding]:
+    """The current findings named, each with a fix it has not had yet, or _Error."""
     stored = results.load(results.state_dir() / results.FILE)
-    wanted = checks.for_config(cfg)
     now = datetime.datetime.now(datetime.timezone.utc)
     current = {f.id: f for f in show.report(cfg, stored, wanted, now).findings}
-    chosen = []
-    for fid in dict.fromkeys(args.findings):
+    named = []
+    for fid in dict.fromkeys(ids):
         finding = current.get(fid)
         if finding is None:
             raise _Error(f"{show.plain(fid)!r} is not a current finding; "
@@ -155,33 +161,112 @@ def _fix(args) -> int:
                          "looks again")
         if finding.fix is None:
             raise _Error(f"{show.plain(fid)} has no fix")
-        if finding.fix.fix_class != "normal":
-            raise _Error(f"{show.plain(fid)}: its fix, {finding.fix.kind}, is "
-                         f"{finding.fix.fix_class.replace('_', ' ')}, which is not "
-                         "yet supported")
-        chosen.append((finding, finding.fix))
+        named.append(finding)
+    return named
 
-    said_yes = [(f, x) for f, x in chosen if _ask(f, x)]
+
+def _fix(args) -> int:
+    """Ask about each finding's fix, then carry out those said yes to.
+
+    Every finding named must be a current one with a fix that can run, and
+    offer the --use kind when one is given, or nothing runs. A destructive
+    fix needs a terminal to ask on, and its diff is fetched and shown before
+    it is asked about. The answers all come first, so each machine's fixes
+    go in one call.
+    """
+    cfg = _main_config()
+    wanted = checks.for_config(cfg)
+    offered: list[tuple[findings.Finding, tuple[findings.Fix, ...]]] = []
+    for finding in _current(cfg, wanted, args.findings):
+        fid = finding.id
+        fixes = finding.fixes
+        if args.use is not None:
+            fixes = tuple(x for x in fixes if x.kind == args.use)
+            if not fixes:
+                kinds = ", ".join(x.kind for x in finding.fixes)
+                raise _Error(f"{show.plain(fid)} offers no {show.plain(args.use)} fix "
+                             f"(it offers {kinds}); nothing was run")
+        for x in fixes:
+            if x.fix_class == "needs_key":
+                raise _Error(f"{show.plain(fid)}: its fix, {x.kind}, is needs key, "
+                             "which is not yet supported")
+        offered.append((finding, fixes))
+
+    destructive = [f for f, fixes in offered
+                   if any(x.fix_class == "destructive" for x in fixes)]
+    if destructive and not sys.stdin.isatty():
+        raise _Error(f"{show.plain(destructive[0].id)}: its fix is destructive, and "
+                     "there is no terminal to ask on; nothing was run")
+    try:
+        shown = dict(zip((f.id for f in destructive), diff.fetch(cfg, destructive)))
+    except diff.Unavailable as e:
+        raise _Error(f"{e}; nothing was run") from None
+
+    said_yes = []
+    for finding, fixes in offered:
+        chosen = _ask(finding, fixes, shown.get(finding.id))
+        if chosen is not None:
+            said_yes.append((finding, chosen))
     if not said_yes:
         print("nothing fixed")
         return 0
-    outcomes = fix.apply(cfg, wanted, said_yes)
+    outcomes = fix.apply(cfg, wanted, said_yes,
+                         diffs={i: d.guard for i, d in shown.items()})
     for o in outcomes:
         if o.fixed:
             print(f"fixed {show.plain(o.finding.id)}")
         else:
             print(f"failed {show.plain(o.finding.id)}: {show.plain(o.reason or '')}")
+        d = shown.get(o.finding.id)
+        report = d.after.get(o.fix.kind) if d is not None else None
+        change = report(o.said) if report is not None else None
+        if change is not None:
+            print("\n".join(f"  {line}" for line in change.split("\n")))
     return 0 if all(o.fixed for o in outcomes) else show.EXIT_ATTENTION
 
 
-def _ask(finding: findings.Finding, fx: findings.Fix) -> bool:
-    """Whether the user says yes to this fix. Anything but y or yes is No."""
+def _ask(finding: findings.Finding, fixes: Sequence[findings.Fix],
+         shown: diff.Diff | None) -> findings.Fix | None:
+    """The fix the user says yes to, or None. Anything not asked for is No.
+
+    One fix is yes only with y or yes. Among several, the answer is a fix's
+    number or kind.
+    """
     print(f"{show.plain(finding.id)}\n  {show.plain(finding.summary)}")
-    print(f"fix: {show.plain(fx.description)} ({fx.kind})? [y/N] ", end="", flush=True)
+    if shown is not None:
+        print("\n".join(shown.text))
+
+    def what(x: findings.Fix) -> str:
+        return (f"{show.plain(x.description)} "
+                f"({x.kind}, {x.fix_class.replace('_', ' ')})")
+
+    if len(fixes) == 1:
+        print(f"fix: {what(fixes[0])}? [y/N] ", end="", flush=True)
+    else:
+        for n, x in enumerate(fixes, 1):
+            print(f"  {n}) {what(x)}")
+        numbers = "/".join(str(n) for n in range(1, len(fixes) + 1))
+        print(f"fix with which? [{numbers}/N] ", end="", flush=True)
     answer = sys.stdin.readline()
     if not answer.endswith("\n"):
         print()  # no line was typed, so end the prompt's
-    return answer.strip().lower() in ("y", "yes")
+    answer = answer.strip().lower()
+    if len(fixes) == 1:
+        return fixes[0] if answer in ("y", "yes") else None
+    for n, x in enumerate(fixes, 1):
+        if answer in (str(n), x.kind):
+            return x
+    return None
+
+
+def _diff(args) -> int:
+    """Fetch and show what a finding's fix would change."""
+    cfg = _main_config()
+    [finding] = _current(cfg, checks.for_config(cfg), [args.finding])
+    [shown] = diff.fetch(cfg, [finding])
+    print(f"{show.plain(finding.id)}\n  {show.plain(finding.summary)}")
+    print("\n".join(shown.text))
+    return 0
 
 
 def _edit() -> int:

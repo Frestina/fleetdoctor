@@ -38,10 +38,10 @@ shown first.
 
 ## Done when
 
-- [ ] Plain-copy hosts file: diff shown, confirmed, replaced by the link,
+- [x] Plain-copy hosts file: diff shown, confirmed, replaced by the link,
       re-checked clean. (Scenario 4, fix.)
-- [ ] Empty answer and no terminal both leave the file untouched.
-- [ ] `stow.adopt` reports the dotfiles change it caused.
-- [ ] Plain-copy hosts file: asking offers `stow.replace` and `stow.adopt`;
+- [x] Empty answer and no terminal both leave the file untouched.
+- [x] `stow.adopt` reports the dotfiles change it caused.
+- [x] Plain-copy hosts file: asking offers `stow.replace` and `stow.adopt`;
       `--use stow.adopt` adopts without the choice; `--use` with a kind the
       finding does not offer changes nothing.

@@ -1,13 +1,26 @@
-"""The git repos check (ticket 007): collect.sh on each machine, judge.py here."""
+"""The git repos check (ticket 007): collect.sh on each machine, judge.py here.
+
+The diff of its fixes (ticket 014), the commits they would move, is read with
+diff-commits.sh.
+"""
 
 import functools
+import re
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from fleetdoctor.checks import Check
+from fleetdoctor import diff as diffs
+from fleetdoctor.checks import Check, fields
 from fleetdoctor.checks.repo import judge
-from fleetdoctor.config import Repo
+from fleetdoctor.config import Config, Repo
+from fleetdoctor.findings import Finding
+from fleetdoctor.fix import Refused
 
-_COLLECTOR = Path(__file__).resolve().parent / "collect.sh"
+_HERE = Path(__file__).resolve().parent
+_COLLECTOR = _HERE / "collect.sh"
+_DIFF = _HERE / "diff-commits.sh"
+_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_COUNT = re.compile(r"0|[1-9][0-9]{0,8}")
 
 
 def check(repo: Repo, main: str | None = None) -> Check:
@@ -22,3 +35,61 @@ def check(repo: Repo, main: str | None = None) -> Check:
         variables={"FD_PATH": repo.path, "FD_FETCH": "yes" if repo.fetch else "no"},
         judge=functools.partial(judge.judge, repo, judge.Clone(repo.path, main)),
     )
+
+
+def diff(finding: Finding, config: Config) -> diffs.Plan:
+    """The commits git.push or git.pull-ff would move, as the last fetch left them."""
+    if not any(r.path == finding.subject for r in config.repos):
+        raise Refused(f"the config has no [[repo]] for {finding.subject} now")
+    kind = finding.fix.kind
+    if kind not in ("git.push", "git.pull-ff"):
+        raise Refused(f"there is no diff for {kind}")
+    return diffs.Plan(
+        {finding.machine: (_DIFF.read_text(), {
+            "FD_PATH": finding.subject,
+            "FD_RANGE": "push" if kind == "git.push" else "pull"})},
+        functools.partial(_show, finding),
+    )
+
+
+def _show(finding: Finding, lines: Mapping[str, Sequence[str]]) -> diffs.Diff:
+    facts = finding.facts if isinstance(finding.facts, dict) else {}
+    head, count, commits = None, None, []
+    try:
+        for line in lines[finding.machine]:
+            row = fields(line)
+            if row[0] == "head" and len(row) == 2 and _SHA.fullmatch(row[1]):
+                head = row[1]
+            elif row[0] == "count" and len(row) == 2 and _COUNT.fullmatch(row[1]):
+                count = int(row[1])
+            elif row[0] == "commit" and len(row) == 3 and _SHA.fullmatch(row[1]):
+                commits.append((row[1], row[2]))
+            else:
+                raise ValueError(line)
+    except ValueError:
+        raise diffs.Unavailable("the read did not read right") from None
+    if head is None or count is None:
+        raise diffs.Unavailable("the read did not read right")
+    if head != facts.get("head"):
+        raise diffs.Unavailable(f"{finding.subject} on {finding.machine} is at another "
+                                "commit since the check; check again first")
+
+    upstream = facts.get("upstream")
+    if finding.fix.kind == "git.push":
+        text = [f"git.push pushes {_commits(count)} to {upstream}:"]
+    elif count:
+        text = [f"git.pull-ff brings {_commits(count)} from {upstream}, as "
+                f"{finding.machine} last fetched it:"]
+    else:
+        ahead = ", ".join(sorted(facts.get("behind", {}).get("machines", {})))
+        text = [f"{finding.machine}'s last fetch of {upstream} holds nothing to pull; "
+                f"the pull fetches first, and brings what {ahead or 'the others'} "
+                "pushed"]
+    text += [f"    {sha[:7]} {diffs.safe(subject)}" for sha, subject in commits]
+    if count > len(commits):
+        text.append(f"    and {count - len(commits)} more")
+    return diffs.Diff(tuple(text))
+
+
+def _commits(n: int) -> str:
+    return "1 commit" if n == 1 else f"{n} commits"
