@@ -42,6 +42,10 @@ and logged.
     in one call, write in another. Fails if the file appeared meanwhile; never
     overwrites.
   - `user.<name>` with `fix_class = "normal"`, subject in `$FD_SUBJECT`.
+    A `fix` snippet travels in the same call as the re-check, so it gets the
+    same 64 KiB limit as `run`, refused when the config loads, as 011 does
+    for `run`. A call whose fixes together would still be too large is
+    refused with a message before anything runs, never cut short.
 - No fix touches a running process.
 
 ## Done when
@@ -53,3 +57,4 @@ and logged.
 - [ ] Three fixes on one machine use one ssh call (fake `ssh`).
 - [ ] Every attempt is logged, failures included.
 - [ ] Empty input at the manual prompt does nothing.
+- [ ] A `fix` snippet over 64 KiB is a config error naming the check.
