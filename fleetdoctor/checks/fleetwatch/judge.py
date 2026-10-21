@@ -13,6 +13,9 @@ maps to a machine in Fleet doctor's list:
 
 Findings, on the machine the file is on, none with a fix (the user edits the
 list):
+- hosts: a file Fleetwatch refuses, because a line has no ssh target. It
+  then watches nothing, so the file is never clean, and is the one finding:
+  comparing it would only add noise
 - missing:<machine>: a machine in Fleet doctor's list with no line
 - extra:<label>: a line that maps to no machine; lines sharing a label are
   one finding
@@ -56,16 +59,23 @@ def judge(names: Sequence[str], facts: Mapping[str, Sequence[str]]) -> Judgement
 
 
 def _judge(machine: str, f: _Facts, names: Sequence[str]) -> list[Finding]:
+    rows = [words for line in f.lines if (words := line.split("#", 1)[0].split())]
+    refused = next((words[0] for words in rows if len(words) < 2), None)
+    if refused is not None:
+        return [_finding(
+            machine, "hosts",
+            f"{_FILE}: '{refused}' has no ssh target, so Fleetwatch reads none "
+            "of this file",
+            {"state": "refused", "label": refused},
+        )]
+
     found: set[str] = set()
     extra: dict[str, list[dict]] = {}  # label to its lines, in file order
-    for line in f.lines:
-        words = line.split("#", 1)[0].split()
-        if not words:
-            continue
-        label, target, hostname = (words + [None, None])[:3]
+    for words in rows:
+        label, target, hostname = (words + [None])[:3]
         if target == "local" or (hostname is not None and hostname == f.hostname):
             found.add(machine)
-        elif target is not None and target.rpartition("@")[2] in names:
+        elif target.rpartition("@")[2] in names:
             found.add(target.rpartition("@")[2])
         elif label in names:
             found.add(label)
@@ -79,8 +89,7 @@ def _judge(machine: str, f: _Facts, names: Sequence[str]) -> list[Finding]:
         for name in names if name not in found
     ]
     for label, lines in extra.items():
-        targets = ", ".join("no target" if x["target"] is None else x["target"]
-                            for x in lines)
+        targets = ", ".join(x["target"] for x in lines)
         findings.append(_finding(
             machine, f"extra:{shown(label)}",
             f"{_FILE} has a line for {label} ({targets}), which is not in "

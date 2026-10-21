@@ -110,6 +110,21 @@ class FindingTest(FleetwatchTest):
         self.assertEqual([x["target"] for x in f.facts["lines"]],
                          ["192.0.2.20", "192.0.2.21"])
 
+    def test_a_file_fleetwatch_refuses_is_one_finding(self):
+        self.write("anvil", text="anvil local\nbench bench\ncrate\n")
+        r = self.run_()
+        [f] = r.findings
+        self.assertEqual(f.id, "fleetwatch:anvil:hosts")
+        self.assertIsNone(f.fix)
+        self.assertIn("'crate' has no ssh target, so Fleetwatch reads none", f.summary)
+        self.assertEqual(f.facts, {"state": "refused", "label": "crate"})
+        self.assertEqual(self.states(r), {"anvil": "drift", "bench": "clean",
+                                          "crate": "clean"})
+
+    def test_a_label_with_only_a_comment_after_it_is_refused(self):
+        self.write("anvil", text="oldbox # 192.0.2.20\n" + HOSTS)
+        self.assertEqual(set(self.found(self.run_())), {"fleetwatch:anvil:hosts"})
+
     def test_an_empty_hosts_file_misses_every_machine(self):
         self.write("crate", text="")
         self.assertEqual(set(self.found(self.run_())),

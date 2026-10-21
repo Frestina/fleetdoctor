@@ -374,7 +374,9 @@ Notes on the table:
   label names. Findings are on the machine holding the file, with no fix:
   `missing:<machine>` for a machine with no line
   (`fleetwatch:xps:missing:old-laptop`) and `extra:<label>` for a line that
-  maps to no machine, lines sharing a label being one finding. The check
+  maps to no machine, lines sharing a label being one finding. A file
+  Fleetwatch would refuse, with a line that has no ssh target, is one
+  finding, `hosts` (`fleetwatch:xps:hosts`), and never clean. The check
   runs on every machine. No hosts file means it does not apply there, which
   is known, not unknown; a hosts file it cannot read is unknown.
 - **Diffs at fix time.** The hourly call collects hashes, not contents. A diff

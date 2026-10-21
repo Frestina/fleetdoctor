@@ -25,6 +25,8 @@ so a machine is not watched by one tool and forgotten by the other.
   from the hosts file, or a hosts line with no machine, is a finding. No fix.
 - No hosts file on a machine: the check does not apply there. That is not
   unknown; absence is known.
+- Review follow-up: a hosts file Fleetwatch refuses to read is a finding of
+  its own, never clean (rule 1).
 
 ## Done when
 
@@ -32,3 +34,6 @@ so a machine is not watched by one tool and forgotten by the other.
 - [x] A machine missing from the hosts file, and an extra hosts line: one
       finding each.
 - [x] No hosts file: no finding and no unknown.
+- [x] A hosts file Fleetwatch would refuse (a line with no ssh target): one
+      finding on that machine, subject `hosts`, no fix, saying why, and no
+      missing or extra findings for that file. Never clean.
