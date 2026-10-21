@@ -15,8 +15,9 @@ running from an old copy.
 
 ## Spec
 
-- [Built-in checks](../SPEC.md#built-in-checks), the tool row and the
-  "why the location check looks in three places" note
+- [Built-in checks](../SPEC.md#built-in-checks), the tool row, the "why the
+  location check looks in three places" note and the "tool locations, in
+  detail" note
 - [Config](../SPEC.md#config), `[[tool]]`
 
 ## Scope
@@ -31,6 +32,15 @@ running from an old copy.
 - Judge: a location outside the configured `path` is a finding; with no
   `path`, locations are compared across machines; versions are compared
   across machines. No fixes (report only).
+- Review follow-ups:
+  - `machines` on `[[tool]]`, as on `[[file]]`: where the tool is expected,
+    default all. The check runs only there.
+  - With `path`, a directory that resolves anywhere other than its own place
+    (`readlink -f` of the path against that of its parent plus its name) is
+    a finding on that machine, besides the comparison across machines.
+  - The script rule for processes applies only when the executable is an
+    interpreter (`sh`, `bash`, `dash`, `zsh`, `python*`, `perl`, `ruby`,
+    `node`), so an editor or viewer with the file open does not match.
 
 ## Done when
 
@@ -41,3 +51,11 @@ running from an old copy.
       path; the process is still running afterwards. (Scenario 3c.)
 - [x] Versions differ across machines: finding.
 - [x] No fix offered on any of these.
+- [x] A plugin directory linked to an old dev path on the only machine that
+      has the tool: finding. All machines linked to the same old path:
+      a finding on each.
+- [x] A tool rule with `machines` set: not checked, and not reported
+      missing, on the machines outside the list.
+- [x] `tail -f` or an editor on a file with the tool's name, in a dev
+      checkout: no process finding. A shebang script run from a copy still
+      is one (scenario 3c).

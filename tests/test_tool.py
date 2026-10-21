@@ -153,24 +153,47 @@ class PathTest(ToolTest):
         self.fleet.link(machine, f".local/bin/{NAME}", f"../../{REL}/bin/{NAME}")
 
     def test_a_plugin_directory_linked_to_an_old_dev_path(self):
-        # Scenario 3b.
-        self.link_dir("anvil", f"Projects/{NAME}")
-        self.link_dir("bench", f"Projects/{NAME}")
+        # Scenario 3b, on the only machine with the tool.
+        self.link_dir("anvil", f"Projects/old-{NAME}")
+        r = self.run_(machines=("anvil",))
+        self.assertEqual(self.found(r), {f"tool:anvil:path:{NAME}": []})
+        f = self.finding(r, f"tool:anvil:path:{NAME}")
+        self.assertEqual(f.summary, f"{PLUGIN} is a link to ~/Projects/old-{NAME}, "
+                                    "not a directory of its own")
+        self.assertEqual(f.facts, {"resolves": f"~/Projects/old-{NAME}", "own": PLUGIN})
+        self.assertEqual(self.states(r)["anvil"], "drift")
+
+    def test_every_machine_linked_to_the_same_old_path(self):
+        for name in self.names:
+            self.link_dir(name, f"Projects/old-{NAME}")
+        r = self.run_()
+        self.assertEqual(self.found(r), {f"tool:{n}:path:{NAME}": [] for n in self.names})
+        self.assertEqual(set(self.states(r).values()), {"drift"})
+
+    def test_one_linked_elsewhere_is_one_finding_saying_both(self):
+        self.install("anvil", "bench")
         self.link_dir("crate", f"Projects/old-{NAME}")
         r = self.run_()
         self.assertEqual(self.found(r), {f"tool:crate:path:{NAME}": []})
+        f = self.finding(r, f"tool:crate:path:{NAME}")
         self.assertEqual(
-            self.finding(r, f"tool:crate:path:{NAME}").summary,
-            f"{PLUGIN} resolves to ~/Projects/old-{NAME} here and to "
-            f"~/Projects/{NAME} on anvil, bench",
+            f.summary,
+            f"{PLUGIN} is a link to ~/Projects/old-{NAME}, not a directory of its "
+            f"own; {PLUGIN} resolves to ~/Projects/old-{NAME} here and to {PLUGIN} "
+            "on anvil, bench",
         )
+        self.assertEqual(f.facts, {"resolves": f"~/Projects/old-{NAME}", "own": PLUGIN,
+                                   "value": f"~/Projects/old-{NAME}", "reference": PLUGIN})
 
-    def test_a_plain_directory_against_linked_ones(self):
-        self.link_dir("anvil", f"Projects/{NAME}")
-        self.link_dir("bench", f"Projects/{NAME}")
-        self.install("crate")
-        r = self.run_()
-        self.assertEqual(self.found(r), {f"tool:crate:path:{NAME}": []})
+    def test_a_linked_parent_directory_is_its_own_place(self):
+        # ~/.config folded by stow: the plugin is still a directory of its own.
+        self.install("anvil", "bench")
+        self.plugin("crate", rel=f"dotfiles/config/.config/{REL[len('.config/'):]}")
+        self.fleet.link("crate", ".config", "dotfiles/config/.config")
+        self.fleet.link("crate", f".local/bin/{NAME}", f"../../{REL}/bin/{NAME}")
+        r = self.run_(machines=("crate",))
+        self.assertEqual(self.found(r), {})
+        self.assertEqual(self.states(r)["crate"], "clean")
 
     def test_missing_dangling_and_not_a_directory(self):
         self.install("anvil")
@@ -285,10 +308,38 @@ class ProcessTest(ToolTest):
                          f"(pid {proc.pid}, since removed or replaced)")
         self.assertIsNone(proc.poll())
 
+    def test_a_viewer_on_the_tools_file_is_not_the_tool_running(self):
+        checkout = self.fleet.path("anvil", f"Projects/{NAME}/bin")
+        self.fleet.write("anvil", f"Projects/{NAME}/bin/{NAME}", SCRIPT, mode=0o755)
+        tail = subprocess.Popen(["tail", "-f", NAME], cwd=checkout, start_new_session=True,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(tail.wait)
+        self.addCleanup(tail.kill)
+        r = self.run_(process=NAME)
+        self.assertEqual(self.found(r), {})
+        self.assertNotIn(str(tail.pid), "\n".join(r.machines["anvil"].facts[ID]))
+        self.assertIsNone(tail.poll())
+
     def test_nothing_running_is_clean(self):
         r = self.run_(process=NAME)
         self.assertEqual(self.found(r), {})
         self.assertEqual(r.machines["bench"].facts[ID][0], f"tool\t{NAME}")
+
+
+class MachinesTest(ToolTest):
+    def test_not_checked_where_the_rule_does_not_expect_it(self):
+        self.install("anvil", "bench")
+        r = self.run_(machines=("anvil", "bench"))
+        self.assertEqual(self.found(r), {})
+        self.assertEqual(set(self.states(r).values()), {"clean"})
+        self.assertNotIn(ID, r.machines["crate"].facts)
+        self.assertNotIn(ID, r.machines["crate"].unknown)
+
+    def test_missing_where_the_rule_expects_it(self):
+        self.install("anvil")
+        r = self.run_(machines=("anvil", "bench"))
+        self.assertEqual(set(self.found(r)), {f"tool:bench:command:{NAME}",
+                                              f"tool:bench:path:{NAME}"})
 
 
 class JudgeTest(unittest.TestCase):
@@ -328,7 +379,7 @@ class JudgeTest(unittest.TestCase):
 
     def test_the_pid_is_not_in_the_fingerprint(self):
         rule = Tool(NAME, path=PLUGIN, process=NAME)
-        path = f"path\tdir\t{PLUGIN}\t{PLUGIN}"
+        path = f"path\tdir\t{PLUGIN}\t{PLUGIN}\t{PLUGIN}"
         one = judge.judge(rule, {"a": ["tool\tfleetwidget", path,
                                        "process\t100\trunning\t/tmp/x/fleetwidget"]})
         two = judge.judge(rule, {"a": ["tool\tfleetwidget", path,
@@ -344,7 +395,8 @@ class JudgeTest(unittest.TestCase):
     def test_facts_that_do_not_read_right_are_unknown(self):
         rule = Tool(NAME, command=NAME, path=PLUGIN, version_file="VERSION", process=NAME)
         good = ["tool\tfleetwidget", "command\tmissing", f"path\tmissing\t{PLUGIN}"]
-        dir_ = ["tool\tfleetwidget", "command\tmissing", f"path\tdir\t{PLUGIN}\t{PLUGIN}"]
+        dir_ = ["tool\tfleetwidget", "command\tmissing",
+                f"path\tdir\t{PLUGIN}\t{PLUGIN}\t{PLUGIN}"]
         bad = {
             "empty": [],
             "other tool": ["tool\tother", *good[1:]],
@@ -354,6 +406,7 @@ class JudgeTest(unittest.TestCase):
             "command state": [good[0], "command\tfound\tx", good[2]],
             "relative": [good[0], "command\tfound\tbin/x\t/x", good[2]],
             "path kind": [*good[:2], f"path\tfifo\t{PLUGIN}\t{PLUGIN}"],
+            "dir fields": [*good[:2], f"path\tdir\t{PLUGIN}\t{PLUGIN}"],
             "no version": dir_,
             "version, no dir": [*good, "version\t1"],
             "version fields": [*dir_, "version\t1\t2"],
@@ -375,7 +428,7 @@ class ForConfigTest(unittest.TestCase):
             path=Path("x"), machines=(Machine("bench"), Machine("anvil", local=True)),
             tools=(Tool(NAME, command=NAME, path=PLUGIN, version_file="VERSION",
                         process=NAME),
-                   Tool("dropper", command="dropper")),
+                   Tool("dropper", command="dropper", machines=("bench",))),
         )
         checks = [c for c in for_config(config) if c.id.startswith("tool:")]
         self.assertEqual([c.id for c in checks], [ID, "tool:dropper"])
@@ -385,6 +438,7 @@ class ForConfigTest(unittest.TestCase):
         })
         self.assertEqual(checks[1].variables["FD_PATH"], "")
         self.assertIsNone(checks[0].machines)
+        self.assertEqual(checks[1].machines, ("bench",))
 
 
 class CollectTest(ToolTest):
@@ -396,7 +450,7 @@ class CollectTest(ToolTest):
         self.assertEqual(facts.facts[ID], (
             f"tool\t{NAME}",
             f"command\tfound\t~/.local/bin/{NAME}\t~/{REL}/bin/{NAME}",
-            f"path\tdir\t~/{REL}\t~/{REL}",
+            f"path\tdir\t~/{REL}\t~/{REL}\t~/{REL}",
             "version\t1.0.0",
         ))
 

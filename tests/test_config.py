@@ -59,6 +59,7 @@ command = "watcher"
 path = "~/.config/plugins/example.watcher"
 version_file = "VERSION"
 process = "watcher"
+machines = ["bench"]
 
 [[tool]]
 name = "dropper"
@@ -193,7 +194,7 @@ class ShapeTest(ConfigTest):
             cfg.tools[0],
             config.Tool(
                 "watcher", "watcher", "~/.config/plugins/example.watcher",
-                "VERSION", "watcher",
+                "VERSION", "watcher", ("bench",),
             ),
         )
         self.assertEqual(cfg.checks[1].machines, ("anvil", "bench"))
@@ -257,7 +258,9 @@ class DefaultsTest(ConfigTest):
             (config.File("~/.config/example/hosts", ("anvil", "bench", "crate"), True),),
         )
         self.assertEqual(
-            cfg.tools, (config.Tool("dropper", "dropper", None, None, None),)
+            cfg.tools,
+            (config.Tool("dropper", "dropper", None, None, None,
+                         ("anvil", "bench", "crate")),),
         )
         self.assertEqual(
             cfg.checks,
@@ -372,6 +375,10 @@ class TypeTest(ConfigTest):
              "tool[1].version_file: must be a path inside path"),
             (MACHINES + '[[tool]]\nname = "t"\npath = "~/t"\nversion_file = "/V"\n',
              "tool[1].version_file: must be a path inside path"),
+            (MACHINES + '[[tool]]\nname = "t"\ncommand = "t"\nmachines = ["nowhere"]\n',
+             "tool[1].machines[1]: 'nowhere' is not in [machines]"),
+            (MACHINES + '[[tool]]\nname = "t"\ncommand = "t"\nmachines = []\n',
+             "tool[1].machines: is empty"),
             (MACHINES + '[[check]]\nname = "x"\nrun = "  "\n', "check[1].run: is empty"),
             (MACHINES + '[[check]]\nname = "x"\nrun = "true"\nfix = "rm x"\n',
              "check[1].fix_class: is required with fix"),

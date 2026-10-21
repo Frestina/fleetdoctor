@@ -47,6 +47,13 @@ Paths already ruled out are not here; they are under
   still compared. A clone following a fork's branch of the same name could
   read as behind the original's. Ancestry in the main machine's copy is
   still required, so unrelated repos never compare. Revisit if it misleads.
+- **A flaky stow test.**
+  `test_stow.StowedTest.test_paths_asked_one_by_one_give_the_same_answers`
+  failed once in five full `./tests/run` runs during 009's follow-ups,
+  finding nothing where it expects four findings, and passes on its own.
+  It sends every `readlink` through a bash wrapper, so a per-check timeout
+  under load is the likely cause; not verified. Look at the machines'
+  unknown reasons when it fails next.
 - **Backups before destructive fixes.** Copy a file to
   `~/.local/state/fleetdoctor/backup/` on its machine before deleting or
   overwriting it. Not in the spec; worth deciding once destructive fixes

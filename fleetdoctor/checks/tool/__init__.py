@@ -12,7 +12,10 @@ _COLLECTOR = Path(__file__).resolve().parent / "collect.sh"
 
 
 def check(tool: Tool) -> Check:
-    """The check for one [[tool]] rule, with its id "tool:<name>"."""
+    """The check for one [[tool]] rule, with its id "tool:<name>".
+
+    It runs only on the rule's machines, where the tool is expected.
+    """
     return Check(
         f"{judge.CHECK}:{tool.name}",
         _COLLECTOR.read_text(),
@@ -23,5 +26,6 @@ def check(tool: Tool) -> Check:
             "FD_VERSION_FILE": tool.version_file or "",
             "FD_PROCESS": tool.process or "",
         },
+        machines=tool.machines,
         judge=functools.partial(judge.judge, tool),
     )

@@ -108,6 +108,7 @@ class Tool:
     path: str | None = None
     version_file: str | None = None
     process: str | None = None
+    machines: tuple[str, ...] | None = None  # where it is expected; None is all
 
 
 @dataclass(frozen=True)
@@ -262,7 +263,7 @@ def _main(data: dict, path: Path) -> Config:
     _unique(repos, "repo", "path")
     files = tuple(_file(t, w, names) for t, w in _tables(data, "file"))
     _unique(files, "file", "path")
-    tools = tuple(_tool(t, w) for t, w in _tables(data, "tool"))
+    tools = tuple(_tool(t, w, names) for t, w in _tables(data, "tool"))
     _unique(tools, "tool", "name")
 
     return Config(
@@ -367,12 +368,14 @@ def _file(table: dict, where: str, names: tuple[str, ...]) -> File:
     )
 
 
-def _tool(table: dict, where: str) -> Tool:
-    _known_keys(table, where, ("name", "command", "path", "version_file", "process"))
+def _tool(table: dict, where: str, names: tuple[str, ...]) -> Tool:
+    _known_keys(table, where,
+                ("name", "command", "path", "version_file", "process", "machines"))
     command = _take(table, where, "command", str, None)
     path = _take(table, where, "path", str, None)
     version_file = _take(table, where, "version_file", str, None)
     process = _take(table, where, "process", str, None)
+    machines = _take(table, where, "machines", list, None)
     if command is None and path is None and process is None:
         raise ConfigError(f"{where}: needs at least one of command, path, process")
     if version_file is not None and path is None:
@@ -396,6 +399,8 @@ def _tool(table: dict, where: str) -> Tool:
         path=None if path is None else _path(path, f"{where}.path"),
         version_file=version_file,
         process=process,
+        machines=names if machines is None
+        else _machine_list(machines, f"{where}.machines", names),
     )
 
 

@@ -339,22 +339,30 @@ Notes on the table:
 - **Tool locations, in detail.** Locations are paths with links followed,
   written `~/...` inside `$HOME`. The command is the first match in
   `~/.local/bin`, then the `PATH`: a non-interactive ssh shell often lacks
-  `~/.local/bin`, and a login shell usually puts it first. With `path`, the
-  command and every process must resolve inside the directory `path`
-  resolves to on that machine; without it, they are compared across
-  machines, processes only among the machines running one. The directory
-  itself is always compared across machines, which is how a link to an old
-  dev path stands out. The version is the version file's first line,
-  compared across the machines that have the directory. A command not
-  found, a link to nothing, a missing directory or version file, and a
-  process whose file has since been removed or replaced are findings; a
-  process running nowhere is not. A process matches when it is the user's
-  own and its executable, its `argv[0]` or the script its interpreter runs
-  has the file name `process`; one whose file cannot be placed is unknown.
-  Findings are one per machine and subject, `command:<name>`,
-  `path:<name>`, `version:<name>` and `process:<name>`
-  (`tool:desktop:path:fleetwatch`), none with a fix. `command` and
-  `process` are file names, and `version_file` is a path inside `path`.
+  `~/.local/bin`, and a login shell usually puts it first. A tool rule runs
+  only on its `machines` (default all): a machine without the tool is a
+  finding only where the rule expects it. With `path`, the directory must
+  be there itself, not a link to somewhere else: one that resolves anywhere
+  other than its own place is a finding on that machine, even when no
+  other machine has the tool, which is how a link to an old dev path stands
+  out. A deliberate dev link gets a "leave it" rule. The command and every
+  process must resolve inside the directory `path` resolves to on that
+  machine. Where the directory resolves is also compared across machines;
+  without `path`, the command and processes are compared across machines,
+  processes only among the machines running one. The version is the version
+  file's first line, compared across the machines that have the directory.
+  A command not found, a link to nothing, a missing directory or version
+  file, and a process whose file has since been removed or replaced are
+  findings; a process running nowhere is not. A process matches when it is
+  the user's own and its executable or its `argv[0]` has the file name
+  `process`, or when its executable is an interpreter (`sh`, `bash`, `dash`,
+  `zsh`, `python`, `perl`, `ruby`, `node`) and the script it runs has that
+  name. An editor or viewer with the tool's file open is not the tool
+  running. A process whose file cannot be placed is unknown. Findings are
+  one per machine and subject, `command:<name>`, `path:<name>`,
+  `version:<name>` and `process:<name>` (`tool:desktop:path:fleetwatch`),
+  none with a fix. `command` and `process` are file names, and
+  `version_file` is a path inside `path`.
 - **Diffs at fix time.** The hourly call collects hashes, not contents. A diff
   shown before a destructive fix is fetched when the user asks for it.
 
@@ -549,6 +557,7 @@ command = "fleetwatch"     # resolved on the PATH, links followed
 path = "~/.config/omarchy/plugins/io.github.frestina.fleetwatch"   # where it should resolve to
 version_file = "VERSION"
 process = "fleetwatch"     # match running processes
+machines = ["xps"]         # expected only here (default all)
 
 [[tool]]
 name = "fleetdrop"

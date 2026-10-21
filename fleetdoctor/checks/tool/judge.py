@@ -8,16 +8,20 @@ running (rule 3). Subjects are the rule's name after what was looked at:
 - command:<name>: where the command resolves. With `path`, it must resolve
   inside the directory `path` resolves to on that machine; without, it is
   compared across machines. Not found, or a link to nothing, is a finding.
-- path:<name>: where the plugin directory resolves to, compared across
-  machines, so a directory linked to an old dev path on one machine stands
-  out. Missing, or a link to nothing, is a finding; something other than a
-  directory is unknown.
+- path:<name>: the plugin directory must be there itself: a link to
+  somewhere else, such as an old dev path, is a finding even on the only
+  machine with the tool. Where it resolves is also compared across
+  machines. Missing, or a link to nothing, is a finding; something other
+  than a directory is unknown.
 - version:<name>: the version file's first line, compared across the
   machines that have the directory. A missing version file is a finding.
-- process:<name>: the processes running it. With `path`, each must run from
-  inside the directory; without, where they run from is compared across the
-  machines running it. A process whose file has since been removed or
-  replaced is a finding either way. A process running nowhere is not.
+- process:<name>: the processes running it, started as it or as a script
+  an interpreter runs. With `path`, each must run from inside the directory;
+  without, where they run from is compared across the machines running it.
+  A process whose file has since been removed or replaced is a finding
+  either way. A process running nowhere is not.
+
+The check runs only on the rule's machines, where the tool is expected.
 
 Paths arrive written ~/... when inside $HOME, so machines with different
 homes compare equal. With no largest group (three machines, three places),
@@ -42,7 +46,8 @@ _PID = re.compile(r"[1-9][0-9]{0,9}")
 @dataclass
 class _Facts:
     command: tuple[str, ...] | None = None  # ("missing",) or (state, at, resolves)
-    path: tuple[str, ...] | None = None     # ("missing", path) or (kind, path, resolves)
+    path: tuple[str, ...] | None = None     # ("missing", path), ("dir", path,
+    #                                         resolves, own) or (kind, path, resolves)
     version: tuple[str, ...] | None = None  # ("ok", line), ("missing",) or ("unreadable", why)
     processes: list[tuple[str, str, str]] = field(default_factory=list)  # pid, state, where
 
@@ -71,10 +76,16 @@ def judge(rule: Tool, facts: Mapping[str, Sequence[str]]) -> Judgement:
 def _path(rule: Tool, parsed: Mapping[str, _Facts], verdict: Judgement) -> dict[str, str]:
     subject = f"path:{rule.name}"
     roots = {}
+    linked: dict[str, tuple[str, dict]] = {}  # a link, not a directory of its own
     for machine, f in parsed.items():
         kind = f.path[0]
         if kind == "dir":
             roots[machine] = f.path[2]
+            if f.path[2] != f.path[3]:
+                linked[machine] = (
+                    f"{rule.path} is a link to {f.path[2]}, not a directory of its own",
+                    {"resolves": f.path[2], "own": f.path[3]},
+                )
         elif kind == "missing":
             verdict.findings.append(_finding(
                 machine, subject, f"{rule.path} is not here", {"state": "missing"},
@@ -87,11 +98,18 @@ def _path(rule: Tool, parsed: Mapping[str, _Facts], verdict: Judgement) -> dict[
             ))
         else:
             _unknown(verdict, machine, f"{rule.path} is not a directory")
-    _compare(
+    differs = _compare(
         subject, roots, verdict,
         lambda here, ref, on: f"{rule.path} resolves to {here} here and to {ref} on {on}",
         f"where {rule.path} resolves",
     )
+    for machine in roots:
+        parts = [p for p in (linked.get(machine), differs.get(machine)) if p]
+        if parts:
+            verdict.findings.append(_finding(
+                machine, subject, "; ".join(summary for summary, _ in parts),
+                {k: v for _, facts in parts for k, v in facts.items()},
+            ))
     return roots
 
 
@@ -122,11 +140,11 @@ def _command(rule: Tool, parsed: Mapping[str, _Facts], roots: Mapping[str, str],
                 f"{at} resolves to {resolves}, outside {_root(rule, roots.get(machine))}",
                 {"at": at, "resolves": resolves, "path": roots.get(machine)},
             ))
-    _compare(
+    _report(subject, _compare(
         subject, found, verdict,
         lambda here, ref, on: f"{rule.command} resolves to {here} here and to {ref} on {on}",
         f"where {rule.command} resolves",
-    )
+    ), verdict)
 
 
 def _version(rule: Tool, parsed: Mapping[str, _Facts], verdict: Judgement) -> None:
@@ -146,11 +164,11 @@ def _version(rule: Tool, parsed: Mapping[str, _Facts], verdict: Judgement) -> No
         else:
             _unknown(verdict, machine,
                      f"cannot read {rule.path}/{rule.version_file}: {f.version[1]}")
-    _compare(
+    _report(subject, _compare(
         subject, versions, verdict,
         lambda here, ref, on: f"{rule.name} is version {here} here and {ref} on {on}",
         f"{rule.name}'s version", show=_version_shown,
-    )
+    ), verdict)
 
 
 def _process(rule: Tool, parsed: Mapping[str, _Facts], roots: Mapping[str, str],
@@ -224,8 +242,12 @@ def _process(rule: Tool, parsed: Mapping[str, _Facts], roots: Mapping[str, str],
 
 def _compare(subject: str, values: Mapping[str, str], verdict: Judgement,
              say: Callable[[str, str, str], str], what: str,
-             show: Callable[[str], str] = str) -> None:
-    """Each machine outside the largest group gets a finding, saying `say`."""
+             show: Callable[[str], str] = str) -> dict[str, tuple[str, dict]]:
+    """Compare machines; with no largest group, one finding lists the groups.
+
+    Returns machine to (summary, facts), saying `say`, for each machine
+    outside the largest group, for the caller to report.
+    """
     c = group(values)
     if c.split:
         listed = "; ".join(f"{', '.join(g.machines)}: {show(g.value)}" for g in c.groups)
@@ -235,15 +257,22 @@ def _compare(subject: str, values: Mapping[str, str], verdict: Judgement,
                         for g in c.groups]},
             machines=tuple(m for g in c.groups for m in g.machines),
         ))
-        return
+        return {}
     if c.reference is None:
-        return
-    for machine, value in c.outside:
-        verdict.findings.append(_finding(
-            machine, subject,
+        return {}
+    return {
+        machine: (
             say(show(value), show(c.reference.value), ", ".join(c.reference.machines)),
             {"value": value, "reference": c.reference.value},
-        ))
+        )
+        for machine, value in c.outside
+    }
+
+
+def _report(subject: str, differs: Mapping[str, tuple[str, dict]],
+            verdict: Judgement) -> None:
+    for machine, (summary, facts) in differs.items():
+        verdict.findings.append(_finding(machine, subject, summary, facts))
 
 
 def _inside(path: str, root: str | None) -> bool:
@@ -293,7 +322,9 @@ def _parse(rule: Tool, lines: Sequence[str]) -> _Facts:
         elif kind == "path" and rule.path is not None and f.path is None:
             if len(values) == 2 and values[0] == "missing":
                 f.path = ("missing", _path_field(values[1]))
-            elif len(values) == 3 and values[0] in ("dir", "dangling", "other"):
+            elif len(values) == 4 and values[0] == "dir":
+                f.path = ("dir", *map(_path_field, values[1:]))
+            elif len(values) == 3 and values[0] in ("dangling", "other"):
                 f.path = (values[0], _path_field(values[1]), _path_field(values[2]))
             else:
                 raise ValueError(f"path line with {values!r}")

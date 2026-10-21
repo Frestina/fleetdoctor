@@ -16,7 +16,11 @@
 #                                               PATH; dangling when it is a
 #                                               link to nothing
 #   path missing <path>                         with FD_PATH
-#   path <dir|dangling|other> <path> <resolves>
+#   path <dangling|other> <path> <resolves>
+#   path dir <path> <resolves> <own>            <own> is where the path
+#                                               would be were it no link:
+#                                               its parent resolved, plus
+#                                               its name
 #   version <line>                              with FD_VERSION_FILE, when
 #                                               the path is a directory: the
 #                                               file's first line
@@ -33,9 +37,11 @@
 # A process matches when it is the user's own and the file name of its
 # executable or of its first argument (argv[0]) is FD_PROCESS: its path is
 # the executable, so a process started through a link reports where the link
-# led. It also matches when the first argument after argv[0] not starting
-# with "-", the script an interpreter runs, has that file name: its path is
-# that script, resolved against the process's working directory. deleted:
+# led. It also matches when its executable is an interpreter and the first
+# argument after argv[0] not starting with "-", the script it runs, has that
+# file name: its path is that script, resolved against the process's working
+# directory. Only interpreters, so an editor or viewer with the tool's file
+# open is not the tool running. deleted:
 # the file it was started from has been removed or replaced since. unplaced:
 # the executable cannot be read, or the script is a bare name not in the
 # working directory (found on the process's own PATH).
@@ -135,7 +141,9 @@ if [[ -n $FD_PATH ]]; then
   path=$(expand "$FD_PATH")
   path=${path%/}
   if [[ -d $path ]]; then
-    fd_put path dir "$(tilde "$path")" "$(resolve "$path")"
+    own=$(readlink -f -- "$(dirname -- "$path")") || exit 1
+    fd_put path dir "$(tilde "$path")" "$(resolve "$path")" \
+      "$(tilde "${own%/}/${path##*/}")"
     if [[ -n $FD_VERSION_FILE ]]; then
       vf=$path/$FD_VERSION_FILE
       if [[ ! -e $vf ]]; then
@@ -175,12 +183,16 @@ for proc in /proc/[0-9]*; do
     exe_state=deleted
   fi
   script=
-  for a in "${args[@]:1}"; do
-    if [[ $a != -* ]]; then
-      script=$a
-      break
-    fi
-  done
+  case ${exe##*/} in
+    sh | bash | dash | zsh | python | python[0-9]* | perl | ruby | node)
+      for a in "${args[@]:1}"; do
+        if [[ $a != -* ]]; then
+          script=$a
+          break
+        fi
+      done
+      ;;
+  esac
   if [[ ${exe##*/} == "$FD_PROCESS" || ${args[0]##*/} == "$FD_PROCESS" ]]; then
     # Started as the tool itself, perhaps through a link: the executable.
     if [[ -n $exe ]]; then
