@@ -27,5 +27,7 @@ if [[ ! -d $home ]]; then
   exit 255
 fi
 cd "$home" || exit 255
-# Real ssh joins the remote command into one string for the far side's shell.
+# Real ssh passes none of this side's XDG_*_HOME, and joins the remote command
+# into one string for the far side's shell.
+unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_DATA_HOME XDG_CACHE_HOME
 HOME=$home exec bash -c "$*"

@@ -1,10 +1,11 @@
-"""A guard that keeps tests from starting a real terminal, ssh or systemd.
+"""A guard that keeps tests from starting a real terminal, ssh, systemd or
+notification.
 
-The fakes in tests/bin stand in for xdg-terminal-exec, ssh, systemctl and
-loginctl only while tests/bin is first on the PATH. A test that drops it, in
-its own process or for a bin/fleetdoctor it starts, would reach the real
-ones: a real window, an ssh call with the user's own config, the user's
-timers. So every subprocess.Popen (subprocess.run too) refuses to start one
+The fakes in tests/bin stand in for xdg-terminal-exec, ssh, systemctl,
+loginctl and notify-send only while tests/bin is first on the PATH. A test
+that drops it, in its own process or for a bin/fleetdoctor it starts, would
+reach the real ones: a real window, an ssh call with the user's own config,
+the user's timers, a notification on their desktop. So every subprocess.Popen (subprocess.run too) refuses to start one
 of those, or the command $TERMINAL names, from anywhere but tests/bin and
 the temp dir the fixtures live in. A refused start says so on stderr and
 raises, so the test fails loudly.
@@ -22,13 +23,13 @@ import subprocess
 import sys
 import tempfile
 
-GUARDED = ("xdg-terminal-exec", "ssh", "systemctl", "loginctl")
+GUARDED = ("xdg-terminal-exec", "ssh", "systemctl", "loginctl", "notify-send")
 BIN = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                     os.pardir, "bin"))
 
 
 class Refused(RuntimeError):
-    """A test tried to start a real terminal, ssh or systemd."""
+    """A test tried to start a real terminal, ssh, systemd or notify-send."""
 
 
 def check(args, env=None) -> None:

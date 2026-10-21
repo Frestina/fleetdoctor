@@ -1,9 +1,11 @@
-"""The systemd user timers on the main machine.
+"""The systemd user timers.
 
-Two timers, each with its service: the hourly run (check --scheduled) and the
-retry of unreachable machines every 5 minutes (check --unreachable). The
-units go in $XDG_CONFIG_HOME/systemd/user, each starting with MARK, so remove
-takes away only the units install wrote.
+On the main machine, two timers, each with its service: the hourly run
+(check --scheduled) and the retry of unreachable machines every 5 minutes
+(check --unreachable). On a viewer, with --notify, one: the notification
+timer every 10 minutes (news --notify, notify.py). The units go in
+$XDG_CONFIG_HOME/systemd/user, each starting with MARK, so remove takes away
+only the units install wrote.
 
 A service runs this fleetdoctor with this Python, by absolute path, with the
 config and state directories this command uses, so it needs no shell and no
@@ -11,7 +13,9 @@ PATH. It runs at low priority (rule 3). Exit 1 is a result (drift, unknown,
 unreachable or stale), so only exit 2 marks it failed.
 
 Without lingering, user timers stop when the user logs out. install says so
-and offers to turn it on, and changes nothing without a yes (rule 2).
+and offers to turn it on, and changes nothing without a yes (rule 2). The
+notification timer needs no lingering: notifications are for a user who is
+there.
 """
 
 import os
@@ -67,7 +71,18 @@ TIMERS = (
     Timer("fleetdoctor-retry", "the retry of unreachable machines", ("check", "--unreachable"),
           ("OnCalendar=*:02/5",), quiet=True),
 )
-FILES = tuple(f for t in TIMERS for f in (t.service, t.timer))
+# A few minutes after the hourly run, so its news goes out within the hour.
+NOTIFY = (
+    Timer("fleetdoctor-notify", "the notification timer", ("news", "--notify"),
+          ("OnCalendar=*:03/10",)),
+)
+
+
+def files(which: Sequence[Timer]) -> tuple[str, ...]:
+    return tuple(f for t in which for f in (t.service, t.timer))
+
+
+FILES = files(TIMERS)
 
 
 def unit_dir() -> Path:
@@ -97,10 +112,11 @@ def quoted(word: str) -> str:
     return f'"{word}"' if " " in word else word
 
 
-def units(cmd: Sequence[str], env: dict[str, str]) -> dict[str, str]:
-    """File name to text, for every unit."""
+def units(cmd: Sequence[str], env: dict[str, str],
+          which: Sequence[Timer] = TIMERS) -> dict[str, str]:
+    """File name to text, for every unit of those timers."""
     out = {}
-    for t in TIMERS:
+    for t in which:
         service = [
             MARK, "[Unit]", f"Description=Fleet doctor: {t.what}", "",
             "[Service]", "Type=oneshot",
@@ -193,11 +209,12 @@ def _yes(prompt: str) -> bool:
     return answer.strip().lower() in ("y", "yes")
 
 
-def install() -> int:
-    """Write the units, start the timers, and offer to turn lingering on."""
-    texts = units(command(), environment())
+def install(which: Sequence[Timer] = TIMERS) -> int:
+    """Write the units, start the timers, and offer to turn lingering on
+    (not for the notification timer)."""
+    texts = units(command(), environment(), which)
     where = unit_dir()
-    for name in FILES:
+    for name in files(which):
         path = where / name
         if _there(path) and not ours(path):
             raise TimersError(f"{path} is there and fleetdoctor did not write it; "
@@ -208,10 +225,12 @@ def install() -> int:
         tmp.write_text(text)
         os.replace(tmp, where / name)
     _systemctl("daemon-reload")
-    _systemctl("enable", "--now", *(t.timer for t in TIMERS))
-    for t in TIMERS:
+    _systemctl("enable", "--now", *(t.timer for t in which))
+    for t in which:
         print(f"installed {t.timer}: {t.what}, fleetdoctor {' '.join(t.args)}")
     print(f"the units are in {where}")
+    if which == NOTIFY:
+        return 0
 
     on, why = linger()
     if on:
@@ -230,11 +249,11 @@ def install() -> int:
     return 0
 
 
-def remove() -> int:
+def remove(which: Sequence[Timer] = TIMERS) -> int:
     """Stop and remove the units install wrote, and only those."""
     where = unit_dir()
-    mine = [n for n in FILES if ours(where / n)]
-    others = [n for n in FILES if n not in mine
+    mine = [n for n in files(which) if ours(where / n)]
+    others = [n for n in files(which) if n not in mine
               and _there(where / n)]
     timers = [n for n in mine if n.endswith(".timer")]
     if timers:
@@ -248,19 +267,21 @@ def remove() -> int:
         print(f"left {where / name}: fleetdoctor did not write it")
     if not mine:
         print("no fleetdoctor units installed; nothing removed")
-    print("lingering not changed")
+    if which != NOTIFY:
+        print("lingering not changed")
     return 0
 
 
-def status() -> int:
-    """Say what is installed and running, and whether lingering is on.
+def status(which: Sequence[Timer] = TIMERS) -> int:
+    """Say what is installed and running, and whether lingering is on (not
+    for the notification timer).
 
-    0 when both timers are installed, enabled and active and lingering is
+    0 when the timers are installed, enabled and active and lingering is
     on, 1 when something is missing, 2 when systemd cannot tell.
     """
     where = unit_dir()
     ready, known = True, True
-    for t in TIMERS:
+    for t in which:
         installed = [ours(where / n) for n in (t.service, t.timer)]
         label = f"{t.timer} ({t.what})"
         if not all(installed):
@@ -280,13 +301,14 @@ def status() -> int:
         ready &= state["UnitFileState"] == "enabled" and state["ActiveState"] == "active"
         print(f"{label}: installed, {state['UnitFileState']}, {state['ActiveState']}")
 
-    on, why = linger()
-    if on:
+    # Notifications are for a user who is there, so need no lingering.
+    on, why = (True, "") if which == NOTIFY else linger()
+    if on and which != NOTIFY:
         print("lingering: on")
     elif on is False:
         ready = False
         print("lingering: off. " + WHY + " loginctl enable-linger turns it on.")
-    else:
+    elif on is None:
         known = False
         print(f"lingering: unknown: {why}. " + WHY)
     if not known:

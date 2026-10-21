@@ -1,0 +1,603 @@
+"""News and notifications (ticket 019).
+
+anvil is the main machine, with a config whose checks run on crate: one
+report check with a finding for each ~/news-* file there, its content as
+the summary, and one that is unknown while ~/quiet is there. Its commands
+run in this process, with HOME at anvil's fixture home.
+
+bench, and in one test crate, are viewers, run as the real command with
+HOME at their own fixture homes; their calls to the main machine go through
+the fake ssh. A fake notify-send first on their PATH (Notifier) records what
+it is given, and fails when told to.
+"""
+
+import contextlib
+import datetime
+import io
+import json
+import os
+import shutil
+import subprocess
+from unittest import mock
+
+from fleetdoctor import cli, news, notify, results, timers
+from tests.fleet import BIN, FleetTest
+from tests.test_show import COMMAND
+from tests.test_timers import FakeSystemd, service, values
+
+CONFIG = """\
+{top}
+[machines]
+anvil = {{ local = true }}
+bench = {{}}
+crate = {{}}
+
+[[check]]
+name = "news"
+run = '''
+found=0
+for f in ~/news-*; do
+  [ -e "$f" ] || continue
+  printf 'finding\\t%s\\t%s\\n' "${{f##*/}}" "$(cat "$f")"
+  found=1
+done
+[ "$found" = 1 ] || echo ok
+'''
+machines = ["crate"]
+
+[[check]]
+name = "quiet"
+run = 'if [ -e ~/quiet ]; then echo "gone quiet" >&2; exit 3; fi; echo ok'
+machines = ["crate"]
+"""
+
+NOTIFY_SEND = """\
+#!/usr/bin/env bash
+# Records each call, NUL-separated, as call.<n>. Runs the script "between",
+# once, when it is there. Fails call <n> when "fail" holds the line <n>, and
+# every call when "fail" holds "all".
+set -u
+dir=$FD_FAKE_FLEET/notify
+n=$(find "$dir" -name 'call.*' | wc -l)
+n=$((n + 1))
+printf '%s\\0' "$@" >"$dir/call.$(printf %03d "$n")"
+if [[ -e $dir/between ]]; then
+  mv "$dir/between" "$dir/between.ran"
+  bash "$dir/between.ran"
+fi
+if [[ -e $dir/fail ]] && grep -qx -e "$n" -e all "$dir/fail"; then
+  echo "Cannot connect to the notification daemon" >&2
+  exit 1
+fi
+"""
+
+
+class NewsTest(FleetTest):
+    top = ""
+
+    def setUp(self):
+        super().setUp()
+        self.write_config()
+        self.fleet.link("anvil", ".local/bin/fleetdoctor", COMMAND)
+
+    def write_config(self, top=None):
+        path = self.fleet.write("anvil", ".config/fleetdoctor/config.toml",
+                                CONFIG.format(top=self.top if top is None else top))
+        path.chmod(0o600)
+
+    def main(self, *argv):
+        """(exit code, stdout, stderr) of the command on the main machine."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def check(self):
+        code, _, err = self.main("check")
+        self.assertIn(code, (0, 1), err)
+
+    def news(self, *argv):
+        """The news --json lists, on the main machine."""
+        code, out, err = self.main("news", "--json", *argv)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)["news"]
+
+    def keys(self, *argv):
+        return [i["key"] for i in self.news(*argv)]
+
+    def drift(self, name, summary):
+        self.fleet.write("crate", f"news-{name}", summary + "\n")
+
+    def state(self):
+        return self.fleet.home("anvil") / ".local" / "state" / "fleetdoctor"
+
+    def make_stale(self, hours=3):
+        path = self.state() / results.FILE
+        stored = results.load(path)
+        stored.last_full_run -= datetime.timedelta(hours=hours)
+        results.save(stored, path)
+
+
+class MainTest(NewsTest):
+    def test_open_findings_are_news_with_their_keys(self):
+        self.drift("a", "a is here")
+        self.check()
+        code, out, err = self.main("news", "--json")
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(list(data), ["schema", "generated_at", "notify", "news"])
+        self.assertEqual((data["schema"], data["notify"]), (1, "auto"))
+        [item] = data["news"]
+        fp = item["fingerprint"]
+        self.assertEqual(item, {
+            "key": f"finding {fp} user.news:crate:news-a", "kind": "finding",
+            "id": "user.news:crate:news-a", "machine": "crate", "summary": "a is here",
+            "fingerprint": fp})
+        self.assertEqual(self.main("news")[1], "user.news:crate:news-a: a is here\n")
+
+    def test_marked_shown_it_is_not_news_again(self):
+        self.drift("a", "a is here")
+        self.check()
+        code, out, _ = self.main("news", "--mark-shown")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "user.news:crate:news-a: a is here\nmarked 1 shown\n")
+        self.assertEqual(self.news(), [])
+        self.check()
+        self.assertEqual(self.news(), [])
+        self.assertEqual(self.main("news")[1], "no news\n")
+        shown = json.loads((self.state() / news.FILE).read_text())
+        self.assertEqual(list(shown["shown"]), [f"finding {self.fingerprint('a')} "
+                                                "user.news:crate:news-a"])
+
+    def fingerprint(self, name):
+        stored = results.load(self.state() / results.FILE)
+        return next(f.fingerprint for f in stored.findings if f.subject == f"news-{name}")
+
+    def test_a_finding_whose_fingerprint_changes_is_news_again(self):
+        self.drift("a", "a is here")
+        self.check()
+        [before] = self.keys("--mark-shown")
+        self.drift("a", "a is here, and more")
+        self.check()
+        [item] = self.news()
+        self.assertEqual(item["id"], "user.news:crate:news-a")
+        self.assertNotEqual(item["key"], before)
+        self.assertEqual(item["summary"], "a is here, and more")
+
+    def test_a_finding_that_went_away_and_came_back_is_news_again(self):
+        self.drift("a", "a is here")
+        self.check()
+        self.keys("--mark-shown")
+        self.fleet.path("crate", "news-a").unlink()
+        self.check()
+        self.assertEqual(self.news(), [])
+        self.drift("a", "a is here")
+        self.check()
+        self.assertEqual([i["id"] for i in self.news()], ["user.news:crate:news-a"])
+
+    def test_a_new_unknown_is_news(self):
+        self.check()
+        self.assertEqual(self.news(), [])
+        self.fleet.write("crate", "quiet")
+        self.check()
+        [item] = self.news()
+        self.assertEqual(item, {"key": "unknown crate user.quiet", "kind": "unknown",
+                                "machine": "crate", "check": "user.quiet",
+                                "reason": item["reason"]})
+        self.assertIn("gone quiet", item["reason"])
+        self.assertEqual(self.main("news")[1],
+                         f"unknown user.quiet on crate: {item['reason']}\n")
+        self.keys("--mark-shown")
+        self.check()
+        self.assertEqual(self.news(), [])
+        # Answering again and then going quiet again is news again, once
+        # news was read in between, as the timer does every 10 minutes.
+        self.fleet.path("crate", "quiet").unlink()
+        self.check()
+        self.assertEqual(self.news(), [])
+        self.fleet.write("crate", "quiet")
+        self.check()
+        self.assertEqual(self.keys(), ["unknown crate user.quiet"])
+
+    def test_not_checked_yet_is_not_news_but_no_run_is(self):
+        # No run yet: every machine is "not checked yet", which is not news,
+        # and the results are stale, which is.
+        [item] = self.news()
+        self.assertEqual(item, {"key": "stale never", "kind": "stale",
+                                "last_full_run": None})
+        self.assertEqual(self.main("news")[1], "Fleet doctor hasn't made a full run yet.\n")
+
+    def test_the_stale_notice_is_news_once(self):
+        self.check()
+        self.assertEqual(self.news(), [])
+        self.make_stale()
+        [item] = self.news("--mark-shown")
+        when = results.load(self.state() / results.FILE).last_full_run
+        self.assertEqual(item, {"key": f"stale {results.stamp(when)}", "kind": "stale",
+                                "last_full_run": results.stamp(when)})
+        self.assertEqual(self.news(), [])
+        self.assertEqual(self.news(), [])
+        # Fresh again, then stale again: a new notice.
+        self.check()
+        self.assertEqual(self.news(), [])
+        self.make_stale()
+        self.assertEqual([i["kind"] for i in self.news()], ["stale"])
+
+    def test_left_and_fixed_findings_are_not_news(self):
+        self.drift("a", "a is here")
+        self.drift("b", "b is here")
+        self.check()
+        code, _, err = self.main("leave", "user.news:crate:news-a")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([i["id"] for i in self.news()], ["user.news:crate:news-b"])
+
+    def test_only_the_keys_given_are_marked(self):
+        self.drift("a", "a is here")
+        self.drift("b", "b is here")
+        self.check()
+        a, b = self.keys()
+        code, out, err = self.main("news", "--mark-shown", a, "finding sha256:0 gone:x:y")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, "user.news:crate:news-a: a is here\nmarked 1 shown\n")
+        self.assertIn("not news now, so not marked: finding sha256:0 gone:x:y", err)
+        self.assertEqual(self.keys(), [b])
+
+    def test_a_key_that_changed_meanwhile_is_not_marked(self):
+        self.drift("a", "a is here")
+        self.check()
+        [old] = self.keys()
+        self.drift("a", "a changed")
+        self.check()
+        code, out, err = self.main("news", "--mark-shown", old)
+        self.assertEqual((code, out), (0, "marked 0 shown\n"))
+        self.assertEqual([i["summary"] for i in self.news()], ["a changed"])
+
+    def test_a_shown_file_that_does_not_read_is_an_error(self):
+        self.check()
+        self.state().joinpath(news.FILE).write_text("{not json")
+        code, out, err = self.main("news", "--json")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("shown.json: cannot read it", err)
+
+    def test_the_main_machine_raises_no_notification(self):
+        notifier = Notifier(self.fleet)
+        self.enterContext(mock.patch.dict(os.environ, notifier.env()))
+        self.drift("a", "a is here")
+        self.check()
+        self.assertEqual(self.main("check", "--scheduled")[0], 1)
+        self.assertEqual(self.main("news")[0], 0)
+        code, _, err = self.main("news", "--notify")
+        self.assertEqual(code, 2)
+        self.assertIn("news --notify is for a viewer", err)
+        self.assertEqual(notifier.calls(), [])
+        self.assertEqual(len(self.news()), 1)
+
+
+class Notifier:
+    """A fake notify-send, first on the PATH of what env() is given to."""
+
+    def __init__(self, fleet):
+        self.dir = fleet.root / "notify"
+        self.dir.mkdir()
+        self.bin = fleet.root / "notify-bin"
+        self.bin.mkdir()
+        fake = self.bin / "notify-send"
+        fake.write_text(NOTIFY_SEND)
+        fake.chmod(0o755)
+
+    def env(self):
+        return {"PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
+
+    def calls(self):
+        return [p.read_bytes().decode().split("\0")[:-1]
+                for p in sorted(self.dir.glob("call.*"))]
+
+    def fail(self, *which):
+        self.dir.joinpath("fail").write_text("".join(f"{w}\n" for w in which))
+
+    def between(self, script):
+        self.dir.joinpath("between").write_text(script)
+
+
+class ViewerTest(NewsTest):
+    def setUp(self):
+        super().setUp()
+        self.notifier = Notifier(self.fleet)
+        self.viewer_config("bench")
+
+    def viewer_config(self, name):
+        path = self.fleet.write(name, ".config/fleetdoctor/config.toml", 'main = "anvil"\n')
+        path.chmod(0o600)
+
+    def view(self, *argv, home="bench"):
+        """The viewer's command: (exit code, stdout, stderr)."""
+        done = subprocess.run(
+            [str(COMMAND), *argv], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+            env={**os.environ, "HOME": str(self.fleet.home(home)), **self.notifier.env()},
+            timeout=60)
+        return done.returncode, done.stdout, done.stderr
+
+    def timer(self, home="bench"):
+        """One run of the notification timer on that viewer."""
+        return self.view("news", "--notify", home=home)
+
+    def said(self, home="bench"):
+        return self.fleet.home(home) / ".local" / "state" / "fleetdoctor" / notify.SAID
+
+
+class NotifyTest(ViewerTest):
+    def test_each_item_is_one_notification_and_then_shown(self):
+        self.drift("a", "a is here")
+        self.drift("b", "b <b>bold</b> & more")
+        self.check()
+        code, out, err = self.timer()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.notifier.calls(), [
+            ["--app-name=Fleet doctor", "--", "Fleet doctor",
+             "user.news:crate:news-a: a is here"],
+            ["--app-name=Fleet doctor", "--", "Fleet doctor",
+             "user.news:crate:news-b: b &lt;b&gt;bold&lt;/b&gt; &amp; more"],
+        ])
+        self.assertIn("notified: user.news:crate:news-a: a is here\n", out)
+        self.assertEqual(self.news(), [])
+        self.assertEqual(self.timer()[0], 0)
+        self.assertEqual(len(self.notifier.calls()), 2)
+
+    def test_a_finding_shown_via_one_viewer_is_not_news_on_another(self):
+        self.viewer_config("crate")
+        self.drift("a", "a is here")
+        self.check()
+        self.assertEqual(self.timer("bench")[0], 0)
+        self.assertEqual(len(self.notifier.calls()), 1)
+        code, out, err = self.timer("crate")
+        self.assertEqual((code, out), (0, ""), err)
+        self.assertEqual(len(self.notifier.calls()), 1)
+        code, out, _ = self.view("news", "--json", home="crate")
+        self.assertEqual((code, json.loads(out)["news"]), (0, []))
+
+    def test_more_than_three_are_one_notification(self):
+        for name in "abcd":
+            self.drift(name, f"{name} is here")
+        self.check()
+        code, _, err = self.timer()
+        self.assertEqual(code, 0, err)
+        [call] = self.notifier.calls()
+        self.assertEqual(call[:3], ["--app-name=Fleet doctor", "--", "Fleet doctor: 4 new"])
+        self.assertEqual(call[3].split("\n"), [f"user.news:crate:news-{n}: {n} is here"
+                                               for n in "abcd"])
+        self.assertEqual(self.news(), [])
+
+    def test_three_are_three(self):
+        for name in "abc":
+            self.drift(name, f"{name} is here")
+        self.check()
+        self.assertEqual(self.timer()[0], 0)
+        self.assertEqual([c[2] for c in self.notifier.calls()], ["Fleet doctor"] * 3)
+
+    def test_a_notify_send_that_fails_marks_nothing(self):
+        self.drift("a", "a is here")
+        self.check()
+        self.notifier.fail("all")
+        code, _, err = self.timer()
+        self.assertEqual(code, 1)
+        self.assertIn("notify-send exited 1: Cannot connect to the notification daemon", err)
+        self.assertEqual(len(self.news()), 1)
+        # The next run raises the same news again.
+        self.notifier.fail()
+        self.assertEqual(self.timer()[0], 0)
+        first, again = self.notifier.calls()
+        self.assertEqual(first, again)
+        self.assertEqual(self.news(), [])
+
+    def test_only_what_went_out_is_marked(self):
+        self.drift("a", "a is here")
+        self.drift("b", "b is here")
+        self.check()
+        self.notifier.fail(2)
+        self.assertEqual(self.timer()[0], 1)
+        self.assertEqual([i["id"] for i in self.news()], ["user.news:crate:news-b"])
+
+    def test_news_that_arrives_between_the_two_calls_is_not_marked(self):
+        self.drift("a", "a is here")
+        self.check()
+        # While the notification goes out, crate drifts again and the main
+        # machine runs.
+        self.notifier.between(
+            f'echo "b is here" >{self.fleet.path("crate", "news-b")}\n'
+            f'HOME={self.fleet.home("anvil")} {COMMAND} check >/dev/null\n')
+        code, _, err = self.timer()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.notifier.calls()), 1)
+        self.assertEqual([i["id"] for i in self.news()], ["user.news:crate:news-b"])
+        self.assertEqual(self.timer()[0], 0)
+        self.assertEqual(self.notifier.calls()[1][3], "user.news:crate:news-b: b is here")
+
+    def test_the_stale_notice_goes_out_once(self):
+        self.check()
+        self.make_stale()
+        for _ in range(2):
+            self.assertEqual(self.timer()[0], 0)
+        [call] = self.notifier.calls()
+        self.assertRegex(call[3], r"^Fleet doctor hasn't run since \d{4}-\d\d-\d\d \d\d:\d\d\.$")
+
+    def test_no_news_raises_nothing_and_makes_one_call(self):
+        self.check()
+        calls = len(self.fleet.calls("anvil"))
+        code, out, err = self.timer()
+        self.assertEqual((code, out), (0, ""), err)
+        self.assertEqual(self.notifier.calls(), [])
+        self.assertEqual(len(self.fleet.calls("anvil")), calls + 1)
+
+
+class NotifySettingTest(ViewerTest):
+    def fleetwatch(self):
+        self.fleet.mkdir("bench", ".config/" + "/".join(notify.FLEETWATCH))
+
+    def test_auto_is_a_notification_without_fleetwatch(self):
+        self.drift("a", "a is here")
+        self.check()
+        self.assertEqual(self.timer()[0], 0)
+        self.assertEqual(len(self.notifier.calls()), 1)
+
+    def test_auto_is_a_badge_with_fleetwatch_here(self):
+        self.fleetwatch()
+        self.drift("a", "a is here")
+        self.check()
+        code, out, err = self.timer()
+        self.assertEqual((code, out), (0, ""), err)
+        self.assertEqual(self.notifier.calls(), [])
+        self.assertEqual(len(self.news()), 1)  # nothing marked
+
+    def test_fleetwatch_on_the_main_machine_does_not_count(self):
+        self.fleet.mkdir("anvil", ".config/" + "/".join(notify.FLEETWATCH))
+        self.drift("a", "a is here")
+        self.check()
+        self.assertEqual(self.timer()[0], 0)
+        self.assertEqual(len(self.notifier.calls()), 1)
+
+    def test_badge_raises_nothing_and_both_raises_them(self):
+        self.drift("a", "a is here")
+        self.check()
+        self.write_config('notify = "badge"\n')
+        self.assertEqual(self.timer()[0], 0)
+        self.assertEqual(self.notifier.calls(), [])
+        self.fleetwatch()
+        self.write_config('notify = "both"\n')
+        self.assertEqual(self.timer()[0], 0)
+        self.assertEqual(len(self.notifier.calls()), 1)
+        self.assertEqual(self.news(), [])
+
+    def test_how_resolves_auto(self):
+        with mock.patch.object(notify, "fleetwatch_here", return_value=True):
+            self.assertEqual(notify.how("auto"), "badge")
+        with mock.patch.object(notify, "fleetwatch_here", return_value=False):
+            self.assertEqual(notify.how("auto"), "notification")
+            for setting in ("badge", "notification", "both"):
+                self.assertEqual(notify.how(setting), setting)
+
+
+class UnreachableTest(ViewerTest):
+    def cannot_reach(self):
+        return [c for c in self.notifier.calls() if c[2] == "Fleet doctor: cannot reach anvil"]
+
+    def test_once_per_outage(self):
+        self.check()
+        self.fleet.unreachable("anvil")
+        code, _, err = self.timer()
+        self.assertEqual(code, 1, err)
+        [call] = self.notifier.calls()
+        self.assertEqual(call[:3], ["--app-name=Fleet doctor", "--",
+                                    "Fleet doctor: cannot reach anvil"])
+        self.assertIn("No route to host", call[3])
+        self.assertTrue(self.said().exists())
+        for _ in range(2):
+            code, _, err = self.timer()
+            self.assertEqual(code, 1)
+            self.assertIn("cannot reach anvil, said so already", err)
+        self.assertEqual(len(self.notifier.calls()), 1)
+
+        # It answers: the note goes. Then it goes away again: said again.
+        self.fleet.back("anvil")
+        self.assertEqual(self.timer()[0], 0)
+        self.assertFalse(self.said().exists())
+        self.fleet.unreachable("anvil")
+        self.assertEqual(self.timer()[0], 1)
+        self.assertEqual(len(self.cannot_reach()), 2)
+
+    def test_a_notification_that_did_not_go_out_is_tried_again(self):
+        self.fleet.unreachable("anvil")
+        self.notifier.fail(1)
+        self.assertEqual(self.timer()[0], 1)
+        self.assertFalse(self.said().exists())
+        self.assertEqual(self.timer()[0], 1)
+        self.assertTrue(self.said().exists())
+        self.assertEqual(len(self.cannot_reach()), 2)
+
+    def test_an_error_on_the_main_machine_is_an_error_here(self):
+        self.check()
+        self.fleet.write("anvil", ".local/state/fleetdoctor/shown.json", "{not json")
+        code, _, err = self.timer()
+        self.assertEqual(code, 2)
+        self.assertIn("no news from anvil", err)
+        self.assertEqual(self.notifier.calls(), [])
+
+
+class NotifyTimerTest(ViewerTest):
+    """The notification timer on a viewer, with a fake systemd."""
+
+    def setUp(self):
+        super().setUp()
+        self.systemd = FakeSystemd(self.fleet)
+        self.enterContext(self.systemd.patch)
+        self.units = self.fleet.home("bench") / ".config" / "systemd" / "user"
+
+    def on_viewer(self, *argv, home="bench"):
+        """The command in this process, on that machine. The fake systemctl
+        reads XDG_CONFIG_HOME."""
+        with mock.patch.dict(os.environ, {
+                "HOME": str(self.fleet.home(home)),
+                "XDG_CONFIG_HOME": str(self.fleet.home(home) / ".config")}):
+            return self.main(*argv)
+
+    def test_install_writes_the_notification_timer(self):
+        code, out, err = self.on_viewer("timers", "install", "--notify")
+        self.assertEqual(code, 0, err)
+        self.assertEqual({p.name for p in self.units.iterdir()},
+                         {"fleetdoctor-notify.service", "fleetdoctor-notify.timer"})
+        self.assertEqual(self.systemd.calls("systemctl"), [
+            "--user daemon-reload", "--user enable --now fleetdoctor-notify.timer"])
+        self.assertIn("installed fleetdoctor-notify.timer: the notification timer, "
+                      "fleetdoctor news --notify", out)
+        self.assertNotIn("linger", out)
+        self.assertEqual(self.systemd.calls("loginctl"), [])
+
+        [t] = timers.NOTIFY
+        self.assertIn("\n[Timer]\nOnCalendar=*:03/10\n", (self.units / t.timer).read_text())
+        lines = service((self.units / t.service).read_text())
+        self.assertEqual(values(lines, "ExecStart")[0].split()[-2:], ["news", "--notify"])
+        self.assertEqual(values(lines, "SuccessExitStatus"), ["1"])
+        self.assertEqual(values(lines, "Nice"), ["10"])
+
+        code, out, _ = self.on_viewer("timers", "status", "--notify")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, "fleetdoctor-notify.timer (the notification timer): "
+                         "installed, enabled, active\n")
+
+        code, out, _ = self.on_viewer("timers", "remove", "--notify")
+        self.assertEqual(code, 0)
+        self.assertFalse(self.units.joinpath(t.timer).exists())
+        self.assertNotIn("linger", out)
+        self.assertEqual(self.on_viewer("timers", "status", "--notify")[0], 1)
+
+    def test_the_service_runs_the_timer(self):
+        self.drift("a", "a is here")
+        self.check()
+        self.assertEqual(self.on_viewer("timers", "install", "--notify")[0], 0)
+        [t] = timers.NOTIFY
+        lines = service((self.units / t.service).read_text())
+        argv = values(lines, "ExecStart")[0].split()
+        env = dict(v.split("=", 1) for v in values(lines, "Environment"))
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=60,
+                              env={**os.environ, **self.notifier.env(), **env})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(self.notifier.calls()), 1)
+
+    def test_not_on_the_main_machine(self):
+        code, _, err = self.on_viewer("timers", "install", "--notify", home="anvil")
+        self.assertEqual(code, 2)
+        self.assertIn("the notification timer is for a viewer", err)
+        self.assertEqual(self.systemd.calls("systemctl"), [])
+
+
+class StandInTest(ViewerTest):
+    def test_without_a_fake_it_reaches_only_the_stand_in(self):
+        self.drift("a", "a is here")
+        self.check()
+        self.notifier.bin.joinpath("notify-send").unlink()
+        code, _, err = self.timer()
+        self.assertEqual(code, 1)
+        self.assertIn("a test reached the real notify-send", err)
+        self.assertEqual(len(self.news()), 1)
+
+    def test_it_is_the_stand_in(self):
+        self.assertEqual(shutil.which("notify-send"), str(BIN / "notify-send"))

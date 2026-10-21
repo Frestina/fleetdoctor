@@ -42,14 +42,14 @@ Tell the user about new drift once, on the machine they are sitting at.
 
 ## Done when
 
-- [ ] A finding shown via one viewer is not news on another.
-- [ ] A finding whose fingerprint changes is news again.
-- [ ] A new unknown and the stale notice are news, the stale notice once.
-- [ ] `notify = "auto"` resolves to badge with Fleetwatch present on the
+- [x] A finding shown via one viewer is not news on another.
+- [x] A finding whose fingerprint changes is news again.
+- [x] A new unknown and the stale notice are news, the stale notice once.
+- [x] `notify = "auto"` resolves to badge with Fleetwatch present on the
       viewer, notification without.
-- [ ] A `notify-send` that fails marks nothing shown: the next timer run
+- [x] A `notify-send` that fails marks nothing shown: the next timer run
       raises the same news again.
-- [ ] News that arrives between the two calls is not marked shown.
-- [ ] The main machine unreachable: one notification for the outage, not
+- [x] News that arrives between the two calls is not marked shown.
+- [x] The main machine unreachable: one notification for the outage, not
       one per timer run, and one again after it answered and went away.
-- [ ] No test reaches the real `notify-send`: the guard refuses it.
+- [x] No test reaches the real `notify-send`: the guard refuses it.

@@ -1,0 +1,159 @@
+"""The notification timer on a viewer (ticket 019): news where the user is.
+
+Every 10 minutes the timer runs news --notify here. It asks the main machine
+for its news without marking it (news --json), raises it with notify-send,
+one notification an item, or one for all of it when there are more than
+GROUP, and only then marks exactly the items that went out as shown (news
+--mark-shown KEY...), in a second call made only when something went out.
+So news is never marked shown on a desktop where nothing appeared (a locked
+session, no notification daemon), and news that came in between stays news.
+
+notify comes from the main machine's answer and is decided here: auto is a
+badge where Fleetwatch's plugin directory is on this machine, else
+notifications. A badge only raises nothing and marks nothing.
+
+When the main machine cannot be reached, it says so in one notification,
+once for each time it goes away: the note in the state dir (SAID) says it
+has, and goes when the main machine answers again. The main machine never
+raises a notification itself.
+
+Text from the main machine goes into notifications through news.line and
+with markup escaped, since notification daemons may read the body as markup.
+"""
+
+import datetime
+import html
+import json
+import shlex
+import subprocess
+import sys
+
+from fleetdoctor import collect, config, news, results, viewer
+from fleetdoctor.config import Config
+from fleetdoctor.show import EXIT_ATTENTION, EXIT_CLEAN, SCHEMA
+
+SAID = "unreachable-said"
+# Where Omarchy keeps Fleetwatch, under the config home.
+FLEETWATCH = ("omarchy", "plugins", "io.github.frestina.fleetwatch")
+APP = "Fleet doctor"
+GROUP = 3  # more news than this goes in one notification
+_GROUP_LINES = 10  # items a grouped notification spells out
+_TIMEOUT = 30
+# Bytes of keys in one --mark-shown call, so the command fits (key.packed).
+_MARK_BYTES = 60_000
+_FIELDS = {
+    "finding": {"id": str, "machine": str, "summary": str, "fingerprint": str},
+    "unknown": {"machine": str, "check": str, "reason": str},
+    "stale": {"last_full_run": (str, type(None))},
+}
+
+
+def fleetwatch_here() -> bool:
+    """Whether Fleetwatch is installed on this machine."""
+    return config.config_path().parent.parent.joinpath(*FLEETWATCH).is_dir()
+
+
+def how(notify: str) -> str:
+    """badge, notification or both: the config's notify as it holds here."""
+    if notify == "auto":
+        return "badge" if fleetwatch_here() else "notification"
+    return notify
+
+
+def run(cfg: Config) -> int:
+    """One run of the timer: 0 when all news went out (or there was none to
+    raise), 1 when the main machine did not answer or some news did not go
+    out, or ViewerError."""
+    said = results.state_dir() / SAID
+    rc, out, err = viewer.ask(cfg, ["news", "--json"])
+    if rc == collect.SSH_ERROR_RC:
+        if said.exists():
+            print(f"cannot reach {cfg.main}, said so already: {err}", file=sys.stderr)
+        elif send(f"Fleet doctor: cannot reach {cfg.main}", err or "ssh exited 255"):
+            said.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            said.write_text(f"{results.stamp(datetime.datetime.now(datetime.timezone.utc))}"
+                            f" {cfg.main}\n")
+        return EXIT_ATTENTION
+    said.unlink(missing_ok=True)
+    if rc != 0:
+        raise viewer.ViewerError(f"no news from {cfg.main}: {err or f'exit {rc}'}")
+    notify, items = _read(cfg, out)
+    if how(notify) == "badge":
+        return EXIT_CLEAN
+    went = []
+    for group in [[i] for i in items] if len(items) <= GROUP else [items]:
+        if send(*_text(group)):
+            went += [i["key"] for i in group]
+            for i in group:
+                print(f"notified: {news.line(i)}")
+    for batch in _batches(went):
+        rc, _, err = viewer.ask(cfg, ["news", "--mark-shown", *batch])
+        if rc != 0:
+            print(f"fleetdoctor: what went out is not marked shown on {cfg.main}, so it "
+                  f"comes again: {err or f'exit {rc}'}", file=sys.stderr)
+            return EXIT_ATTENTION
+    return EXIT_CLEAN if len(went) == len(items) else EXIT_ATTENTION
+
+
+def send(summary: str, body: str) -> bool:
+    """Raise one notification; whether notify-send says it went out."""
+    argv = ["notify-send", f"--app-name={APP}", "--", summary, html.escape(body, quote=False)]
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                              timeout=_TIMEOUT)
+    except OSError as e:
+        print(f"fleetdoctor: cannot run notify-send: {e.strerror}", file=sys.stderr)
+        return False
+    except subprocess.TimeoutExpired:
+        print(f"fleetdoctor: notify-send gave no answer in {_TIMEOUT}s", file=sys.stderr)
+        return False
+    if done.returncode != 0:
+        lines = done.stderr.strip().splitlines()
+        print(f"fleetdoctor: notify-send exited {done.returncode}"
+              f"{': ' + lines[-1] if lines else ''}", file=sys.stderr)
+        return False
+    return True
+
+
+def _text(group: list[dict]) -> tuple[str, str]:
+    """A notification's summary and body, for one item or a group."""
+    if len(group) == 1:
+        return APP, news.line(group[0])
+    lines = [news.line(i) for i in group[:_GROUP_LINES]]
+    if len(group) > _GROUP_LINES:
+        lines.append(f"and {len(group) - _GROUP_LINES} more; fleetdoctor shows them")
+    return f"{APP}: {len(group)} new", "\n".join(lines)
+
+
+def _read(cfg: Config, out: bytes) -> tuple[str, list[dict]]:
+    """notify and the news from news --json, or ViewerError."""
+    try:
+        data = json.loads(out)
+        if data["schema"] != SCHEMA or data["notify"] not in config.NOTIFY:
+            raise ValueError(f"schema {data['schema']!r}, notify {data['notify']!r}")
+        items = data["news"]
+        for i in items:
+            if not isinstance(i["key"], str):
+                raise TypeError("a key that is not a string")
+            for name, kind in _FIELDS[i["kind"]].items():
+                if not isinstance(i[name], kind):
+                    raise TypeError(f"{name} {i[name]!r}")
+            news.line(i)
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise viewer.ViewerError(f"the news from {cfg.main} does not read ({type(e).__name__}"
+                                 f": {e}); nothing was raised") from None
+    return data["notify"], items
+
+
+def _batches(keys: list[str]):
+    """keys in batches, each small enough for one call."""
+    batch, size = [], 0
+    for k in keys:
+        n = len(shlex.quote(k).encode()) + 1
+        if batch and size + n > _MARK_BYTES:
+            yield batch
+            batch, size = [], 0
+        batch.append(k)
+        size += n
+    if batch:
+        yield batch

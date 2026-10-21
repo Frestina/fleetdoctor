@@ -1,5 +1,5 @@
 """The guard (tests/guard/sitecustomize.py): no test starts a real terminal,
-ssh or systemd, even one that takes tests/bin off the PATH.
+ssh, systemd or notify-send, even one that takes tests/bin off the PATH.
 
 The "real" programs here are stand-ins that only touch a file when run,
 kept outside tests/bin and outside the temp dir a child is given, which is
@@ -19,7 +19,7 @@ from tests.fleet import BIN, FleetTest
 from tests.test_show import COMMAND
 from tests.test_viewer import ID, MAIN
 
-NAMES = ("xdg-terminal-exec", "ssh", "systemctl", "loginctl", "my-term")
+NAMES = ("xdg-terminal-exec", "ssh", "systemctl", "loginctl", "notify-send", "my-term")
 
 
 class GuardTest(FleetTest):
@@ -72,12 +72,28 @@ class GuardTest(FleetTest):
         code, _, err = self.fleetdoctor("timers", "status", env=self.without_bin())
         self.assertRefused(code, err, "loginctl", "systemctl")
 
+    def test_nor_a_notification(self):
+        normal = {**os.environ, "HOME": str(self.fleet.home("anvil"))}
+        self.assertEqual(self.fleetdoctor("check", env=normal)[0], 1)
+        self.fleet.write("bench", ".config/fleetdoctor/config.toml", 'main = "anvil"\n',
+                         mode=0o600)
+        self.fleet.link("anvil", ".local/bin/fleetdoctor", COMMAND)
+        # The fake ssh only, so the viewer gets its news and comes to notify-send.
+        ssh = self.tmp / "ssh-only"
+        ssh.mkdir()
+        (ssh / "ssh").symlink_to(BIN / "ssh")
+        env = self.without_bin(HOME=str(self.fleet.home("bench")))
+        env["PATH"] = f"{ssh}{os.pathsep}{env['PATH']}"
+        code, _, err = self.fleetdoctor("news", "--notify", env=env)
+        self.assertRefused(code, err, "notify-send")
+
     def test_in_this_process(self):
         # This process's temp dir holds the stand-ins, so it is moved for the test.
         env = self.without_bin(TERMINAL="my-term --hold")
         with mock.patch.object(tempfile, "tempdir", str(self.tmp)), \
                 contextlib.redirect_stderr(io.StringIO()):
-            for name in ("ssh", "systemctl", "loginctl", "xdg-terminal-exec", "my-term"):
+            for name in ("ssh", "systemctl", "loginctl", "notify-send", "xdg-terminal-exec",
+                         "my-term"):
                 with self.subTest(name=name):
                     with self.assertRaises(guard.Refused):
                         subprocess.run([name], env=env)

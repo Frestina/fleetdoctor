@@ -86,6 +86,22 @@ Paths already ruled out are not here; they are under
 - **`--json` for `fleetdoctor fix`.** It prints one line per outcome; the
   results, `--json` included, show `fixed` and `failed` afterwards. Worth it
   if Fleetwatch (022) wants the outcomes themselves. Found in 013.
+- **Notifications on the main machine itself.** The notification timer and
+  `news --notify` run only on a viewer, as 019's scope says. A user who sits
+  at the main machine, too, gets no notifications there. Running the news
+  in the same process would do; worth it when someone's main machine is a
+  desktop they use. Found in 019.
+- **The notification timer when the main machine answers with an error.**
+  A broken config or an unreadable `shown.json` there makes the timer exit
+  2 every 10 minutes, into the journal, with no notification, while the
+  hourly run fails too and nothing is checked: the stale notice cannot get
+  through either. Saying so once, like "cannot reach <main>", would close
+  it (rule 1). Found in 019.
+- **An unreachable checked machine as news.** 019 makes unknowns and the
+  stale notice news, but not a checked machine that stops answering. A
+  laptop that sleeps would then raise one at every wake, often about the
+  machine the user is at, before the retry checks it again. Revisit if
+  drift on a machine that is off goes unnoticed. Found in 019.
 - **An uninstall command**, like `fleetwatch --uninstall`. 023 documents
   removal by hand for now.
 - **Reading results through Fleetwatch's existing ssh call** to the main

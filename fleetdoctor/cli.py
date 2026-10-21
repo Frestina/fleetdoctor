@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from fleetdoctor import (__version__, approve, checks, collect, config, diff, findings, fix,
-                         key, results, run, show, timers, viewer)
+                         key, news, notify, results, run, show, timers, viewer)
 from fleetdoctor.show import EXIT_ERROR
 
 # In the state dir: needs-key fixes handed back to a viewer, until it says
@@ -91,6 +91,19 @@ def build_parser() -> argparse.ArgumentParser:
                        help="leave it whatever it becomes (default: only as it stands)")
     leave.add_argument("--note", default="", metavar="TEXT", help="why, for the config")
 
+    news_ = commands.add_parser(
+        "news", help="what has not been shown to you yet",
+        description="Open findings, unknowns and the stale notice not shown to you "
+        "yet, on any machine. A finding that changes is news again. Exit codes: 0, "
+        "or 2 on an error.")
+    news_.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                       help="machine-readable output, each item with its key")
+    news_.add_argument("--mark-shown", nargs="*", metavar="KEY",
+                       help="record the news as shown: those keys only, when given")
+    news_.add_argument("--notify", action="store_true",
+                       help="on a viewer: raise the news here with notify-send and mark "
+                       "what went out, as the notification timer does")
+
     commands.add_parser("edit", help="open the config in $EDITOR")
 
     timers_ = commands.add_parser(
@@ -99,10 +112,13 @@ def build_parser() -> argparse.ArgumentParser:
         "and the retry of unreachable machines every 5 minutes. install also "
         "offers to turn lingering on, without which they stop when you log out. "
         "status exits 0 when both run and lingering is on, 1 when not, 2 when "
-        "systemd cannot tell.")
+        "systemd cannot tell. With --notify, the notification timer on a viewer "
+        "instead: news --notify every 10 minutes.")
     timers_.add_argument("action", nargs="?", default="status",
                          choices=("install", "remove", "status"),
                          help="default: status")
+    timers_.add_argument("--notify", action="store_true",
+                         help="the notification timer on this viewer")
 
     # Not listed: a viewer's answer about the needs-key fixes handed back to it.
     handed = commands.add_parser("handed")
@@ -115,6 +131,11 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     args = build_parser().parse_args(argv)
     try:
+        # Both run where the user is, never on the main machine.
+        if args.command == "timers" and args.notify:
+            return _notify_timers(args)
+        if args.command == "news" and args.notify:
+            return _notify(args)
         cfg = _viewer_config(args)
         if cfg is not None:
             asks = args.command == "edit" or args.command == "fix" and not args.approved
@@ -133,9 +154,12 @@ def main(argv: list[str] | None = None) -> int:
             return _diff(args)
         if args.command == "timers":
             return _timers(args)
+        if args.command == "news":
+            return _news(args)
         return _show(args)
     except (_Error, config.ConfigError, results.ResultsError, fix.FixError,
-            diff.Unavailable, timers.TimersError, viewer.ViewerError) as e:
+            diff.Unavailable, timers.TimersError, viewer.ViewerError,
+            news.NewsError) as e:
         print(f"fleetdoctor: {e}", file=sys.stderr)
         return EXIT_ERROR
     except Exception as e:  # noqa: BLE001: a bug must never read as exit 1, drift
@@ -611,6 +635,57 @@ def _timers(args) -> int:
     if args.action == "remove":
         return timers.remove()
     return timers.status()
+
+
+def _news(args) -> int:
+    """List the news, and with --mark-shown, record it as shown."""
+    cfg = _main_config()
+    stored = results.load(results.state_dir() / results.FILE)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    rep = show.report(cfg, stored, checks.for_config(cfg), now)
+    items, gone = news.read(rep, args.mark_shown)
+    for k in gone:
+        print(f"fleetdoctor: not news now, so not marked: {show.plain(k)}", file=sys.stderr)
+    if args.json:
+        sys.stdout.write(news.to_json(items, cfg.notify, now))
+        return 0
+    for i in items:
+        print(news.line(i))
+    if args.mark_shown is not None:
+        print(f"marked {len(items)} shown")
+    elif not items:
+        print("no news")
+    return 0
+
+
+def _viewer_only(what: str) -> config.Config:
+    cfg = config.load()
+    if not cfg.is_viewer:
+        raise _Error(f"{what} is for a viewer, the machine you sit at; this is the main "
+                     "machine, which raises no notifications")
+    return cfg
+
+
+def _notify(args) -> int:
+    """Raise the news here, as the notification timer does."""
+    if args.mark_shown is not None:
+        raise _Error("news --notify marks what went out itself; it takes no "
+                     "--mark-shown")
+    return notify.run(_viewer_only("news --notify"))
+
+
+def _notify_timers(args) -> int:
+    """Install, remove or show the notification timer on this viewer.
+
+    install needs the viewer's config to load, as the timer would; remove
+    and status need none.
+    """
+    if args.action == "install":
+        _viewer_only("the notification timer")
+        return timers.install(timers.NOTIFY)
+    if args.action == "remove":
+        return timers.remove(timers.NOTIFY)
+    return timers.status(timers.NOTIFY)
 
 
 def _edit() -> int:

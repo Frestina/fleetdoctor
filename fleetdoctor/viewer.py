@@ -46,6 +46,8 @@ TOKEN = re.compile(r"[0-9a-f]{32}")
 _HAND_BACK_LIMIT = 16 * 1024 * 1024
 # Bytes of the call's own stderr kept, from its end, for ssh's error.
 _STDERR_KEEP = 64 * 1024
+# Seconds a call that nobody watches (ask) may take.
+_ASK_TIMEOUT = 120
 
 
 class ViewerError(Exception):
@@ -87,6 +89,33 @@ def pass_through(cfg: Config, argv: Sequence[str], *, asks: bool = False,
     again, err, _ = _call(command(cfg, [*viewer[:2], "handed", token, json.dumps(ran)]))
     again = _exit(cfg, again, err, " to re-check; fleetdoctor check looks again")
     return again if again == EXIT_ERROR else max(rc, again)
+
+
+def ask(cfg: Config, argv: Sequence[str]) -> tuple[int, bytes, str | None]:
+    """Run the command on the main machine for this machine to read, as the
+    notification timer does: its exit code, its output, and the last line
+    of its stderr.
+
+    Exit 255 is ssh's: the main machine was not reached. Any other code but
+    0, 1 and 2 is ViewerError, as for a command passed through.
+    """
+    try:
+        cmd = command(cfg, ["--from-viewer", socket.gethostname(), *argv])
+    except ValueError as e:
+        raise ViewerError(f"the command does not fit in one call: {e}") from None
+    try:
+        done = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL,
+                              timeout=_ASK_TIMEOUT)
+    except OSError as e:
+        raise ViewerError(f"cannot run {cmd[0]}: {e.strerror}") from None
+    except subprocess.TimeoutExpired:
+        raise ViewerError(f"the main machine, {cfg.main}, gave no answer in "
+                          f"{_ASK_TIMEOUT}s") from None
+    lines = [x.strip() for x in done.stderr.decode(errors="replace").split("\n") if x.strip()]
+    err = plain(lines[-1]) if lines else None
+    if done.returncode != collect.SSH_ERROR_RC:
+        _exit(cfg, done.returncode, err)
+    return done.returncode, done.stdout, err
 
 
 def hand_back(nonce: str, token: str, fixes: list[dict]) -> str:

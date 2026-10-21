@@ -6,7 +6,8 @@ here, with HOME set to the machine's fixture home. tests/bin/xdg-terminal-exec,
 also $TERMINAL, stands in for a terminal window: it runs nothing and fails,
 so no test opens a real window unless it puts a fake terminal first.
 tests/bin/systemctl and tests/bin/loginctl stand in for systemd in the same
-way, so no test changes the real timers or lingering. The local machine runs
+way, so no test changes the real timers or lingering, and tests/bin/notify-send
+for notifications, so none appears on the desktop. The local machine runs
 with HOME set to its own fixture home in the same way, and no machine sees
 the XDG_*_HOME variables of the person running the tests, which point into
 their real home. A machine whose home is moved aside with unreachable()
@@ -14,8 +15,8 @@ answers like a machine that is off, until back() puts it back.
 
 A test that needs a fake of its own puts its directory in front of the
 PATH, and never drops tests/bin from it. Should one do so anyway, the guard
-(guard/sitecustomize.py) refuses to start a real terminal, ssh, systemctl or
-loginctl, in the test process and, through PYTHONPATH, in every
+(guard/sitecustomize.py) refuses to start a real terminal, ssh, systemctl,
+loginctl or notify-send, in the test process and, through PYTHONPATH, in every
 bin/fleetdoctor started inside the fake fleet.
 
     class MyTest(FleetTest):

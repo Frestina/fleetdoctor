@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# A stand-in notify-send for tests. tests/fleet.py puts it first on the PATH, so
+# a test that reaches the notification timer without a fake notify-send of its
+# own fails loudly here, and never raises a notification on the desktop of the
+# person running the tests.
+echo "a test reached the real notify-send: put a fake notify-send first on the PATH" >&2
+exit 1
