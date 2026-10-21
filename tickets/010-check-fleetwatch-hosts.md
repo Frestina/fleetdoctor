@@ -28,7 +28,7 @@ so a machine is not watched by one tool and forgotten by the other.
 
 ## Done when
 
-- [ ] Matching lists: clean.
-- [ ] A machine missing from the hosts file, and an extra hosts line: one
+- [x] Matching lists: clean.
+- [x] A machine missing from the hosts file, and an extra hosts line: one
       finding each.
-- [ ] No hosts file: no finding and no unknown.
+- [x] No hosts file: no finding and no unknown.

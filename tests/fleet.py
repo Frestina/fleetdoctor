@@ -3,8 +3,10 @@
 FakeFleet gives every machine a throwaway fixture home and puts tests/bin/ssh
 first on the PATH. That fake ssh records each call and runs the remote command
 here, with HOME set to the machine's fixture home. The local machine runs with
-HOME set to its own fixture home in the same way. A machine whose home is
-removed with unreachable() answers like a machine that is off.
+HOME set to its own fixture home in the same way, and no machine sees the
+XDG_*_HOME variables of the person running the tests, which point into
+their real home. A machine whose home is removed with unreachable() answers
+like a machine that is off.
 
     class MyTest(FleetTest):
         def test_something(self):
@@ -42,6 +44,8 @@ class FakeFleet:
 
     def __enter__(self):
         self._env.start()
+        for key in [k for k in os.environ if k.startswith("XDG_") and k.endswith("_HOME")]:
+            del os.environ[key]  # the patch puts them back when it stops
         return self
 
     def __exit__(self, *exc):

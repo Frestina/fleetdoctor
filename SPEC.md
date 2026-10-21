@@ -363,6 +363,20 @@ Notes on the table:
   `version:<name>` and `process:<name>` (`tool:desktop:path:fleetwatch`),
   none with a fix. `command` and `process` are file names, and
   `version_file` is a path inside `path`.
+- **Fleetwatch hosts, in detail.** Each machine with a hosts file is judged
+  on its own file, found as Fleetwatch finds it (`$XDG_CONFIG_HOME`, else
+  `~/.config`), and read as Fleetwatch reads it: `#` starts a comment, and a
+  line is `<label> <ssh target> [<hostname>]`. A line whose target is
+  `local`, or whose hostname is that machine's own (`uname -n`), is that
+  machine, since Fleetwatch checks it locally; so a file copied to every
+  machine needs the hostname column, not `local`. Any other line maps to the
+  machine its target names, with a `user@` dropped, else to the machine its
+  label names. Findings are on the machine holding the file, with no fix:
+  `missing:<machine>` for a machine with no line
+  (`fleetwatch:xps:missing:old-laptop`) and `extra:<label>` for a line that
+  maps to no machine, lines sharing a label being one finding. The check
+  runs on every machine. No hosts file means it does not apply there, which
+  is known, not unknown; a hosts file it cannot read is unknown.
 - **Diffs at fix time.** The hourly call collects hashes, not contents. A diff
   shown before a destructive fix is fetched when the user asks for it.
 

@@ -430,7 +430,7 @@ class ForConfigTest(unittest.TestCase):
     def test_one_check_per_repo_rule(self):
         config = Config(path=Path("x"), repos=(Repo("~/dotfiles", fetch=True), Repo("/srv/x")),
                         machines=(Machine("bench"), Machine("anvil", local=True)))
-        checks = for_config(config)
+        checks = [c for c in for_config(config) if c.id.startswith("repo:")]
         self.assertEqual(checks[0].judge.args[1].main, "anvil")
         self.assertEqual([c.id for c in checks], ["repo:~/dotfiles", "repo:/srv/x"])
         self.assertEqual(checks[0].variables, {"FD_PATH": "~/dotfiles", "FD_FETCH": "yes"})

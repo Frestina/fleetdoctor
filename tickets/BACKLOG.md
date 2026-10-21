@@ -69,3 +69,10 @@ Paths already ruled out are not here; they are under
 - **A web UI.** Out of scope for the first version.
 - **Fixes for tool versions.** Out of the spec's line: updating is
   installing.
+- **A Fleetwatch hosts line with no ssh target.** Fleetwatch refuses the
+  whole file over it, but 010 reads it as a line matched by its label, so the
+  file can read clean while Fleetwatch shows nothing. A finding of its own
+  ("Fleetwatch cannot read this file") would say it plainly.
+- **Two Fleetwatch hosts lines for one machine.** 010 reports a machine
+  missing or a line extra, not one watched twice. Harmless beyond a doubled
+  row in Fleetwatch, so it waits for someone to hit it.

@@ -38,7 +38,7 @@ At the end, `fleetdoctor check` reports every kind of drift, and says
 | 007 | [Dotfiles and git repos check](007-check-git-repos.md) | 005 | done |
 | 008 | [Config files check](008-check-config-files.md) | 005 | done |
 | 009 | [Tool and plugin locations check](009-check-tool-locations.md) | 005 | done |
-| 010 | [Machine list against Fleetwatch hosts check](010-check-fleetwatch-hosts.md) | 005 | todo |
+| 010 | [Machine list against Fleetwatch hosts check](010-check-fleetwatch-hosts.md) | 005 | done |
 | 011 | [User-written checks](011-user-checks.md) | 005 | todo |
 
 ### M2 Act: fix and leave
