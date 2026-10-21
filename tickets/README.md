@@ -50,7 +50,7 @@ At the end, the user can fix or leave every finding, in manual or auto mode.
 | 012 | [Leave it](012-leave-it.md) | 006 | done |
 | 013 | [Fix engine and normal fixes](013-fix-engine.md) | 006, 008, 011 | done |
 | 014 | [Destructive fixes and diff](014-destructive-fixes.md) | 013 | done |
-| 015 | [Needs-key fixes](015-needs-key-fixes.md) | 013 | todo |
+| 015 | [Needs-key fixes](015-needs-key-fixes.md) | 013 | done |
 | 016 | [Permission modes and approvals](016-permission-modes.md) | 014, 015 | todo |
 
 ### M3 Run on its own: timers, viewers, notifications

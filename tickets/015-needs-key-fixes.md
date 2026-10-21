@@ -32,7 +32,7 @@ Fleet doctor's own calls.
 
 ## Done when
 
-- [ ] The command is built with quoting and adds no ssh options of its own.
-- [ ] desktop behind xps: the pull is listed as waiting, and runs only when
+- [x] The command is built with quoting and adds no ssh options of its own.
+- [x] desktop behind xps: the pull is listed as waiting, and runs only when
       the user starts it. (Scenario 1, fix.)
-- [ ] Re-check after the command decides `fixed` or `failed`.
+- [x] Re-check after the command decides `fixed` or `failed`.

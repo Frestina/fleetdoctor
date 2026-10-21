@@ -88,14 +88,14 @@ def build_script(checks: Sequence[Check], nonce: str) -> str:
         if check.id in seen:
             raise ValueError(f"check {check.id!r} is listed twice")
         seen.add(check.id)
-        code = _code(check)
+        code = prepared(check)
         lines.append(
             f"fd_run {shlex.quote(check.id)} {check.timeout} {shlex.quote(code)}"
         )
     return "\n".join(lines) + "\n"
 
 
-def _code(check: Check) -> str:
+def prepared(check: Check) -> str:
     """What one collector's bash runs: helpers, its variables, then itself."""
     variables = []
     for name, value in check.variables.items():

@@ -1,7 +1,8 @@
 """The git repos check (ticket 007): collect.sh on each machine, judge.py here.
 
 The diff of its fixes (ticket 014), the commits they would move, is read with
-diff-commits.sh.
+diff-commits.sh. The fixes themselves (ticket 015), git.push and git.pull-ff,
+are fix-git.sh.
 """
 
 import functools
@@ -10,15 +11,17 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from fleetdoctor import diff as diffs
-from fleetdoctor.checks import Check, fields
+from fleetdoctor.checks import CONTROL, Check, fields
 from fleetdoctor.checks.repo import judge
 from fleetdoctor.config import Config, Repo
-from fleetdoctor.findings import Finding
-from fleetdoctor.fix import Refused
+from fleetdoctor.findings import Finding, Fix
+from fleetdoctor.fix import Refused, Step
 
 _HERE = Path(__file__).resolve().parent
 _COLLECTOR = _HERE / "collect.sh"
 _DIFF = _HERE / "diff-commits.sh"
+_FIX = _HERE / "fix-git.sh"
+_ACTIONS = {"git.push": "push", "git.pull-ff": "pull"}
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _COUNT = re.compile(r"0|[1-9][0-9]{0,8}")
 
@@ -35,6 +38,32 @@ def check(repo: Repo, main: str | None = None) -> Check:
         variables={"FD_PATH": repo.path, "FD_FETCH": "yes" if repo.fetch else "no"},
         judge=functools.partial(judge.judge, repo, judge.Clone(repo.path, main)),
     )
+
+
+def fix(finding: Finding, fix: Fix, config: Config) -> Step:
+    """The step for git.push or git.pull-ff on one machine, or Refused.
+
+    The branch and HEAD come from the finding's facts, and the fix runs only
+    while the repo is still there. A needs-key one runs in front of the user
+    (key.py), where git may ask for their key; FD_ASK says which.
+    """
+    if not any(r.path == finding.subject for r in config.repos):
+        raise Refused(f"the config has no [[repo]] for {finding.subject} now")
+    if fix.kind not in _ACTIONS:
+        raise Refused(f"{fix.kind} is not a git fix")
+    facts = finding.facts if isinstance(finding.facts, dict) else {}
+    head, branch = facts.get("head"), facts.get("branch")
+    if not isinstance(head, str) or not _SHA.fullmatch(head):
+        raise Refused("its facts hold no commit to start from")
+    if not isinstance(branch, str) or not branch or CONTROL.search(branch):
+        raise Refused("its facts hold no branch")
+    return Step(_FIX.read_text(), {
+        "FD_PATH": finding.subject,
+        "FD_ACTION": _ACTIONS[fix.kind],
+        "FD_BRANCH": branch,
+        "FD_HEAD": head,
+        "FD_ASK": "yes" if fix.fix_class == "needs_key" else "no",
+    }, recheck=f"{judge.CHECK}:{finding.subject}")
 
 
 def diff(finding: Finding, config: Config) -> diffs.Plan:

@@ -11,7 +11,8 @@ import subprocess
 import sys
 from collections.abc import Sequence
 
-from fleetdoctor import __version__, checks, config, diff, findings, fix, results, run, show
+from fleetdoctor import (__version__, checks, config, diff, findings, fix, key, results,
+                         run, show)
 from fleetdoctor.show import EXIT_ERROR
 
 
@@ -46,7 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
         "fix", help="fix findings, asking before each",
         description="Fix findings, asking before each; the default answer is No. "
         "A destructive fix shows what it would change first, and needs a "
-        "terminal to ask on. "
+        "terminal to ask on. A needs-key fix runs in front of you, with your own "
+        "ssh, in this terminal or a new window. "
         "Exit codes: 0 every fix said yes to is fixed, 1 one failed, 2 error.")
     fix.add_argument("findings", nargs="+", metavar="finding-id")
     fix.add_argument("--use", metavar="KIND",
@@ -186,10 +188,6 @@ def _fix(args) -> int:
                 kinds = ", ".join(x.kind for x in finding.fixes)
                 raise _Error(f"{show.plain(fid)} offers no {show.plain(args.use)} fix "
                              f"(it offers {kinds}); nothing was run")
-        for x in fixes:
-            if x.fix_class == "needs_key":
-                raise _Error(f"{show.plain(fid)}: its fix, {x.kind}, is needs key, "
-                             "which is not yet supported")
         offered.append((finding, fixes))
 
     destructive = [f for f, fixes in offered
@@ -197,6 +195,11 @@ def _fix(args) -> int:
     if destructive and not sys.stdin.isatty():
         raise _Error(f"{show.plain(destructive[0].id)}: its fix is destructive, and "
                      "there is no terminal to ask on; nothing was run")
+    keyed = [f for f, fixes in offered if any(x.fix_class == "needs_key" for x in fixes)]
+    if keyed and not key.can_run():
+        raise _Error(f"{show.plain(keyed[0].id)}: its fix needs your key, and there "
+                     "is no terminal to run it in (no xdg-terminal-exec, no "
+                     "$TERMINAL); nothing was run")
     try:
         shown = dict(zip((f.id for f in destructive), diff.fetch(cfg, destructive)))
     except diff.Unavailable as e:
@@ -211,7 +214,7 @@ def _fix(args) -> int:
         print("nothing fixed")
         return 0
     outcomes = fix.apply(cfg, wanted, said_yes,
-                         diffs={i: d.guard for i, d in shown.items()})
+                         diffs={i: d.guard for i, d in shown.items()}, in_front=key.run)
     for o in outcomes:
         if o.fixed:
             print(f"fixed {show.plain(o.finding.id)}")

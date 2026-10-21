@@ -522,6 +522,23 @@ classed by default.
   doctor never handles the key itself. If a needs-key fix is attempted through
   Fleet doctor's own calls anyway, it reports "failed", never done.
 
+  In detail: `-t` is the only option Fleet doctor adds, and `--` ends them,
+  so neither its own options nor `ssh_options` reach this call. On the
+  machine the user is on, the main machine, the command runs there without
+  ssh. From a terminal it runs in that terminal; otherwise in a new window,
+  with `xdg-terminal-exec`, else `$TERMINAL -e`, which waits for Enter before
+  closing and passes back the exit code; with neither, `fleetdoctor fix`
+  refuses before anything runs. The far side's login shell reads the command
+  before bash does and may not be bash (fish reads backslashes in single
+  quotes its own way), so the script, its variables shell-quoted as a
+  collector's, travels base64 to a fixed `bash -c` that every shell reads
+  alike. Each needs-key fix is its own `ssh -t`, since its exit code counts:
+  it is `fixed` only when the command exited 0 and the re-check, in Fleet
+  doctor's own call, no longer finds it. The machine's lock is held from
+  before the command runs until that re-check is done. A window that closes
+  before the command ends is `failed`. `fleetdoctor` lists a needs-key fix
+  of an open or failed finding as "waiting for you".
+
 ### Permission modes
 
 - **manual** (default): every fix asks at the time it would run.
@@ -591,6 +608,14 @@ would end up approving nearly every finding once.
   the path only while it is still a link, in `$HOME` once links are followed,
   pointing into the stow dir at nothing; a link already gone is nothing to
   do.
+- `git.push` and `git.pull-ff` run only while the repo is still on the
+  branch and at the HEAD the check found; otherwise they change nothing and
+  fail, "check again first". `git.push` pushes HEAD to the branch's
+  upstream branch, so it sends only the commits found; `git.pull-ff` pulls
+  with `--no-rebase --ff-only`. Neither rewrites history. A `git.pull-ff`
+  that needs no key (see Built-in checks) runs in Fleet doctor's own call,
+  where nothing may prompt: no terminal prompt, and ssh in batch mode with
+  no agent, as the check's fetch.
 - **Choosing among fixes.** A finding may offer more than one fix, such as
   `stow.adopt` beside `stow.replace`. When Fleet doctor asks about such a
   finding, it offers each fix, numbered, and the answer picks one by its

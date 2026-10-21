@@ -231,6 +231,9 @@ def _finding(f: Finding, rep: Report) -> list[str]:
         tags = [fix.kind, fix.fix_class.replace("_", " ")]
         if (f.id, fix.kind) in rep.approved:
             tags.append("approved")
+        if fix.fix_class == "needs_key" and f.state in DRIFT:
+            # Never applied without the user: it runs only when they start it.
+            tags.append("waiting for you")
         lines.append(f"    {'or' if i else 'fix'}: {plain(fix.description)} "
                      f"({', '.join(tags)})")
     return lines

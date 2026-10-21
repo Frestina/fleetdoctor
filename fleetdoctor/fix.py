@@ -25,11 +25,18 @@ was shown (diff.py), and gets from it what was shown as lost (fd_lost, in
 sh/shown.sh): its template checks that is still what is there before it
 destroys anything, so a file edited since is never lost unseen.
 
+A needs-key fix (ticket 015) never runs in Fleet doctor's own call, which
+carries no key: apply() refuses it, failed, unless it is given in_front,
+which runs it in front of the user with their own ssh (key.py). Then the
+machine's call holds only its re-check, with the other fixes for it.
+
 A call holds its machine's lock, as a run's does, so fixes never overlap a
-run or another fix on the same machine.
+run or another fix on the same machine. For a needs-key fix the lock is held
+from before it runs in front of the user until its re-check is done.
 """
 
 import base64
+import contextlib
 import dataclasses
 import datetime
 import hashlib
@@ -37,7 +44,7 @@ import math
 import os
 import re
 import socket
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,6 +62,9 @@ COPY_MAX = 64 * 1024
 _MODE = re.compile(r"[0-7]{1,4}")
 # fd_lost and fd_show, for destructive fixes and the reads behind diffs.
 SHOWN = Path(collect.__file__).resolve().parent / "sh" / "shown.sh"
+# What it takes to run a needs-key fix in front of the user (key.run): its
+# machine, finding, fix and step. Returns None when it exited 0, else why not.
+InFront = Callable[[Machine, Finding, "Fix", "Step"], str | None]
 
 
 class FixError(Exception):
@@ -126,7 +136,7 @@ def in_home(path: str) -> str:
 def step(finding: Finding, fix: Fix, config: Config) -> Step:
     """The step for one fix, from its finding and the config as it is now."""
     # Imported here: each check's module imports Step from this one.
-    from fleetdoctor.checks import file, stow, user
+    from fleetdoctor.checks import file, repo, stow, user
 
     if finding.machine == ACROSS or finding.machine not in config.machine_names:
         raise Refused(f"{shown(finding.machine)} is not a machine in the config")
@@ -134,6 +144,8 @@ def step(finding: Finding, fix: Fix, config: Config) -> Step:
         return stow.fix(finding, fix, config)
     if fix.kind == "file.copy":
         return file.fix(finding, fix, config)
+    if fix.kind in ("git.push", "git.pull-ff"):
+        return repo.fix(finding, fix, config)
     if fix.kind.startswith(user.judge.PREFIX):
         return user.fix(finding, fix, config)
     raise Refused(f"{fix.kind} is not supported yet")
@@ -145,6 +157,7 @@ def apply(
     chosen: Sequence[tuple[Finding, Fix]],
     *,
     diffs: Mapping[str, Mapping[str, str]] | None = None,
+    in_front: InFront | None = None,
     requested_from: str | None = None,
     deadline: float = collect.DEADLINE,
     limit: int = collect.OUTPUT_LIMIT,
@@ -155,7 +168,9 @@ def apply(
     chosen holds each finding with the fix to run, which the user has
     approved. diffs maps the id of each finding whose diff the user was
     shown to that diff's guard (diff.Diff.guard); a destructive fix runs
-    only for those. Returns an outcome for each, in the same order. Raises
+    only for those. A needs-key fix runs only through in_front, one at a
+    time, from this thread; without it, it fails. Returns an outcome for
+    each, in the same order. Raises
     FixError, with nothing run, when the fixes for a machine are too large
     for one call.
     """
@@ -170,6 +185,9 @@ def apply(
     steps: dict[int, Step] = {}
     for i, (finding, fix) in enumerate(chosen):
         try:
+            if fix.fix_class == "needs_key" and in_front is None:
+                raise Refused("it needs your key, which Fleet doctor's own calls "
+                              "never carry; fleetdoctor fix runs it in front of you")
             s = step(finding, fix, config)
             check = by_id.get(s.recheck)
             if check is None or not check.applies_to(machines[finding.machine]):
@@ -188,8 +206,9 @@ def apply(
 
     calls: dict[str, _Call] = {}
     for i, s in steps.items():
-        name = chosen[i][0].machine
-        calls.setdefault(name, _Call(machines[name])).steps[i] = s
+        finding, fix = chosen[i]
+        call = calls.setdefault(finding.machine, _Call(machines[finding.machine]))
+        (call.keyed if fix.fix_class == "needs_key" else call.steps)[i] = s
     worst = {"FD_CONTENT": "A" * (4 * math.ceil(COPY_MAX / 3)), "FD_MODE": "7777"}
     for call in calls.values():
         try:
@@ -205,9 +224,15 @@ def apply(
     for call in calls.values():
         call.steps = {i: s for i, s in call.steps.items() if i not in outcomes}
 
+    def lock(call: _Call):
+        return locks.held(state_dir / "locks" / f"{call.machine.name}.lock",
+                          wait=deadline)
+
+    held: dict[str, bool] = {}  # machines whose lock is held already: whether got
+
     def visit(call: _Call) -> collect.MachineFacts | None:
-        lock = state_dir / "locks" / f"{call.machine.name}.lock"
-        with locks.held(lock, wait=deadline) as got:
+        name = call.machine.name
+        with contextlib.nullcontext(held[name]) if name in held else lock(call) as got:
             if not got:
                 return None
             return collect.collect(
@@ -215,16 +240,25 @@ def apply(
                 deadline, limit, may_be_empty=[_fix_id(i) for i in call.steps],
             )
 
-    todo = [c for c in calls.values() if c.steps]
-    with ThreadPoolExecutor(max(len(todo), 1)) as pool:
-        visits = dict(zip((c.machine.name for c in todo), pool.map(visit, todo)))
+    todo = [c for c in calls.values() if c.steps or c.keyed]
+    with contextlib.ExitStack() as stack:
+        # Needs-key fixes first, one at a time, each machine's lock held from
+        # before its fixes run until its call is done.
+        for call in todo:
+            if call.keyed:
+                held[call.machine.name] = got = stack.enter_context(lock(call))
+                if got:
+                    for i, s in call.keyed.items():
+                        call.ran[i] = in_front(call.machine, *chosen[i], s)
+        with ThreadPoolExecutor(max(len(todo), 1)) as pool:
+            visits = dict(zip((c.machine.name for c in todo), pool.map(visit, todo)))
 
     try:
         with locks.held(state_dir / results.LOCK):
             path = state_dir / results.FILE
             new = _record(results.load(path), config, checks, calls, visits, started)
             for name, call in calls.items():
-                for i in call.steps:
+                for i in (*call.steps, *call.keyed):
                     outcomes[i] = _outcome(i, chosen[i], call, visits.get(name), new,
                                            deadline)
             _mark(new, config, checks, [outcomes[i] for i in sorted(outcomes)])
@@ -241,14 +275,21 @@ def apply(
 
 @dataclass
 class _Call:
-    """One machine's fix call: its steps by their place in the chosen list."""
+    """One machine's fix call: its steps by their place in the chosen list.
+
+    steps run in the call. keyed are needs-key fixes, run in front of the
+    user before it, and ran holds what each did (InFront's answer); the
+    call only re-checks them.
+    """
 
     machine: Machine
     steps: dict[int, Step] = field(default_factory=dict)
+    keyed: dict[int, Step] = field(default_factory=dict)
+    ran: dict[int, str | None] = field(default_factory=dict)
 
     def rechecks(self, checks: Sequence[Check]) -> list[Check]:
         """The checks to run again, in the config's order."""
-        ids = {s.recheck for s in self.steps.values()}
+        ids = {s.recheck for s in (*self.steps.values(), *self.keyed.values())}
         return [c for c in checks if c.id in ids]
 
     def checks(self, checks: Sequence[Check],
@@ -409,11 +450,16 @@ def _outcome(
     if facts is None:
         return failed(f"busy: another run or fix held {call.machine.name} past the "
                       f"{deadline:g}s deadline; nothing was run")
+    if i in call.keyed:
+        if i not in call.ran:
+            return failed("it did not run")
+        if call.ran[i] is not None:
+            return failed(call.ran[i])
     if facts.unreachable is not None:
         return failed(f"unreachable: {facts.unreachable}")
     if _fix_id(i) in facts.unknown:
         return failed(facts.unknown[_fix_id(i)])
-    recheck = call.steps[i].recheck
+    recheck = (call.steps.get(i) or call.keyed[i]).recheck
     r = new.machines.get(call.machine.name)
     why = facts.unknown.get(recheck) or (r.unknown.get(recheck) if r else None)
     if why is None and (r is None or recheck not in r.facts):
