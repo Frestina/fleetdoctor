@@ -111,6 +111,19 @@ class Clone:
                 return f"{where} lacks {sha[:7]}; pull there or set fetch = true"
         return f"git could not compare them in {where}"
 
+    def remote(self) -> str | None:
+        """The remote the clone's branch follows, or None: no clone there, no
+        branch, or no upstream on a remote."""
+        top = self._git("rev-parse", "--show-toplevel")
+        path = os.path.expanduser(self.path)
+        if top is None or os.path.realpath(top.rstrip("\n")) != os.path.realpath(path):
+            return None
+        branch = (self._git("symbolic-ref", "-q", "--short", "HEAD") or "").rstrip("\n")
+        if not branch:
+            return None
+        remote = (self._git("config", f"branch.{branch}.remote") or "").rstrip("\n")
+        return remote if remote and remote != "." else None
+
     def _counts(self, a: str, b: str) -> tuple[int, int] | None:
         # Only plain object ids reach git, never something it could read as
         # an option or a revision range.

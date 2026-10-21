@@ -32,7 +32,10 @@ machine's call holds only its re-check, with the other fixes for it.
 
 A call holds its machine's lock, as a run's does, so fixes never overlap a
 run or another fix on the same machine. For a needs-key fix the lock is held
-from before it runs in front of the user until its re-check is done.
+from before it runs in front of the user until its re-check is done. One
+with a Step.then, such as git.push from a machine other than the main one,
+holds the main machine's lock as well while it and its then run (ticket
+024), so no run reads the main machine's clone while it fetches.
 """
 
 import base64
@@ -91,6 +94,22 @@ class Read:
 
 
 @dataclass(frozen=True)
+class Then:
+    """What runs on the main machine, without ssh, right after a needs-key
+    fix on another machine exited 0, in front of the user like it (key.run).
+
+    git.push has one (ticket 024): the main machine's clone fetches, so the
+    re-check can place what was pushed. code may write its error to the file
+    $FD_ERR names; its first line is then the reason. what names it, as
+    "the fetch of origin into anvil's ~/dotfiles".
+    """
+
+    code: str
+    variables: Mapping[str, str]
+    what: str
+
+
+@dataclass(frozen=True)
 class Step:
     """One fix, ready to run on its finding's machine.
 
@@ -99,6 +118,7 @@ class Step:
         after it. read: a file it needs from another machine first. guarded:
         the variables a destructive fix takes from the diff the user was
         shown (diff.Diff.guard), which it checks against what is there.
+        then: what runs on the main machine after a needs-key fix exited 0.
     """
 
     code: str
@@ -106,6 +126,7 @@ class Step:
     recheck: str
     read: Read | None = None
     guarded: tuple[str, ...] = ()
+    then: Then | None = None
 
 
 @dataclass(frozen=True)
@@ -224,15 +245,23 @@ def apply(
     for call in calls.values():
         call.steps = {i: s for i, s in call.steps.items() if i not in outcomes}
 
-    def lock(call: _Call):
-        return locks.held(state_dir / "locks" / f"{call.machine.name}.lock",
-                          wait=deadline)
+    def lock(name: str):
+        return locks.held(state_dir / "locks" / f"{name}.lock", wait=deadline)
 
     held: dict[str, bool] = {}  # machines whose lock is held already: whether got
+    main = next((m.name for m in config.machines if m.local), None)
+
+    def also_main(s: Step):
+        # A step whose `then` runs on the main machine holds its lock too, from
+        # before the step until the then is done: both may run in one window.
+        # Without a main machine in the config, no run takes a lock for it.
+        if s.then is None or main is None:
+            return contextlib.nullcontext(True)
+        return contextlib.nullcontext(held[main]) if main in held else lock(main)
 
     def visit(call: _Call) -> collect.MachineFacts | None:
         name = call.machine.name
-        with contextlib.nullcontext(held[name]) if name in held else lock(call) as got:
+        with contextlib.nullcontext(held[name]) if name in held else lock(name) as got:
             if not got:
                 return None
             return collect.collect(
@@ -246,10 +275,13 @@ def apply(
         # before its fixes run until its call is done.
         for call in todo:
             if call.keyed:
-                held[call.machine.name] = got = stack.enter_context(lock(call))
+                held[call.machine.name] = got = stack.enter_context(lock(call.machine.name))
                 if got:
                     for i, s in call.keyed.items():
-                        call.ran[i] = in_front(call.machine, *chosen[i], s)
+                        with also_main(s) as both:
+                            call.ran[i] = in_front(call.machine, *chosen[i], s) if both else (
+                                f"busy: another run or fix held {main} past the "
+                                f"{deadline:g}s deadline; nothing was run")
         with ThreadPoolExecutor(max(len(todo), 1)) as pool:
             visits = dict(zip((c.machine.name for c in todo), pool.map(visit, todo)))
 

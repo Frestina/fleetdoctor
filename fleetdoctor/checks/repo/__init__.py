@@ -2,7 +2,8 @@
 
 The diff of its fixes (ticket 014), the commits they would move, is read with
 diff-commits.sh. The fixes themselves (ticket 015), git.push and git.pull-ff,
-are fix-git.sh.
+are fix-git.sh. After a push from another machine, the main machine's clone
+fetches it with fetch-main.sh (ticket 024).
 """
 
 import functools
@@ -11,16 +12,17 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from fleetdoctor import diff as diffs
-from fleetdoctor.checks import CONTROL, Check, fields
+from fleetdoctor.checks import CONTROL, Check, fields, shown
 from fleetdoctor.checks.repo import judge
 from fleetdoctor.config import Config, Repo
 from fleetdoctor.findings import Finding, Fix
-from fleetdoctor.fix import Refused, Step
+from fleetdoctor.fix import Refused, Step, Then
 
 _HERE = Path(__file__).resolve().parent
 _COLLECTOR = _HERE / "collect.sh"
 _DIFF = _HERE / "diff-commits.sh"
 _FIX = _HERE / "fix-git.sh"
+_FETCH = _HERE / "fetch-main.sh"
 _ACTIONS = {"git.push": "push", "git.pull-ff": "pull"}
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _COUNT = re.compile(r"0|[1-9][0-9]{0,8}")
@@ -45,7 +47,9 @@ def fix(finding: Finding, fix: Fix, config: Config) -> Step:
 
     The branch and HEAD come from the finding's facts, and the fix runs only
     while the repo is still there. A needs-key one runs in front of the user
-    (key.py), where git may ask for their key; FD_ASK says which.
+    (key.py), where git may ask for their key; FD_ASK says which. A push from
+    a machine other than the main one is followed by the main machine's
+    clone fetching it (_fetch_main).
     """
     if not any(r.path == finding.subject for r in config.repos):
         raise Refused(f"the config has no [[repo]] for {finding.subject} now")
@@ -63,7 +67,29 @@ def fix(finding: Finding, fix: Fix, config: Config) -> Step:
         "FD_BRANCH": branch,
         "FD_HEAD": head,
         "FD_ASK": "yes" if fix.fix_class == "needs_key" else "no",
-    }, recheck=f"{judge.CHECK}:{finding.subject}")
+    }, recheck=f"{judge.CHECK}:{finding.subject}", then=_fetch_main(finding, fix, config))
+
+
+def _fetch_main(finding: Finding, fix: Fix, config: Config) -> Then | None:
+    """After a push from another machine, the main machine's clone fetches.
+
+    Its clone places commits across machines (judge.Clone), and without the
+    commits just pushed the re-check could not place that machine's HEAD.
+    None for a push from the main machine itself, for anything but a push
+    in front of the user, and when the main machine has no clone at the
+    repo's path or its branch follows no remote: then the re-check decides.
+    """
+    if fix.kind != "git.push" or fix.fix_class != "needs_key":
+        return None
+    main = next((m.name for m in config.machines if m.local), None)
+    if finding.machine == main:
+        return None
+    remote = judge.Clone(finding.subject, main).remote()
+    if remote is None:
+        return None
+    return Then(_FETCH.read_text(), {"FD_PATH": finding.subject},
+                f"the fetch of {shown(remote)} into {main or 'the main machine'}'s "
+                f"{finding.subject}")
 
 
 def diff(finding: Finding, config: Config) -> diffs.Plan:

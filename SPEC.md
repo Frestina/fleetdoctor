@@ -620,8 +620,13 @@ would end up approving nearly every finding once.
   upstream's remote, in front of the user like the push and holding the main
   machine's lock, before the re-check: without it the re-check cannot place
   the commits just pushed, and a push that worked would read `failed`. It
-  only fetches. A fetch that fails leaves the push `failed`, with the
-  fetch's error in the reason.
+  runs without ssh, in the push's terminal or in the window the push opened,
+  so the main machine's lock is taken before the push. It only fetches: no
+  tags, no `FETCH_HEAD`, no maintenance, and the branch, work tree and index
+  stay as they are. With no clone at the repo's path, or a branch that
+  follows no remote, there is no fetch and the re-check decides. A fetch
+  that fails leaves the push `failed`, with the first line of git's error in
+  the reason.
 - **Choosing among fixes.** A finding may offer more than one fix, such as
   `stow.adopt` beside `stow.replace`. When Fleet doctor asks about such a
   finding, it offers each fix, numbered, and the answer picks one by its

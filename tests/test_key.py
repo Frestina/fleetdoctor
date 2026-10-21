@@ -22,7 +22,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from fleetdoctor import config, fix, key
+from fleetdoctor import config, fix, key, locks
 from fleetdoctor.checks import for_config
 from fleetdoctor.config import Machine
 from fleetdoctor.fix import Step
@@ -266,7 +266,8 @@ class WindowTest(KeyTest):
         self.assertIn("opened a terminal window for it (xdg-terminal-exec)", out)
         args = self.args()
         self.assertEqual(args[:2], ["bash", "-c"])
-        self.assertEqual(args[5:9], ["ssh", "-t", "--", "crate"])
+        # No then after a pull: the window runs only the command.
+        self.assertEqual(args[5:10], ["", "ssh", "-t", "--", "crate"])
         self.assertEqual(self.head("crate"), self.head("bench"))
         self.assertEqual(self.states(), {PULL: "fixed"})
 
@@ -307,6 +308,173 @@ class PushTest(KeyTest):
         self.assertEqual(code, 0, out + err)
         self.assertEqual(git(self.remote, "rev-parse", "main"), self.head("anvil"))
         self.assertEqual(self.states()[push], "fixed")
+
+
+class MainCloneTest(KeyTest):
+    """Ticket 024: after a push from bench, anvil's clone fetches it, so the
+    re-check can place bench's new HEAD. Both clones reach the remote
+    through ssh, and the remote has a branch and a tag anvil has not fetched,
+    so any fetch there shows."""
+
+    PUSH = "repo:bench:~/dotfiles"
+    FETCH = "then the fetch of origin into anvil's ~/dotfiles runs here"
+
+    def setUp(self):
+        super().setUp()
+        seed = self.fleet.root / "seed"
+        git(seed, "checkout", "-q", "-b", "other")
+        (seed / "other").write_text("other\n")
+        git(seed, "add", ".")
+        git(seed, "commit", "-q", "-m", "other")
+        git(seed, "tag", "v1")
+        git(seed, "push", "-q", "origin", "other", "v1")
+        self.over_ssh("anvil")
+        self.over_ssh("bench")
+        self.commit("bench")
+        # anvil has work of its own, which the fetch must leave as it is.
+        self.git("anvil", "branch", "topic")
+        (self.repo("anvil") / ".bashrc").write_text("changed\n")
+        (self.repo("anvil") / "new").write_text("untracked\n")
+        self.git("anvil", "add", "new")
+        (self.repo("anvil") / "new").write_text("changed after add\n")
+        self.main("check")
+
+    def fetched(self, machine="anvil"):
+        """Whether machine's clone fetched since setUp: it has origin/other."""
+        return "refs/remotes/origin/other" in self.git(
+            machine, "for-each-ref", "--format=%(refname)")
+
+    def untouched(self):
+        """Everything of anvil's clone a fetch may not change."""
+        repo = self.repo("anvil")
+        index = (repo / ".git" / "index").read_bytes()
+        refs = [r for r in self.git("anvil", "for-each-ref",
+                                    "--format=%(refname) %(objectname)").splitlines()
+                if not r.startswith("refs/remotes/")]
+        return {
+            "index": index,
+            "refs": refs,
+            "HEAD": (repo / ".git" / "HEAD").read_text(),
+            "status": self.git("anvil", "--no-optional-locks", "status", "--porcelain"),
+            "files": {f.name: f.read_bytes() for f in repo.iterdir() if f.is_file()},
+            "FETCH_HEAD": (repo / ".git" / "FETCH_HEAD").exists(),
+        }
+
+    def test_a_push_from_another_machine_reads_fixed(self):
+        self.assertEqual(self.states()[self.PUSH], "open")
+        before = self.untouched()
+        code, out, err, screen = self.fix(self.PUSH, stdin=Terminal("y\n"))
+        self.assertEqual(code, 0, out + err + screen)
+        self.assertIn(f"{self.PUSH}: git.push runs on bench through your own ssh, so "
+                      f"your key can be asked for\n{self.FETCH}, which can ask for it "
+                      "too\n", out)
+        self.assertTrue(out.endswith(f"fixed {self.PUSH}\n"), out)
+        self.assertEqual(git(self.remote, "rev-parse", "main"), self.head("bench"))
+        self.assertEqual(self.git("anvil", "rev-parse", "origin/main"), self.head("bench"))
+        # Only its remote-tracking refs changed.
+        self.assertTrue(self.fetched())
+        self.assertEqual(self.untouched(), before)
+        self.assertFalse(self.fetched("crate"))
+        self.assertEqual(self.states()[self.PUSH], "fixed")
+        # anvil's fetch ran here, not over ssh, and anvil was not checked again.
+        self.assertEqual(self.fleet.calls("anvil"), [])
+        [line] = self.log()
+        self.assertEqual(line[1:4] + line[5:], ["bench", "git.push", "~/dotfiles", "fixed"])
+
+    def test_without_the_fetch_it_would_read_failed(self):
+        # What 024 fixes: anvil's clone cannot place bench's new HEAD.
+        self.git("anvil", "branch", "--unset-upstream")
+        code, out, _, _ = self.fix(self.PUSH, stdin=Terminal("y\n"))
+        self.assertEqual(code, 1)
+        self.assertNotIn("then the fetch", out)
+        self.assertIn(f"failed {self.PUSH}: the re-check is unknown: cannot compare with",
+                      out)
+        self.assertFalse(self.fetched())
+        self.assertEqual(git(self.remote, "rev-parse", "main"), self.head("bench"))
+
+    def test_no_clone_on_the_main_machine_means_no_fetch(self):
+        shutil.rmtree(self.repo("anvil"))
+        _, out, _, _ = self.fix(self.PUSH, stdin=Terminal("y\n"))
+        self.assertNotIn("then the fetch", out)
+        self.assertEqual(git(self.remote, "rev-parse", "main"), self.head("bench"))
+
+    def test_a_push_that_fails_fetches_nothing(self):
+        self.commit("bench")  # moved since the check, so the push refuses
+        code, out, _, _ = self.fix(self.PUSH, stdin=Terminal("y\n"))
+        self.assertEqual(code, 1)
+        self.assertIn(f"failed {self.PUSH}: it exited 1", out)
+        self.assertFalse(self.fetched())
+
+    def test_a_fetch_that_fails_leaves_the_push_failed(self):
+        missing = self.fleet.root / "missing.git"
+        self.git("anvil", "remote", "set-url", "origin", f"forge.example:{missing}")
+        code, out, _, screen = self.fix(self.PUSH, stdin=Terminal("y\n"))
+        self.assertEqual(code, 1)
+        why = ("git.push exited 0, but then the fetch of origin into anvil's ~/dotfiles "
+               "failed: fatal: ")
+        self.assertIn(f"failed {self.PUSH}: {why}", out)
+        self.assertIn("does not appear to be a git repository", out)
+        # git's error was in front of the user too.
+        self.assertIn("does not appear to be a git repository", screen)
+        # The push itself worked.
+        self.assertEqual(git(self.remote, "rev-parse", "main"), self.head("bench"))
+        self.assertEqual(self.states()[self.PUSH], "failed")
+        [line] = self.log()
+        self.assertTrue(line[-1].startswith(f"failed: {why}"), line)
+
+    def test_a_push_from_the_main_machine_fetches_nothing_more(self):
+        self.commit("anvil")
+        self.main("check")
+        push = "repo:anvil:~/dotfiles"
+        code, out, err, _ = self.fix(push, stdin=Terminal("y\n"))
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn("then the fetch", out)
+        self.assertFalse(self.fetched())
+        self.assertEqual(git(self.remote, "rev-parse", "main"), self.head("anvil"))
+
+    def test_in_the_same_window_as_the_push(self):
+        bin_ = self.fleet.root / "bin"
+        bin_.mkdir()
+        opened = self.fleet.root / "opened"
+        term = bin_ / "xdg-terminal-exec"
+        term.write_text(f'#!/usr/bin/env bash\necho >>{shlex.quote(str(opened))}\n'
+                        'exec "$@"\n')
+        term.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"}):
+            code, out, err, _ = self.fix(self.PUSH, stdin=io.StringIO("y\n"))
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(opened.read_text(), "\n")  # one window
+        self.assertTrue(self.fetched())
+        self.assertEqual(self.states()[self.PUSH], "fixed")
+
+    def test_the_main_machines_lock_is_held_while_it_fetches(self):
+        [finding] = [f for f in self.stored().findings if f.id == self.PUSH]
+        lock = self.state / "locks" / "anvil.lock"
+        free = []
+
+        def in_front(machine, finding, fix_, step):
+            with locks.held(lock, wait=0) as got:
+                free.append(got)
+            return key.run(machine, finding, fix_, step)
+
+        with mock.patch("sys.stdin", Terminal("")), screen():
+            [o] = fix.apply(config.load(self.config), self.checks,
+                            [(finding, finding.fix)], in_front=in_front,
+                            state_dir=self.state)
+        self.assertEqual(free, [False])
+        self.assertTrue(o.fixed, o.reason)
+
+    def test_a_busy_main_machine_runs_nothing(self):
+        [finding] = [f for f in self.stored().findings if f.id == self.PUSH]
+        ran = []
+        with locks.held(self.state / "locks" / "anvil.lock"):
+            [o] = fix.apply(config.load(self.config), self.checks,
+                            [(finding, finding.fix)], in_front=lambda *a: ran.append(a),
+                            state_dir=self.state, deadline=0.5)
+        self.assertEqual(ran, [])
+        self.assertFalse(o.fixed)
+        self.assertEqual(o.reason, "busy: another run or fix held anvil past the 0.5s "
+                         "deadline; nothing was run")
 
 
 class NormalPullTest(KeyTest):

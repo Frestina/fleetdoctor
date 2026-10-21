@@ -14,6 +14,11 @@ through a file. fix.apply holds the machine's lock while it runs, then
 re-checks the machine in its own call: the fix is fixed only when the command
 exited 0 and the re-check no longer finds it.
 
+A step's then (ticket 024: git.push's fetch into the main machine's clone)
+runs here, on the main machine, once the command exited 0: in the same
+terminal, or in the same window, so its key prompt appears there too. When
+it fails, so does the fix, with its error.
+
 The far side's login shell reads the command before bash does, and it may
 not read quotes as bash does (fish takes backslashes inside single quotes as
 escapes). So the script, with its variables shell-quoted as a collector's
@@ -32,17 +37,22 @@ import tempfile
 from pathlib import Path
 
 from fleetdoctor import collect
-from fleetdoctor.checks import Check
+from fleetdoctor.checks import Check, shown
 from fleetdoctor.config import Machine
 from fleetdoctor.findings import Finding, Fix
 from fleetdoctor.fix import Step
 
 # Decodes the script, $0, and runs it. Nothing runs when it does not decode.
 UNPACK = 's=$(printf %s "$0" | base64 -d) && eval "$s"'
-# In a new window: run the command, write its exit code to $1, and wait for
-# Enter so the window stays open until the user has read it.
-_WINDOW = ('status=$1; shift; "$@"; rc=$?; printf "%s\\n" "$rc" >"$status"; '
+# In a new window: run the command and write its exit code to $1. When it
+# exited 0, run the script $2, if any, here, and add its exit code. Then wait
+# for Enter, so the window stays open until the user has read it.
+_WINDOW = ('status=$1 then=$2; shift 2; "$@"; rc=$?; printf "%s\\n" "$rc" >"$status"; '
+           'if ((rc == 0)) && [[ -n $then ]]; then '
+           'bash -c "$then"; rc=$?; printf "%s\\n" "$rc" >>"$status"; fi; '
            'printf "\\nexited %s; press Enter to close " "$rc"; read -r _')
+# Characters of the then's error kept for the reason.
+_ERROR_KEEP = 300
 # Bytes of the command ssh sends: the far side gets it as one argument, which
 # Linux holds to 128 KiB.
 _MAX_COMMAND = 120_000
@@ -83,8 +93,9 @@ def can_run() -> bool:
 def run(machine: Machine, finding: Finding, fix: Fix, step: Step) -> str | None:
     """Run one fix in front of the user. None when it exited 0, else why not.
 
-    Call it from the main thread: Ctrl-C while it runs stops the command,
-    not Fleet doctor, which still re-checks and logs the attempt.
+    With a step.then, that runs here after it, and both must exit 0. Call
+    it from the main thread: Ctrl-C while they run stops the command, not
+    Fleet doctor, which still re-checks and logs the attempt.
     """
     try:
         argv = command(machine, step)
@@ -93,32 +104,72 @@ def run(machine: Machine, finding: Finding, fix: Fix, step: Step) -> str | None:
     where = "here" if machine.local else f"on {machine.name} through your own ssh"
     print(f"{finding.id}: {fix.kind} runs {where}, so your key can be asked for",
           flush=True)
-    if not sys.stdin.isatty():
-        return _in_window(argv)
+    if step.then is not None:
+        print(f"then {step.then.what} runs here, which can ask for it too", flush=True)
+    with tempfile.TemporaryDirectory(prefix="fleetdoctor-") as tmp:
+        err = Path(tmp) / "error"
+        then = None if step.then is None else collect.prepared(Check(
+            "key", step.then.code, {**step.then.variables, "FD_ERR": str(err)}))
+        if sys.stdin.isatty():
+            rcs = _inline(argv, then)
+        else:
+            rcs = _in_window(argv, then, Path(tmp) / "status")
+        if isinstance(rcs, str):
+            return rcs
+        if rcs[0] != 0:
+            return f"it exited {rcs[0]}"
+        if then is None:
+            return None
+        if len(rcs) < 2:
+            return (f"{fix.kind} exited 0, but the terminal window closed before "
+                    f"{step.then.what} finished")
+        if rcs[1] == 0:
+            return None
+        why = rcs[1] if isinstance(rcs[1], str) else _error(err, rcs[1])
+        return f"{fix.kind} exited 0, but then {step.then.what} failed: {why}"
+
+
+def _inline(argv: list[str], then: str | None) -> list[int | str] | str:
+    """argv's exit code and, when it exited 0, then's (or why it did not run),
+    each run in this terminal."""
     rc = _wait(argv, {})
     if isinstance(rc, str):
         return rc
-    return None if rc == 0 else f"it exited {rc}"
+    if rc != 0 or then is None:
+        return [rc]
+    return [rc, _wait(["bash", "-c", then], {})]
 
 
-def _in_window(argv: list[str]) -> str | None:
+def _in_window(argv: list[str], then: str | None, status: Path) -> list[int | str] | str:
+    """The exit codes the window passed back: argv's, then then's when it ran."""
     term = terminal()
     if term is None:
         return "there is no terminal to run it in: no xdg-terminal-exec, no $TERMINAL"
-    with tempfile.TemporaryDirectory(prefix="fleetdoctor-") as tmp:
-        status = Path(tmp) / "status"
-        print(f"opened a terminal window for it ({Path(term[0]).name}); "
-              "waiting for it to close", flush=True)
-        rc = _wait([*term, "bash", "-c", _WINDOW, "fleetdoctor", str(status), *argv],
-                   {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL})
-        if isinstance(rc, str):
-            return rc
-        try:
-            ran = int(status.read_text().strip())
-        except (OSError, ValueError):
-            return (f"the terminal window closed before it finished "
-                    f"({Path(term[0]).name} exited {rc})")
-    return None if ran == 0 else f"it exited {ran}"
+    print(f"opened a terminal window for it ({Path(term[0]).name}); "
+          "waiting for it to close", flush=True)
+    rc = _wait([*term, "bash", "-c", _WINDOW, "fleetdoctor", str(status), then or "",
+                *argv],
+               {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL})
+    if isinstance(rc, str):
+        return rc
+    try:
+        rcs = [int(line) for line in status.read_text().splitlines()]
+    except (OSError, ValueError):
+        rcs = []
+    if not rcs:
+        return (f"the terminal window closed before it finished "
+                f"({Path(term[0]).name} exited {rc})")
+    return rcs
+
+
+def _error(path: Path, rc: int) -> str:
+    """The first line of the error written to path, or the exit code."""
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        text = ""
+    line = next((x.strip() for x in text.splitlines() if x.strip()), "")
+    return shown(line[:_ERROR_KEEP]) if line else f"it exited {rc}"
 
 
 def _wait(argv: list[str], streams: dict) -> int | str:

@@ -52,11 +52,11 @@ another machine would look like a failure.
 
 ## Done when
 
-- [ ] A push from a machine other than the main one, whose commits the main
+- [x] A push from a machine other than the main one, whose commits the main
       clone lacked, reads `fixed` (fake `ssh`, an ssh-like remote as in
       015's tests).
-- [ ] The fetch runs only after the push exited 0, and changes nothing on
+- [x] The fetch runs only after the push exited 0, and changes nothing on
       the main machine but its remote-tracking refs.
-- [ ] A fetch that fails gives `failed` with the fetch's error in the
+- [x] A fetch that fails gives `failed` with the fetch's error in the
       reason, and is logged.
-- [ ] A push from the main machine itself makes no extra fetch.
+- [x] A push from the main machine itself makes no extra fetch.

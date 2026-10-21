@@ -52,7 +52,7 @@ At the end, the user can fix or leave every finding, in manual or auto mode.
 | 014 | [Destructive fixes and diff](014-destructive-fixes.md) | 013 | done |
 | 015 | [Needs-key fixes](015-needs-key-fixes.md) | 013 | done |
 | 016 | [Permission modes and approvals](016-permission-modes.md) | 014, 015 | todo |
-| 024 | [A push updates the main machine's clone](024-push-updates-main-clone.md) | 015 | todo |
+| 024 | [A push updates the main machine's clone](024-push-updates-main-clone.md) | 015 | done |
 
 ### M3 Run on its own: timers, viewers, notifications
 
