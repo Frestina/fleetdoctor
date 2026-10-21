@@ -445,7 +445,11 @@ classed by default.
   `first_seen` is when the id was first reported in an unbroken line of runs.
 - **Fingerprint.** A hash of the facts that make up the finding (the link
   states, the content hashes, the commit counts). It is what lets a "leave it,
-  as it stands" rule notice that the difference has changed.
+  as it stands" rule notice that the difference has changed. Where a file's
+  content is part of the difference, its hash is in the facts: a plain file
+  in the way of a stow link, and a repo's uncommitted changes (a hash of
+  `git diff HEAD`, binary files included). Untracked files count by name
+  only, and a directory in the way by kind only.
 - **States** in results: `open`, `left` (covered by a "leave it" rule, hidden
   by default), `fixed` (the fix ran and the re-check came back clean), `failed`
   (the fix ran and the re-check still shows it, or the fix could not run).

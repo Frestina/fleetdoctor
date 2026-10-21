@@ -32,15 +32,6 @@ Paths already ruled out are not here; they are under
   directory such as `~/Projects` makes any broken link into it a stale stow
   link. The guard: a package link resolving to `$HOME` or above makes the
   machine unknown. No real layout does this, so it waits.
-- **Content in the fingerprint of a plain file in the way of a stow link.**
-  The stow check's facts for it are the path, its kind and the packages, not
-  its sha256, so an `as-is` "leave it" on a plain copy does not notice the
-  copy's content changing, and 008 leaves paths stow owns to the stow check.
-  Collecting the hash is cheap; decide with 012.
-- **Content in the fingerprint of uncommitted changes.** The repo check's
-  facts for them are file names and status letters, so an `as-is` "leave
-  it" on a dirty repo does not notice a changed file changing again. A hash
-  of `git diff HEAD` is cheap; decide with 012, with the stow one above.
 - **Which machines share an upstream.** The repo check compares machines
   whose branches follow the same upstream branch by name (`refs/heads/main`),
   not by remote URL, so an ssh clone and an https clone of one repo are

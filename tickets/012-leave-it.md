@@ -29,6 +29,19 @@ so it stops being reported until it changes (or never again).
 - `left` findings are hidden from `fleetdoctor` and counted in a summary line;
   `--all` shows them. `--json` includes them with their state.
 - An id that is not a current finding is an error.
+- Content in two fingerprints, so an `as-is` rule notices an edit and not
+  only a change of state. Do it here, before any rule exists, because
+  changing what a fingerprint holds later re-reports every `as-is` rule.
+  - Stow check: a plain file in the way of a stow link adds its sha256 to
+    the finding's facts. A link in the way already carries its target; a
+    directory in the way stays by kind only, since hashing a tree is too
+    slow for an hourly call.
+  - Repo check: the `uncommitted:` finding adds a sha256 of
+    `git diff --binary --no-ext-diff --no-textconv HEAD`, taken on the far
+    side under the same `GIT_OPTIONAL_LOCKS=0` and no fsmonitor as
+    `git status`, so no user-configured diff program runs and nothing is
+    written. Untracked files stay in by name only. A hash that cannot be
+    taken makes that repo unknown on that machine, never clean.
 
 ## Done when
 
@@ -38,3 +51,7 @@ so it stops being reported until it changes (or never again).
       (Scenario 5, second half.)
 - [ ] `always`: not reported again after a change.
 - [ ] Unknown id: error, config untouched.
+- [ ] `as-is` on a plain file in the way of a stow link: editing the file
+      reports it again.
+- [ ] `as-is` on uncommitted changes: editing an already-changed tracked
+      file reports it again, binary files included.
