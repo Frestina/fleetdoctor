@@ -7,7 +7,8 @@ results are then read, changed and written under the results lock.
 
 Judges see the newest facts of every machine: this run's where it reached the
 machine, otherwise those of the last call that did. Only the machines this
-run reached get new findings; the others keep theirs.
+run reached get new findings; the others keep theirs. Every finding is then
+open or left as the config's "leave it" rules say.
 """
 
 import dataclasses
@@ -18,8 +19,8 @@ from pathlib import Path
 
 from fleetdoctor import collect, locks, results
 from fleetdoctor.checks import Check
-from fleetdoctor.config import Machine
-from fleetdoctor.findings import Finding, Judgement
+from fleetdoctor.config import Leave, Machine
+from fleetdoctor.findings import Finding, Judgement, leave
 from fleetdoctor.results import MachineResult, Results
 
 
@@ -29,6 +30,7 @@ def run(
     only: Sequence[str] | None = None,
     *,
     ssh_options: Sequence[str] = (),
+    leaves: Sequence[Leave] = (),
     deadline: float = collect.DEADLINE,
     limit: int = collect.OUTPUT_LIMIT,
     state_dir: Path | None = None,
@@ -63,7 +65,7 @@ def run(
     path = state_dir / results.FILE
     with locks.held(state_dir / results.LOCK):
         new = record(results.load(path), machines, checks, visits, busy,
-                     full=len(targets) == len(machines), now=started)
+                     full=len(targets) == len(machines), now=started, leaves=leaves)
         results.save(new, path)
     return new
 
@@ -76,6 +78,7 @@ def record(
     busy: str,
     full: bool,
     now: datetime.datetime,
+    leaves: Sequence[Leave] = (),
 ) -> Results:
     """The results after a run that started at `now`.
 
@@ -128,12 +131,12 @@ def record(
         for f in judged
         if set(f.machines) & reached.keys()
     }
-    findings = [
+    findings = leave([
         f for f in old.findings
         if not set(f.machines) & reached.keys()
         and set(f.machines) <= names
         and f.id not in fresh
-    ] + list(fresh.values())
+    ] + list(fresh.values()), leaves)
 
     for machine in machines:
         r = out.get(machine.name)

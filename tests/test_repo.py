@@ -6,6 +6,7 @@ runs the check through the fake fleet. anvil is the main machine, so its
 clone is the one that places commits across machines.
 """
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -67,6 +68,12 @@ class RepoTest(FleetTest):
         if push:
             self.git(machine, "push", "-q")
 
+    def diff(self, machine):
+        """sha256 of git diff --binary HEAD, as the uncommitted finding's facts hold it."""
+        patch = subprocess.run(["git", "diff", "--binary", "HEAD"], cwd=self.repo(machine),
+                               check=True, capture_output=True).stdout
+        return "sha256:" + hashlib.sha256(patch).hexdigest()
+
     def run_(self, **repo):
         check = repo_check.check(Repo("~/dotfiles", **repo), main="anvil")
         return run.run(self.fleet.machines, [check], state_dir=self.state)
@@ -100,6 +107,7 @@ class StatesTest(RepoTest):
         self.assertEqual(f.summary, "~/dotfiles has uncommitted changes here: "
                                     "1 changed file and 2 untracked files")
         self.assertEqual(f.facts, {"changed": [[" M", ".bashrc"]], "changed_count": 1,
+                                   "diff": self.diff("bench"),
                                    "untracked": ["notes", "nvim/"], "untracked_count": 2})
         self.assertEqual(self.states(r)["bench"], "drift")
 
@@ -405,6 +413,9 @@ class UnknownTest(RepoTest):
             "path": [*good[:-1], "untracked\t1", "untracked-file\t../out"],
             "too many": [*good[:-1], "untracked\t0", "untracked-file\tx"],
             "status": [*good[:-2], "changed\t1", "changed-file\tZZ\tx", good[-1]],
+            "no diff": [*good[:-2], "changed\t1", good[-1]],
+            "diff unchanged": [*good[:-1], f"diff\t{'a' * 64}", good[-1]],
+            "diff sha": [*good[:-2], "changed\t1", "diff\tnot-a-hash", good[-1]],
             "detached upstream": ["repo\tok\t/x", "detached", f"head\t{sha}",
                                   "no-upstream", "changed\t0", "untracked\t0"],
         }
@@ -449,5 +460,5 @@ class CollectTest(RepoTest):
             f"repo\tok\t{self.repo('anvil')}", "branch\tmain", f"head\t{head}",
             f"upstream\torigin\trefs/heads/main\t{self.remote}",
             f"counts\t0\t0\t{head}", "changed\t1", "changed-file\t M\t.bashrc",
-            "untracked\t0",
+            f"diff\t{self.diff('anvil').removeprefix('sha256:')}", "untracked\t0",
         ))

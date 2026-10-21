@@ -10,14 +10,14 @@ import datetime
 import hashlib
 import json
 import re
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 
-from fleetdoctor.config import FIX_CLASSES, FIX_KINDS
+from fleetdoctor.config import FIX_CLASSES, FIX_KINDS, Leave
 
 ACROSS = "*"  # the machine of a finding across machines
-# Finding states. 012 adds "left", 013 "fixed" and "failed".
-STATES = ("open",)
+# Finding states. 013 adds "fixed" and "failed".
+STATES = ("open", "left")
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -111,6 +111,34 @@ class Finding:
     def fixes(self) -> tuple[Fix, ...]:
         """Every fix offered: the first, then the alternatives."""
         return () if self.fix is None else (self.fix, *self.alternatives)
+
+
+def covering(finding: Finding, rules: Iterable[Leave]) -> Leave | None:
+    """The broadest "leave it" rule that covers the finding as it is now, if any.
+
+    An "always" rule covers its finding whatever it becomes, so it comes
+    before an "as-is" one, which covers it only while the finding's
+    fingerprint is the one it recorded.
+    """
+    found = [r for r in rules if r.finding == finding.id and (
+        r.scope == "always" or r.fingerprint == finding.fingerprint)]
+    return min(found, key=lambda r: r.scope != "always", default=None)
+
+
+def leave(findings: Iterable[Finding], rules: Sequence[Leave]) -> list[Finding]:
+    """The findings, each open or left as the rules say now.
+
+    A rule removed from the config, or an as-is rule whose finding has
+    changed, makes the finding open again.
+    """
+    out = []
+    for f in findings:
+        if f.state in ("open", "left"):
+            state = "left" if covering(f, rules) else "open"
+            if state != f.state:
+                f = replace(f, state=state)
+        out.append(f)
+    return out
 
 
 @dataclass

@@ -9,7 +9,8 @@ Findings, by subject:
   excludes the machine (stow.unlink), or expected and not in the stow dir
 - a path, ~/...: something in the way of a stow link (stow.replace, and
   stow.adopt for a plain file), or a stale link into the stow dir
-  (stow.remove-stale-link)
+  (stow.remove-stale-link). A plain file in the way carries its sha256 in
+  the facts, so its fingerprint changes when it is edited.
 - the stow dir itself, when it is missing on the machine
 
 Facts come from the checked machine and are not trusted. Facts that do not
@@ -53,6 +54,7 @@ _darcs
 ^/COPYING
 """.splitlines()
 
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 # What collect.sh may say is at a package file's path.
 _IN_THE_WAY = ("file", "dir", "link", "other", "other-package")
 _STATES = ("linked", "missing", *_IN_THE_WAY)
@@ -83,6 +85,7 @@ class _Facts:
     packages: dict[str, _Package] = field(default_factory=dict)
     global_ignore: list[str] | None = None
     stale: dict[str, str] = field(default_factory=dict)  # path to link target
+    content: dict[str, str] = field(default_factory=dict)  # plain file to sha256
 
 
 def judge(stow: Stow, facts: Mapping[str, Sequence[str]]) -> Judgement:
@@ -131,6 +134,9 @@ def _machine(stow: Stow, machine: str, facts: _Facts) -> list[Finding]:
             if f.state in _IN_THE_WAY and f.path not in missing:
                 way = in_the_way.setdefault(
                     f.at, {"packages": [], "state": f.state, "target": f.target})
+                if f.state == "file":
+                    # Its content, so a "leave it" rule as it stands notices an edit.
+                    way["sha256"] = "sha256:" + facts.content[f.at]
                 if name not in way["packages"]:
                     way["packages"].append(name)
 
@@ -173,7 +179,7 @@ def _unlink(stow: Stow, machine: str, name: str, linked: list[str]) -> Finding:
 def _in_the_way(stow: Stow, machine: str, at: str, way: dict) -> Finding:
     packages = ", ".join(way["packages"])
     state, target = way["state"], way["target"]
-    facts = {"packages": way["packages"], "state": state, "target": target}
+    facts = {k: way[k] for k in ("packages", "state", "target", "sha256") if k in way}
     if state == "other-package":
         # Two packages want the same path; which one should have it is the
         # user's call.
@@ -229,9 +235,15 @@ def _parse(lines: Sequence[str]) -> _Facts:
             _path(path)
             if at != path and not path.startswith(_path(at) + "/"):
                 raise ValueError(f"{at!r} is not on the way to {path!r}")
+            if state == "file" and at not in facts.content:
+                raise ValueError(f"plain file {at!r} without its content")
             _package(facts, name).files.append(_File(path, state, at, target))
         elif kind == "stale" and len(values) == 2:
             facts.stale[_path(values[0])] = values[1]
+        elif kind == "content" and len(values) == 2:
+            if not _SHA256.fullmatch(values[1]):
+                raise ValueError(f"sha256 {values[1]!r}")
+            facts.content[_path(values[0])] = values[1]
         else:
             raise ValueError(f"line {_line(kind)!r} with {len(values)} fields")
     return facts

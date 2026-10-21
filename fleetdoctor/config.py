@@ -1,17 +1,23 @@
-"""Config loading and validation.
+"""Config loading and validation, and the one way it is written.
 
 The only module that reads the config file. Everything else gets a Config with
 every default filled in, so no other code reads TOML or guesses a default.
 
+Fleet doctor writes to the config only by appending a [[leave]] table
+(add_leave), so every byte the user wrote stays as it was.
+
 Paths stay as written (~/...): they are expanded on the machine they apply to.
 """
 
+import contextlib
 import datetime
+import fcntl
 import os
 import re
 import shlex
 import stat
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -191,14 +197,119 @@ def load(path: Path | str | None = None) -> Config:
     with f:
         # Checked on the open file, so it cannot be swapped between check and read.
         _check_safe(path, os.fstat(f.fileno()))
-        try:
-            data = tomllib.load(f)
-        except tomllib.TOMLDecodeError as e:
-            raise ConfigError(f"{path}: {e}") from None
+        return _loads(f.read(), path)
+
+
+def _loads(text: bytes, path: Path) -> Config:
+    try:
+        data = tomllib.loads(text.decode())
+    except UnicodeDecodeError as e:
+        raise ConfigError(f"{path}: not UTF-8 ({e.reason} at byte {e.start})") from None
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError(f"{path}: {e}") from None
     try:
         return _parse(data, path)
     except ConfigError as e:
         raise ConfigError(f"{path}: {e}") from None
+
+
+def add_leave(rule: Leave, path: Path | str | None = None) -> Config:
+    """Append rule to the config as a [[leave]] table; return the config after.
+
+    Every byte already in the file stays as it was: the table only goes after
+    them. The file is locked (flock on the file itself) while it is read,
+    written and loaded again. When the file does not load after the write,
+    or does not end with the rule, what was appended is cut off again and
+    ConfigError says why.
+    """
+    path = config_path() if path is None else Path(path)
+    added = _leave_table(rule)
+    with _locked(path) as fd:
+        before = _read(fd)
+        cfg = _loads(before, path)
+        if cfg.is_viewer:
+            raise ConfigError(f"{path} is a viewer's config; leave it rules belong in "
+                              "the main machine's")
+        sep = b"" if not before or before.endswith(b"\n\n") else (
+            b"\n" if before.endswith(b"\n") else b"\n\n")
+        text = sep + added
+        os.write(fd, text)  # O_APPEND: at the end, whatever the offset
+        os.fsync(fd)
+        after = _read(fd)
+        try:
+            cfg = _loads(after, path)
+            if not cfg.leaves or cfg.leaves[-1] != rule:
+                raise ConfigError(f"{path}: the rule written does not read back as written")
+        except ConfigError as e:
+            if after == before + text:  # cut off only what this wrote
+                os.ftruncate(fd, len(before))
+                os.fsync(fd)
+                raise ConfigError(f"{e}; the rule was taken out again") from None
+            raise
+    return cfg
+
+
+def _leave_table(rule: Leave) -> bytes:
+    lines = ["[[leave]]", f"finding = {_quoted(rule.finding, 'finding')}",
+             f"scope = {_quoted(rule.scope, 'scope')}"]
+    if rule.fingerprint is not None:
+        lines.append(f"fingerprint = {_quoted(rule.fingerprint, 'fingerprint')}")
+    if rule.note:
+        lines.append(f"note = {_quoted(rule.note, 'note')}")
+    if rule.added is not None:
+        lines.append(f"added = {rule.added.isoformat()}")
+    return ("\n".join(lines) + "\n").encode()
+
+
+def _quoted(text: str, what: str) -> str:
+    """text as a TOML basic string, with every control character escaped."""
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        raise ConfigError(f"the {what} is not valid text: {text!r}") from None
+    escaped = "".join(
+        "\\" + c if c in '"\\' else
+        f"\\u{ord(c):04x}" if ord(c) < 0x20 or ord(c) == 0x7f else c
+        for c in text)
+    return f'"{escaped}"'
+
+
+@contextlib.contextmanager
+def _locked(path: Path) -> Iterator[int]:
+    """The config open for appending, flocked, and safe to read (_check_safe).
+
+    An editor saves by writing a new file and renaming it over the old one,
+    so a lock on the old file guards nothing: then it is opened again.
+    """
+    while True:
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CLOEXEC)
+        except FileNotFoundError:
+            raise ConfigError(f"no config at {path}; run fleetdoctor init to make one") from None
+        except OSError as e:
+            raise ConfigError(f"cannot write {path}: {e.strerror}") from None
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            st = os.fstat(fd)
+            try:
+                now = os.stat(path)
+            except FileNotFoundError:
+                now = None
+            if now is not None and (now.st_dev, now.st_ino) == (st.st_dev, st.st_ino):
+                _check_safe(path, st)
+                yield fd
+                return
+        finally:
+            os.close(fd)  # closing it releases the lock
+
+
+def _read(fd: int) -> bytes:
+    chunks = []
+    offset = 0
+    while chunk := os.pread(fd, 1 << 16, offset):
+        chunks.append(chunk)
+        offset += len(chunk)
+    return b"".join(chunks)
 
 
 def _check_safe(path: Path, st: os.stat_result) -> None:

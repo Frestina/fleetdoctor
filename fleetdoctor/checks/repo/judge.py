@@ -15,7 +15,9 @@ Findings, by subject:
   no fix. Unpushed commits: git.push. Behind its upstream or another machine:
   git.pull-ff.
 - uncommitted:~/dotfiles: changed or untracked files. No fix: a commit needs
-  a message from the user.
+  a message from the user. The facts hold a sha256 of the changes to tracked
+  files, so the fingerprint changes when one is edited again; untracked
+  files count by name only.
 
 Facts come from the checked machine and are not trusted. Facts that do not
 read as collect.sh writes them make that machine unknown, never clean.
@@ -34,6 +36,7 @@ from fleetdoctor.findings import Finding, Fix, Judgement
 CHECK = "repo"
 UNCOMMITTED = "uncommitted:"  # before the path, in the subject of that finding
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 _COUNT = re.compile(r"0|[1-9][0-9]{0,8}")
 _STATES = ("ok", "missing", "not a repo")
 _WHAT = {"missing": "missing", "not a repo": "not a git repo"}
@@ -67,6 +70,7 @@ class _Facts:
     upstream_head: str | None = None
     changed: list[list[str]] = field(default_factory=list)  # [XY, path]
     changed_count: int = 0
+    diff: str | None = None  # sha256 of the changes, with changed files
     untracked: list[str] = field(default_factory=list)
     untracked_count: int = 0
 
@@ -164,6 +168,7 @@ def _uncommitted(repo: Repo, machine: str, f: _Facts) -> Finding:
         f"{repo.path} has uncommitted changes here: "
         + " and ".join(p for p in parts if not p.startswith("0 ")),
         {"changed": f.changed, "changed_count": f.changed_count,
+         "diff": f.diff and "sha256:" + f.diff,
          "untracked": f.untracked, "untracked_count": f.untracked_count},
     )
 
@@ -309,7 +314,7 @@ _ARITY = {
     "branch": 1, "detached": 0, "head": 1, "no-commits": 0,
     "upstream": 3, "no-upstream": 0, "fetch": None, "counts": 3,
     "upstream-gone": 0, "changed": 1, "changed-file": 2, "untracked": 1,
-    "untracked-file": 1,
+    "untracked-file": 1, "diff": 1,
 }
 _LISTS = ("changed-file", "untracked-file")
 
@@ -379,6 +384,12 @@ def _parse(lines: Sequence[str]) -> _Facts:
         raise ValueError(f"{', '.join(sorted(unexpected & seen.keys()))} out of place")
 
     f.changed_count = _number(seen[one_of("changed")][0])
+    if bool(f.changed_count) != ("diff" in seen):
+        raise ValueError("a diff only and always with changed files")
+    if "diff" in seen:
+        if not _SHA256.fullmatch(seen["diff"][0]):
+            raise ValueError(f"sha256 {seen['diff'][0]!r}")
+        f.diff = seen["diff"][0]
     f.untracked_count = _number(seen[one_of("untracked")][0])
     if len(f.changed) > f.changed_count or len(f.untracked) > f.untracked_count:
         raise ValueError("more file names than the count")

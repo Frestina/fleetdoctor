@@ -283,7 +283,12 @@ Notes on the table:
   are findings with no fix. `git.pull-ff` needs the key unless the remote
   is a local path or an `https`, `http`, `git` or `file` URL. Checking
   writes nothing: `git status` runs with `GIT_OPTIONAL_LOCKS=0` and no
-  fsmonitor. `fetch = true` fetches the upstream's remote first, with
+  fsmonitor. The hash of the uncommitted changes (see Fingerprint) is of
+  `git diff-index -p --binary --no-ext-diff --no-textconv HEAD`, under the
+  same two, which is the patch `git diff --binary HEAD` prints: `git diff`
+  itself refreshes the index even with `GIT_OPTIONAL_LOCKS=0`. No diff
+  program or textconv the user configured runs. Before the first commit it
+  is taken against the empty tree. `fetch = true` fetches the upstream's remote first, with
   `GIT_TERMINAL_PROMPT=0`, ssh in batch mode with no agent
   (`IdentityAgent=none`, so a password manager's agent is never asked), no
   background maintenance and a 10-second limit; a fetch that fails makes
@@ -449,7 +454,9 @@ classed by default.
   content is part of the difference, its hash is in the facts: a plain file
   in the way of a stow link, and a repo's uncommitted changes (a hash of
   `git diff HEAD`, binary files included). Untracked files count by name
-  only, and a directory in the way by kind only.
+  only, and a directory in the way by kind only. A hash that cannot be
+  taken makes the check unknown on that machine, never clean: the repo, or
+  the stow check when a plain file in the way cannot be read.
 - **States** in results: `open`, `left` (covered by a "leave it" rule, hidden
   by default), `fixed` (the fix ran and the re-check came back clean), `failed`
   (the fix ran and the re-check still shows it, or the fix could not run).
@@ -539,8 +546,25 @@ added = 2026-10-15
 - `as-is` (default) covers the difference only as it stands. If the
   fingerprint changes, the finding is reported again.
 - `always` covers the difference whatever it becomes.
+- A finding covered by a rule is `left`. Rules are applied when results are
+  shown as well as when they are recorded, so a rule takes effect as soon as
+  it is written, and a rule removed by hand makes its finding open again. A
+  machine whose findings are all left reads clean.
+- `fleetdoctor` hides left findings and ends with a line counting them;
+  `--all` shows them, marked "(left)". `--json` always has them, with
+  `state` "left".
+- `fleetdoctor leave` takes the id of a finding in the current results;
+  any other id is an error and writes nothing. A finding already covered by
+  a rule at least as broad (an `always` rule, or an `as-is` one when
+  `--always` is not given) writes nothing either.
 - Fleet doctor appends new tables to the end of the config and never rewrites
-  what the user wrote, so comments and order survive. The user can move a
+  what the user wrote, so comments and order survive: the file before is an
+  exact prefix of the file after. A blank line goes before the table, and
+  `note` only when one is given. The config is locked while it is read,
+  written and loaded again, with `flock` on the file itself (opened again if
+  an editor saved over it meanwhile). A config that does not load before is
+  not written; one that does not load after, or does not end with the rule,
+  has what was appended cut off again. The user can move a
   "leave it" rule into a broader rule (for example `only.starship = ["xps"]`)
   by hand.
 
@@ -664,7 +688,7 @@ Omarchy or `gum`.
 
 | Command | Does |
 | --- | --- |
-| `fleetdoctor` | Show the latest results: machines, open findings, unknowns. |
+| `fleetdoctor [--all]` | Show the latest results: machines, open findings, unknowns. `--all` also shows findings left on purpose. |
 | `fleetdoctor check [machine...]` | Run now, for all or some machines. |
 | `fleetdoctor fix <finding-id>... [--use KIND] [--approve]` | Fix those findings, asking as the mode and class require. `--use` picks which of a finding's fixes runs (see Carrying out a fix). `--approve` also records an approval for the fix kind used, on that machine. |
 | `fleetdoctor fix --approved` | Apply every open finding covered by an approval. |

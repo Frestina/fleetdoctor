@@ -4,6 +4,11 @@ Both come from one Report, so the text and the JSON never disagree. Every
 machine in the config is in it, in the config's order. One the results store
 has nothing for yet is unknown, "not checked yet", never left out (rule 1).
 
+Findings are open or left as the config's "leave it" rules say now, not as
+they said at the last run, so a rule takes effect as soon as it is written.
+The text hides left findings and counts them, unless asked for all; the JSON
+always has them, with their state.
+
 Text that came from a checked machine (summaries, subjects, reasons, errors)
 is printed only through plain(), so it cannot send escape sequences to the
 terminal.
@@ -18,7 +23,7 @@ from dataclasses import dataclass, field
 from fleetdoctor import results
 from fleetdoctor.checks import Check
 from fleetdoctor.config import Config
-from fleetdoctor.findings import ACROSS, Finding, Fix
+from fleetdoctor.findings import ACROSS, Finding, Fix, leave
 from fleetdoctor.results import Results
 
 SCHEMA = 1
@@ -72,6 +77,9 @@ def report(
     now: datetime.datetime,
 ) -> Report:
     names = set(config.machine_names)
+    # Findings about machines gone from the config go, as the next run drops them.
+    findings = leave([f for f in stored.findings if set(f.machines) <= names],
+                     config.leaves)
     rows = []
     for machine in config.machines:
         r = stored.machines.get(machine.name)
@@ -85,11 +93,14 @@ def report(
             if (check.applies_to(machine) and check.id not in r.facts
                     and check.id not in unknown):
                 unknown[check.id] = NOT_CHECKED
-        state = "unknown" if r.state == "clean" and unknown else r.state
+        state = r.state
+        if r.state != "unreachable" and r.error is None:
+            # Judged again: a rule written since the run may leave its findings.
+            state = results.machine_state(
+                machine.name, [c.id for c in checks if c.applies_to(machine)],
+                r.facts, unknown, findings)
         rows.append(MachineRow(machine.name, state, r.last_checked, r.error, unknown))
 
-    # Findings about machines gone from the config go, as the next run drops them.
-    findings = [f for f in stored.findings if set(f.machines) <= names]
     approved = {(f.id, fix.kind) for f in findings for fix in f.fixes
                 if _approved(config, f, fix)}
     return Report(
@@ -163,7 +174,8 @@ def to_json(rep: Report) -> str:
     return json.dumps(data, indent=2) + "\n"
 
 
-def to_text(rep: Report) -> str:
+def to_text(rep: Report, all_: bool = False) -> str:
+    """The report for people. all_ shows left findings too, marked as left."""
     lines = []
     if rep.stale:
         if rep.last_full_run is None:
@@ -172,7 +184,7 @@ def to_text(rep: Report) -> str:
             lines.append(f"Fleet doctor hasn't run since {_local(rep.last_full_run)}.")
         lines.append("")
 
-    open_ = [f for f in rep.findings if f.state == "open"]
+    open_ = [f for f in rep.findings if f.state == "open" or all_]
     width = max((len(m.name) for m in rep.machines), default=0)
     for m in rep.machines:
         lines.append(f"{m.name:<{width}}  {_state(m)}")
@@ -189,6 +201,13 @@ def to_text(rep: Report) -> str:
         if f.machine == ACROSS:
             lines.append(f"across {', '.join(f.machines)}")
             lines.extend(_finding(f, rep))
+
+    hidden = sum(f.state == "left" for f in rep.findings) if not all_ else 0
+    if hidden == 1:
+        lines.append("1 finding left on purpose is hidden; fleetdoctor --all shows it.")
+    elif hidden:
+        lines.append(f"{hidden} findings left on purpose are hidden; "
+                     "fleetdoctor --all shows them.")
     return "\n".join(lines) + "\n"
 
 
@@ -202,7 +221,8 @@ def _state(m: MachineRow) -> str:
 
 
 def _finding(f: Finding, rep: Report) -> list[str]:
-    lines = [f"  {plain(f.id)}", f"    {plain(f.summary)}"]
+    left = " (left)" if f.state == "left" else ""
+    lines = [f"  {plain(f.id)}{left}", f"    {plain(f.summary)}"]
     for i, fix in enumerate(f.fixes):
         tags = [fix.kind, fix.fix_class.replace("_", " ")]
         if (f.id, fix.kind) in rep.approved:

@@ -63,3 +63,15 @@ Paths already ruled out are not here; they are under
 - **Two Fleetwatch hosts lines for one machine.** 010 reports a machine
   missing or a line extra, not one watched twice. Harmless beyond a doubled
   row in Fleetwatch, so it waits for someone to hit it.
+- **"Leave it" rules whose finding is gone.** A rule stays in the config
+  after its finding is fixed or its machine removed, and nothing says so.
+  Harmless (a finding that comes back is left again, which an `as-is` rule
+  only does when it is exactly the same), but the config fills with dead
+  rules. A line under `fleetdoctor --all` listing rules that cover nothing
+  would do. Found in 012.
+- **Clean filters run while checking.** `git status`, and since 012 the
+  `git diff-index` that hashes uncommitted changes, run a repo's configured
+  `filter.<driver>.clean` (git-lfs, git-crypt) on files whose stat changed.
+  They write nothing to the repo's index, but they are the user's programs
+  running on every hourly call. `-c filter.<driver>.clean=` per driver could
+  turn them off; it would also change what the hash covers. Found in 012.

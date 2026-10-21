@@ -5,6 +5,7 @@ packages the way stow does, and runs the check through the fake fleet. Where
 stow is installed, one test also stows with the real thing.
 """
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -20,6 +21,12 @@ from fleetdoctor.config import Config, Stow
 from tests.fleet import FleetTest
 
 HOSTS = "192.0.2.10 anvil\n192.0.2.11 bench\n192.0.2.12 crate\n"
+
+
+def sha256(text):
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
 DOTFILES = {
     "bash": {".bashrc": "alias ll='ls -l'\n", ".profile": "umask 022\n",
              "README.md": "stow ignores this\n"},
@@ -278,7 +285,7 @@ class InTheWayTest(StowTest):
                                     "fleetdrop's stow link should be")
         self.assertEqual([fix.fix_class for fix in f.fixes], ["destructive", "destructive"])
         self.assertEqual(f.facts, {"packages": ["fleetdrop"], "state": "file",
-                                   "target": ""})
+                                   "target": "", "sha256": sha256(HOSTS)})
 
     def test_a_link_elsewhere_and_a_directory(self):
         self.stow_all()
@@ -405,6 +412,11 @@ class UnknownTest(StowTest):
             "control": [*good, "stale\ta\x1bb\tx"],
             "escape": [*good, "stale\ta\\qb\tx"],
             "at": [*good, "file\tbash\t.a/b\tfile\t.c\t"],
+            "no content": [*good, "file\tbash\t.x\tfile\t.x\t"],
+            "content after": [*good, "file\tbash\t.x\tfile\t.x\t",
+                              f"content\t.x\t{'a' * 64}"],
+            "sha256": [*good, "content\t.x\tnot-a-hash", "file\tbash\t.x\tfile\t.x\t"],
+            "content path": [*good, f"content\t../x\t{'a' * 64}"],
             "pattern": ["dir\tok\t/d", "global-ignore", "global-ignore-line\t(",
                         "package\tbash", "file\tbash\t.bashrc\tlinked\t.bashrc\t"],
         }
@@ -460,7 +472,8 @@ class WithoutStowTest(StowTest):
         """Only what the frame and the collector use is on the PATH."""
         bin_ = self.fleet.root / "bin"
         bin_.mkdir()
-        for tool in ("bash", "nice", "timeout", "tail", "find", "xargs", "readlink"):
+        for tool in ("bash", "nice", "timeout", "tail", "find", "xargs", "readlink",
+                     "sha256sum"):
             (bin_ / tool).symlink_to(shutil.which(tool))
         self.stow_all()
         os.remove(self.fleet.path("anvil", ".profile"))

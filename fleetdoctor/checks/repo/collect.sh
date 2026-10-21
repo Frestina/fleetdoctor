@@ -6,8 +6,10 @@
 # It reads the repo as the last fetch left it, and fetches first only with
 # FD_FETCH=yes. Nothing else it runs writes to the repo: GIT_OPTIONAL_LOCKS=0
 # keeps git status from refreshing the index, and no fsmonitor daemon is
-# started. It prints facts with fd_put, one per line, fields separated by
-# tabs:
+# started. The diff is taken with git diff-index, since git diff refreshes
+# the index even then; it is the same patch, and no diff program or textconv
+# the user configured runs. It prints facts with fd_put, one per line, fields
+# separated by tabs:
 #
 #   repo <ok|missing|not a repo> <path>   always the first line
 #   branch <name> | detached
@@ -20,6 +22,9 @@
 #                                         the upstream as last fetched
 #   changed <count>
 #   changed-file <XY> <path>              the first 20, as git status shows
+#   diff <sha256>                         with changed files: of the patch
+#                                         from HEAD to the work tree, binary
+#                                         files included
 #   untracked <count>
 #   untracked-file <path>                 the first 20
 #
@@ -29,6 +34,7 @@
 # git's error, so the check reads unknown.
 set -u
 fd_need git
+fd_need sha256sum
 
 home=${HOME:-}
 home=${home%/}
@@ -150,6 +156,15 @@ fd_put changed "${#changed[@]}"
 for e in "${changed[@]:0:20}"; do
   fd_put changed-file "${e:0:2}" "${e:3}"
 done
+if ((${#changed[@]})); then
+  # Before the first commit, everything is new against the empty tree.
+  base=HEAD
+  [[ -n $head ]] || base=$(git hash-object -t tree /dev/null) || exit 1
+  sum=$(set -o pipefail
+    git diff-index -p --binary --no-ext-diff --no-textconv "$base" -- | sha256sum) ||
+    exit
+  fd_put diff "${sum%% *}"
+fi
 fd_put untracked "${#untracked[@]}"
 for e in "${untracked[@]:0:20}"; do
   fd_put untracked-file "$e"

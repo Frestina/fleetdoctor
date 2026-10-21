@@ -14,6 +14,8 @@
 #   local-ignore <package>            its .stow-local-ignore exists
 #   local-ignore-line <package> <line>
 #   file <package> <path> <state> <where> <target>
+#   content <where> <sha256>          before the first file line whose state
+#                                     is file at <where>
 #   stale <path> <target>
 #
 # file: one per file in a package, whatever stow would ignore: the judge
@@ -25,7 +27,9 @@
 #   linked         <path> resolves to the package's file (a folded directory
 #                  counts)
 #   missing        nothing there, or only directories stow can make or unfold
-#   file, dir, other  a plain file, a directory, or something else
+#   file, dir, other  a plain file, a directory, or something else. A plain
+#                  file's content is hashed, so a "leave it" rule notices an
+#                  edit; one that cannot be read ends the collector
 #   link           a link that does not resolve into the stow dir; <target>
 #                  is what it points at
 #   other-package  resolves to another file in the stow dir, <target>
@@ -38,6 +42,7 @@
 # on one filesystem, and in every directory holding a path a package would
 # manage. Links inside the stow dir itself are never reported.
 set -u
+fd_need sha256sum
 
 home=${HOME:-}
 home=${home%/}
@@ -123,6 +128,7 @@ fi
 
 declare -A watch=()    # links to look at for the stale scan, besides those found
 declare -A parents=()  # directories holding paths a package would manage
+declare -A hashed=()   # plain files in the way whose content line is out
 
 for pkgdir in "$dir"/*/; do
   pkgdir=${pkgdir%/}
@@ -205,6 +211,14 @@ for pkgdir in "$dir"/*/; do
       else
         state=missing
       fi
+    fi
+    if [[ $state == file && -z ${hashed[$at]:-} ]]; then
+      hashed[$at]=1
+      if [[ ! -r $home/$at ]] || ! sum=$(sha256sum <"$home/$at"); then
+        echo "cannot read ~/$at" >&2
+        exit 1
+      fi
+      fd_put content "$at" "${sum%% *}"
     fi
     fd_put file "$pkg" "$rel" "$state" "$at" "$target"
   done

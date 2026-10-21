@@ -45,13 +45,13 @@ so it stops being reported until it changes (or never again).
 
 ## Done when
 
-- [ ] The config before the write is an exact prefix of the config after it,
+- [x] The config before the write is an exact prefix of the config after it,
       comments included.
-- [ ] `as-is`: the finding is reported again when its fingerprint changes.
+- [x] `as-is`: the finding is reported again when its fingerprint changes.
       (Scenario 5, second half.)
-- [ ] `always`: not reported again after a change.
-- [ ] Unknown id: error, config untouched.
-- [ ] `as-is` on a plain file in the way of a stow link: editing the file
+- [x] `always`: not reported again after a change.
+- [x] Unknown id: error, config untouched.
+- [x] `as-is` on a plain file in the way of a stow link: editing the file
       reports it again.
-- [ ] `as-is` on uncommitted changes: editing an already-changed tracked
+- [x] `as-is` on uncommitted changes: editing an already-changed tracked
       file reports it again, binary files included.
