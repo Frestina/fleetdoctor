@@ -36,6 +36,8 @@ that no setting can override.
   `unattended` is on, which it is not by default.
 - An approval for a destructive kind is ignored with a warning. Needs-key fixes
   are never applied automatically.
+- Only open findings are fixed without asking: a `left` one (012) is on
+  purpose, and an approval for its kind does not undo that.
 - `approved` in `--json`.
 
 ## Done when

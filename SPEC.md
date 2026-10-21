@@ -288,8 +288,8 @@ Notes on the table:
   same two, which is the patch `git diff --binary HEAD` prints: `git diff`
   itself refreshes the index even with `GIT_OPTIONAL_LOCKS=0`. No diff
   program or textconv the user configured runs. Before the first commit it
-  is taken against the empty tree. `fetch = true` fetches the upstream's remote first, with
-  `GIT_TERMINAL_PROMPT=0`, ssh in batch mode with no agent
+  is taken against the empty tree. `fetch = true` fetches the upstream's
+  remote first, with `GIT_TERMINAL_PROMPT=0`, ssh in batch mode with no agent
   (`IdentityAgent=none`, so a password manager's agent is never asked), no
   background maintenance and a 10-second limit; a fetch that fails makes
   that machine's upstream comparison unknown, and the rest still reports.
