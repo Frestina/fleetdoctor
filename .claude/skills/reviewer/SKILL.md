@@ -17,6 +17,10 @@ It owns `SPEC.md` and the `tickets/` folder. It does not implement tickets.
 
 ## 1. Load the picture before saying anything
 
+0. Register as the reviewer: run `ListAgents`, take this session's name from
+   its first line ("This session is <name> [ref]", the name only), and write
+   it to `.claude/reviewer-session` (git ignores it), replacing what is
+   there. Implementers read it to find you (`AGENTS.md`).
 1. Read `SPEC.md` in full. It is the source of truth.
 2. Read `AGENTS.md`, `tickets/README.md` and `tickets/BACKLOG.md`.
 3. Run `git log --oneline -20` and `git status`. Read the ticket file of every
@@ -83,12 +87,47 @@ serious first. Each finding names `file:line`, what is wrong, why it matters,
 and a suggested fix. Say what you verified by running and what only by
 reading. Keep nits few and separate.
 
-Findings go back to the implementer, not into the code. The user relays them,
-or, if they ask, send them to the implementer session directly (find it with
-`ListAgents`, send with `SendMessage`). Fix code yourself only when the user
-asks.
+Findings go back to the implementer, not into the code, through the review
+loop below. Fix code yourself only when the user asks.
 
-## 4. Discussing changes
+## 4. The review loop
+
+Implementers hand each finished ticket to this session with `SendMessage`
+(`AGENTS.md`, "Handing a ticket to the reviewer"). The user only starts the
+implementer, and hears from you when the ticket is ready or needs them.
+
+When a message says `<ticket> done: <commit>`:
+
+1. Review it as in section 3, straight away, without asking the user.
+2. **Needs changes:** first edit the ticket: a "Review follow-ups" line in
+   Scope, an unticked box under "Done when" for each finding, and the table
+   back to `in progress`. Then reply to the implementer (its message's
+   `from` is your `to`): the verdict, each finding with `file:line`, how to
+   reproduce it written out in full (the scratchpad does not last, so never
+   point at a file there), the suggested fix, and the list of your
+   uncommitted edits for it to commit unchanged. Say nothing to the user
+   yet.
+3. **Ready:** reply to the implementer that the ticket is ready and it
+   should stop. Then give the user the update in this session: the ticket
+   and its commits, how many rounds it took and what each found, what you
+   verified by running, anything left for later (backlog lines, edits to
+   other tickets, still uncommitted), and the next ticket. Send a one-line
+   `PushNotification` too ("010 ready after 2 rounds; next 011"), since the
+   user may be away.
+4. **Stop and ask the user** instead of looping when:
+   - a finding needs a decision that changes what Fleet doctor does (a new
+     config key, a changed rule, work moved between tickets, a path to
+     reject), as section 5 says
+   - the implementer disagrees and the spec does not settle it
+   - the third round still needs changes
+   Tell the implementer it is waiting for the user, ask the user with your
+   recommendation, and send a `PushNotification`. When they answer, record
+   the decision and carry on the loop.
+
+Edits outside the ticket under review (another ticket, the backlog) stay
+uncommitted until the user asks; mention them in the update.
+
+## 5. Discussing changes
 
 - A decision that changes what Fleet doctor does goes into `SPEC.md`, and into
   every ticket it affects. The spec stays one document that reads as one
@@ -98,7 +137,7 @@ asks.
   the table and the dependency graph in `tickets/README.md`, or a line in
   `tickets/BACKLOG.md` with why it waits.
 - Status in the table is the implementer's to change (see `AGENTS.md`). Fix it
-  only when it is wrong.
+  only when it is wrong, as when the review loop adds unticked boxes.
 - Before editing the spec or tickets, check `git status` so you do not collide
   with an implementer's uncommitted edits to the same files.
 - Commit only when the user asks, and only your own files
