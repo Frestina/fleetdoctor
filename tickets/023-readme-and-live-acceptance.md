@@ -25,6 +25,12 @@ acceptance scenario has been seen to hold on a real fleet.
   keep an ssh session with a forwarded agent open into a checked machine
   through an hourly run, and confirm the agent still works in it.
 - Record results in `docs/ACCEPTANCE.md` with fictional machine names.
+- The live run is done with the user, not alone. Write the README and a
+  step-by-step runbook for the 12 scenarios in `docs/ACCEPTANCE.md` first,
+  using throwaway `$HOME`s or a container only. Then stop, with nothing
+  installed, staged or fixed on any real machine, this one included, and
+  hand the runbook to the user. The live steps run only once the user has
+  read it and is there to approve each one.
 
 ## Done when
 
