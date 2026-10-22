@@ -76,7 +76,7 @@ _MAIN_KEYS = (
     "approve",
     "leave",
 )
-_VIEWER_KEYS = ("main", "main_command", "ssh_options")
+_VIEWER_KEYS = ("main", "main_command", "ssh_options", "machine")
 
 _REQUIRED = object()
 
@@ -151,11 +151,13 @@ class Leave:
 @dataclass(frozen=True)
 class Config:
     """One loaded config. A viewer's has `main` set, no machines, and only
-    main_command and ssh_options besides."""
+    main_command, ssh_options and machine besides."""
 
     path: Path
     main: str | None = None
     main_command: str = DEFAULT_MAIN_COMMAND
+    # On a viewer: its own name in the main machine's list, when it is checked too.
+    machine: str | None = None
     mode: str = "manual"
     unattended: bool = False
     notify: str = "auto"
@@ -412,12 +414,16 @@ def _viewer(data: dict, path: Path) -> Config:
         ),
         # Its own, for its call to the main machine, under the same rules.
         ssh_options=_ssh_options(_take(data, "", "ssh_options", str, ""), "ssh_options"),
+        # The list is on the main machine: a name not in it matches no fix.
+        machine=_alias(_take(data, "", "machine", str), "machine")
+        if "machine" in data else None,
     )
 
 
 def _main(data: dict, path: Path) -> Config:
-    if "main_command" in data:
-        raise ConfigError("main_command: only goes with main = in a viewer's config")
+    for key in ("main_command", "machine"):
+        if key in data:
+            raise ConfigError(f"{key}: only goes with main = in a viewer's config")
     _known_keys(data, "", _MAIN_KEYS)
 
     machines = _machines(_take(data, "", "machines", dict))

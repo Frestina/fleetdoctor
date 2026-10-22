@@ -914,11 +914,36 @@ On the main machine, in detail:
 - **The timers** are offered once the config is written, as `fleetdoctor
   timers install`, which then offers lingering itself.
 
-`init` on a viewer asks which machine is the main one and checks that it
-answers, then which machine in the main machine's list this one is, if any
-(`machine`). If it does not, `init` shows the ssh error and lets the user give
-`ssh_options` and try again; options that worked are kept in the viewer's
-config.
+`init` asks first whether this is the main machine or a viewer (`[M/v]`,
+the main machine by default). On a viewer it asks for the main machine's
+alias and checks that it answers. If it does not, `init` shows the ssh
+error and lets the user give `ssh_options` and try again; options that
+worked are kept in the viewer's config. Then it asks which machine in the
+main machine's list this one is, if any (`machine`).
+
+On a viewer, in detail:
+
+- **Answering** is checked with the viewer's own call: `fleetdoctor
+  --version` at the default `main_command`, with the viewer's options, as every command
+  from the viewer. ssh exiting 255, or no answer in 60 seconds (an agent
+  waiting for approval), is not answering: the error is shown and the user
+  types options to try, each replacing the last and refused as the config
+  refuses them, or Enter to stop, exit 2. Anything else that is not
+  `fleetdoctor <version>` means Fleet doctor is not installed there: `init`
+  says so and stops, exit 2. Either way nothing is written.
+- **This machine** is picked by number from the `machines` of the main
+  machine's `fleetdoctor --json`, a second call, leaving out the main
+  machine's alias; none by default. When the main machine gives no list
+  (no config there yet), `init` says why and writes no `machine`.
+- **Writing** is as on the main machine: the config is shown, written only
+  when accepted (default no), as a new file, mode 600. It holds `main`,
+  plus `ssh_options` and `machine` when given.
+- **The notification timer** is then offered, defaulting to yes only when
+  Fleetwatch is not installed on the viewer: with it, the badge shows the
+  news already.
+- `machine` never takes the main machine's fixes: one for the main machine
+  goes there through ssh whatever `machine` says, and `machine` in a main
+  machine's config is refused.
 
 Prompts are plain terminal prompts, so `init` works on machines without
 Omarchy or `gum`.

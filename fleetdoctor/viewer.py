@@ -18,7 +18,9 @@ So the main machine hands such a fix back instead of running it: after the
 other fixes, fix prints one hand-back line, marked with a nonce made here for
 this call, holding each fix's script. The viewer runs each script in front
 of the user with their own ssh (key.in_front), then asks the main machine to
-re-check (the handed command), which records and logs the outcomes.
+re-check (the handed command), which records and logs the outcomes. A fix
+for the viewer's own machine, the one its config names as machine, runs here
+without ssh, as one for the main machine does there.
 """
 
 import base64
@@ -225,7 +227,8 @@ def _write(out, data: bytes) -> None:
 
 
 def _run(cfg: Config, handed: bytes) -> tuple[str, list[list[int | str] | str]]:
-    """Run each fix handed back in front of the user, through their own ssh.
+    """Run each fix handed back in front of the user, through their own ssh,
+    or here when it is for this machine.
 
     Returns the hand-back's token and, for each fix, what key.in_front
     returned: the exit codes, or why it did not run.
@@ -252,18 +255,22 @@ def _run(cfg: Config, handed: bytes) -> tuple[str, list[list[int | str] | str]]:
     with tempfile.TemporaryDirectory(prefix="fleetdoctor-") as tmp:
         for i, x in enumerate(fixes):
             alias = cfg.main if x["main"] else x["machine"]
-            print(f"{plain(x['finding'])}: {plain(x['kind'])} runs on {alias} through "
-                  "your own ssh, so your key can be asked for", flush=True)
+            # Never the main machine's fixes, whatever machine says.
+            here = not x["main"] and alias == cfg.machine
+            where = "here" if here else f"on {alias} through your own ssh"
+            print(f"{plain(x['finding'])}: {plain(x['kind'])} runs {where}, so your key "
+                  "can be asked for", flush=True)
             if x["then"] is not None:
                 print(f"then {plain(x['then_what'])} runs on {cfg.main} through your "
                       "own ssh, which can ask for it too", flush=True)
             try:
-                argv = key.over_ssh(alias, x["script"])
+                argv = (["bash", "-c", x["script"]] if here
+                        else key.over_ssh(alias, x["script"]))
                 then = None if x["then"] is None else key.over_ssh(cfg.main, x["then"])
             except ValueError as e:
                 ran.append(f"it does not fit in one command: {e}")
                 continue
-            here = Path(tmp) / str(i)
-            here.mkdir()
-            ran.append(key.in_front(argv, then, here))
+            codes = Path(tmp) / str(i)
+            codes.mkdir()
+            ran.append(key.in_front(argv, then, codes))
     return token, ran

@@ -1,4 +1,4 @@
-"""First run on the main machine (ticket 020).
+"""First run on the main machine (ticket 020) and on a viewer (ticket 021).
 
 Each command test runs fleetdoctor init from a fixture home on anvil, the
 main machine, with no config, answering its questions through stdin. The
@@ -13,9 +13,11 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
+import tomllib
 from pathlib import Path
 from unittest import mock
 
@@ -23,6 +25,7 @@ from fleetdoctor import cli, config, first_run
 from tests.fleet import BIN, FleetTest
 from tests.test_stow import DOTFILES
 from tests.test_timers import FakeSystemd
+from tests.test_viewer import ViewerTest
 
 SSH_CONFIG = """\
 # Fixture ssh config: only concrete Host entries are machines.
@@ -115,9 +118,9 @@ class InitTest(FleetTest):
         return code, out.getvalue(), err.getvalue()
 
     def answers(self, starship="o", fleetdrop="", write="y", timers="n"):
-        """The name, the machines, the dotfiles, the check, the two questions,
-        writing and the timers."""
-        return ("", PICK, "", "y", starship, fleetdrop, write, timers)
+        """The main machine, the name, the machines, the dotfiles, the check,
+        the two questions, writing and the timers."""
+        return ("m", "", PICK, "", "y", starship, fleetdrop, write, timers)
 
 
 class ScriptedTest(InitTest):
@@ -213,7 +216,7 @@ class ScriptedTest(InitTest):
         self.assertIn(self.config.read_text(), shown)
 
     def test_no_check_without_permission(self):
-        code, out, err = self.init("", PICK, "", "n", "y", "n")
+        code, out, err = self.init("", "", PICK, "", "n", "y", "n")
         self.assertEqual(code, 0, err)
         self.assertEqual(self.fleet.calls(), [])
         self.assertNotIn("Shared or only?", out)
@@ -222,7 +225,7 @@ class ScriptedTest(InitTest):
     def test_an_unreachable_machine_is_not_known_and_not_clean(self):
         self.fleet.unreachable("crate")
         # crate cannot say whether it has fleetdrop, so it is not asked about.
-        code, out, err = self.init("", PICK, "", "y", "o", "y", "n")
+        code, out, err = self.init("", "", PICK, "", "y", "o", "y", "n")
         self.assertEqual(code, 0, err)
         self.assertIn("crate: unreachable: ", out)
         self.assertIn("starship is stowed on bench, not on anvil; not known on crate.", out)
@@ -360,3 +363,116 @@ class LookingAroundTest(InitTest):
         self.assertEqual(cfg.machine_names, ("old.laptop", "x-1"))
         self.assertEqual(cfg.stow.only, {"c.d": ("x-1",)})
         self.assertIn("# here: ~/odd\\x0aplace", p.text())
+
+
+class ViewerInitTest(ViewerTest):
+    """First run on a viewer (ticket 021): bench, with anvil as the main
+    machine, set up as in viewer mode's tests but with no config on bench."""
+
+    def setUp(self):
+        super().setUp()
+        self.config = self.fleet.path("bench", ".config/fleetdoctor/config.toml")
+        self.config.unlink()
+        self.systemd = FakeSystemd(self.fleet)
+        self.enterContext(self.systemd.patch)
+
+    def init(self, *answers, env=None):
+        """(exit code, stdout, stderr) of fleetdoctor init on bench. The fake
+        systemctl reads XDG_CONFIG_HOME."""
+        return self.view("init", input="".join(f"{a}\n" for a in answers), env={
+            "XDG_CONFIG_HOME": str(self.fleet.path("bench", ".config")), **(env or {})})
+
+    def written(self):
+        return tomllib.loads(self.config.read_text())
+
+    def test_naming_this_machine_writes_main_and_machine(self):
+        code, out, err = self.init("v", "anvil", "1", "y", "n")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("anvil answers: fleetdoctor ", out)
+        self.assertIn("  1) bench\n  2) crate\n", out)  # not anvil, the main machine
+        self.assertEqual(self.written(), {"main": "anvil", "machine": "bench"})
+        self.assertEqual(stat.S_IMODE(self.config.stat().st_mode), 0o600)
+        cfg = config.load(self.config)
+        self.assertEqual((cfg.main, cfg.machine, cfg.ssh_options), ("anvil", "bench", ()))
+        # --version, then the machine list: two calls, both as any viewer's.
+        calls = self.fleet.calls("anvil")
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(all(c[:2] == ["-T", "-o"] and "ForwardAgent=no" in c for c in calls))
+
+    def test_naming_none_writes_main_only(self):
+        code, out, err = self.init("v", "anvil", "", "y", "n")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.written(), {"main": "anvil"})
+
+    def test_a_main_machine_that_does_not_answer_writes_nothing(self):
+        before = snapshot(self.fleet.root / "homes")
+        code, out, err = self.init("v", "nowhere", "-o IdentityAgent=none", "")
+        self.assertEqual(code, 2)
+        self.assertEqual(out.count("cannot reach nowhere: ssh: connect to host nowhere "
+                                   "port 22: No route to host\n"), 2)
+        self.assertIn("nowhere did not answer; nothing written", err)
+        self.assertEqual(snapshot(self.fleet.root / "homes"), before)
+        self.assertFalse(self.config.exists())
+
+    def test_ssh_options_that_make_it_answer_are_kept(self):
+        # anvil answers only with IdentityAgent=none, as with an agent that
+        # asks before each use of a key.
+        bin_ = self.fleet.root / "agent-bin"
+        bin_.mkdir()
+        (bin_ / "ssh").write_text(
+            "#!/usr/bin/env bash\n"
+            'for a; do [[ $a == IdentityAgent=none ]] && exec '
+            f'{shlex.quote(str(BIN / "ssh"))} "$@"; done\n'
+            'echo "someone@anvil: Permission denied (publickey)." >&2\nexit 255\n')
+        (bin_ / "ssh").chmod(0o755)
+        env = {"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"}
+        code, out, err = self.init("v", "anvil", "-A", "-o ConnectTimeout=9",
+                                   "-o IdentityAgent=none", "", "y", "n", env=env)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("cannot reach anvil: someone@anvil: Permission denied (publickey).",
+                      out)
+        self.assertIn("ssh_options: -A is never allowed", out)
+        self.assertEqual(out.count("cannot reach anvil"), 2)
+        self.assertEqual(self.written(),
+                         {"main": "anvil", "ssh_options": "-o IdentityAgent=none"})
+
+    def test_a_main_machine_without_fleet_doctor_writes_nothing(self):
+        self.fleet.path("anvil", ".local/bin/fleetdoctor").unlink()
+        code, out, err = self.init("v", "anvil", "1", "y", "n")
+        self.assertEqual(code, 2)
+        self.assertIn("Fleet doctor is not installed on anvil: nothing answered as "
+                      "fleetdoctor at ~/.local/bin/fleetdoctor (", err)
+        self.assertIn("nothing written", err)
+        self.assertFalse(self.config.exists())
+        self.assertEqual(len(self.fleet.calls("anvil")), 1)
+
+    def test_a_main_machine_without_its_config_gives_no_list(self):
+        self.fleet.path("anvil", ".config/fleetdoctor/config.toml").unlink()
+        code, out, err = self.init("v", "anvil", "y", "n")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("anvil gave no machine list (fleetdoctor: no config at ", out)
+        self.assertEqual(self.written(), {"main": "anvil"})
+
+    def test_declining_writes_nothing(self):
+        for answers in (("v", "anvil", "1", "n"), ("v", "anvil", "1"), ("v",)):
+            with self.subTest(answers=answers):
+                code, out, err = self.init(*answers)
+                self.assertFalse(self.config.exists())
+                self.assertEqual(self.systemd.calls("systemctl"), [])
+
+    def test_the_notification_timer_defaults_to_yes_without_fleetwatch(self):
+        code, out, err = self.init("v", "anvil", "", "y", "")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("every 10 minutes? [Y/n]", out)
+        self.assertIn("installed fleetdoctor-notify.timer", out)
+        self.assertEqual(self.systemd.calls("systemctl")[-1],
+                         "--user enable --now fleetdoctor-notify.timer")
+
+    def test_with_fleetwatch_it_defaults_to_no(self):
+        self.fleet.mkdir("bench", ".config/omarchy/plugins/io.github.frestina.fleetwatch")
+        code, out, err = self.init("v", "anvil", "", "y", "")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("shows it in its badge already. [y/N]", out)
+        self.assertIn("Not installed; fleetdoctor timers install --notify installs it "
+                      "later.", out)
+        self.assertEqual(self.systemd.calls("systemctl"), [])

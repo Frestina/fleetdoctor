@@ -360,6 +360,48 @@ class NeedsKeyFromViewerTest(ViewerTest):
         [ran], _ = self.keyed("anvil")
         self.assertEqual(ran[:3], ["-t", "--", "anvil"])
 
+    def mine(self, viewer_config):
+        """A needs-key fix for bench, the viewer, fixed from there: the calls
+        to bench in front of the user, and the others since the check."""
+        text = MAIN.format(fix="touch ~/marker", fix_class="needs_key", summary="none")
+        path = self.fleet.write("anvil", ".config/fleetdoctor/config.toml",
+                                text.replace('machines = ["crate"]', 'machines = ["bench"]'))
+        path.chmod(0o600)
+        self.viewer_config(viewer_config)
+        self.view("check")
+        _, before = self.keyed("bench")
+        mine = ID.replace("crate", "bench")
+        code, out, err = self.view("fix", mine, input="y\n", env=self.window())
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(out.endswith(f"fixed {mine}\n"), out)
+        self.assertTrue(self.fleet.path("bench", "marker").exists())
+        [f] = self.stored().findings
+        self.assertEqual(f.state, "fixed")
+        ran, after = self.keyed("bench")
+        return out, ran, after[len(before):]
+
+    def test_on_the_viewers_own_machine_without_ssh(self):
+        out, ran, since = self.mine('machine = "bench"\n')
+        mine = ID.replace("crate", "bench")
+        self.assertIn(f"{mine}: user.marker runs here, so your key can be asked for\n", out)
+        # No ssh to bench for the fix; the main machine's re-check, in its own call.
+        self.assertEqual(ran, [])
+        [recheck] = since
+        self.assertIn("BatchMode=yes", recheck)
+        [line] = self.log()
+        self.assertEqual(line[1:], ["bench", "user.marker", "marker",
+                                    socket.gethostname(), "fixed"])
+
+    def test_without_machine_the_viewers_own_goes_through_ssh(self):
+        out, ran, _ = self.mine("")
+        self.assertIn("runs on bench through your own ssh", out)
+        [ran] = ran
+        self.assertEqual(ran[:3], ["-t", "--", "bench"])
+
+    def test_machine_never_takes_the_main_machines_fixes(self):
+        self.viewer_config('machine = "anvil"\n')
+        self.test_on_the_main_machine_itself()
+
 
 class PushFromViewerTest(KeyTest):
     """A git.push from a viewer, and then (ticket 024) the main machine's clone

@@ -157,6 +157,14 @@ class ShapeTest(ConfigTest):
         self.assertEqual(cfg.ssh_options, ("-o", "IdentityAgent=none", "-p", "2222"))
         self.assertEqual(self.load('main = "anvil"\n').ssh_options, ())
 
+    def test_viewer_with_machine(self):
+        self.assertEqual(self.load('main = "anvil"\nmachine = "bench"\n').machine, "bench")
+        self.assertIsNone(self.load('main = "anvil"\n').machine)
+        self.assertError('main = "anvil"\nmachine = "a b"\n',
+                         "machine: 'a b' is not an ssh alias")
+        self.assertError('machine = "bench"\n' + MACHINES,
+                         "machine: only goes with main = in a viewer's config")
+
     def test_viewer_ssh_options_follow_the_main_machines_rules(self):
         for options, message in (
             ("-A", "-A is never allowed"),

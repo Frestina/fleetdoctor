@@ -33,12 +33,12 @@ Make a machine a viewer in one question.
 
 ## Done when
 
-- [ ] A main machine that does not answer: nothing written, the ssh error
+- [x] A main machine that does not answer: nothing written, the ssh error
       shown.
-- [ ] A main machine without Fleet doctor installed: says so, nothing written.
-- [ ] Success writes a config holding only `main`, plus `ssh_options` when
+- [x] A main machine without Fleet doctor installed: says so, nothing written.
+- [x] Success writes a config holding only `main`, plus `ssh_options` when
       the user gave options that made the main machine answer, and
       `machine` when the user named one.
-- [ ] With `machine = "<name>"`, a needs-key fix for that machine runs on
+- [x] With `machine = "<name>"`, a needs-key fix for that machine runs on
       the viewer with no ssh call (fake `ssh` records none to it), and the
       main machine re-checks it.

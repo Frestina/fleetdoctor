@@ -110,10 +110,12 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser(
         "init", help="first run: propose a config from what is here, and write it "
         "when you accept it",
-        description="Look around this machine, ask which machines belong and about "
-        "what differs between them, and propose a config. Nothing changes until "
-        "you accept it, and an existing config is never replaced. Then offers the "
-        "timers.")
+        description="Asks first whether this is the main machine or a viewer. On the "
+        "main machine: look around, ask which machines belong and about what differs "
+        "between them, and propose a config. On a viewer: ask for the main machine, "
+        "check that Fleet doctor answers there, and which machine in its list this "
+        "one is. Nothing changes until you accept the config, and an existing config "
+        "is never replaced. Then offers the timers.")
 
     timers_ = commands.add_parser(
         "timers", help="install, remove or show the systemd user timers",
@@ -701,7 +703,7 @@ def _notify_timers(args) -> int:
 
 
 def _init(args) -> int:
-    """First run on the main machine."""
+    """First run, on the main machine or a viewer."""
     if args.json:
         raise _Error("init asks questions; it has no --json")
     if args.from_viewer is not None:

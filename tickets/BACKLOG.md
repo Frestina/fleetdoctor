@@ -134,6 +134,11 @@ Paths already ruled out are not here; they are under
   options (`-o IdentityAgent=none`) reads unreachable there and is not
   asked about. 021 lets a viewer's init take options; the main machine's
   could do the same. Found in 020.
+- **init on a viewer asks no `main_command`.** It checks the main machine
+  at the default `~/.local/bin/fleetdoctor`, so a main machine with Fleet
+  doctor elsewhere reads as not installed, and the user writes the viewer's
+  config by hand. Asking for the path when nothing answers there would do.
+  Found in 021.
 - **init proposes no `process`.** Tool rules from init match no running
   process, so a plugin still running from an old place is not caught until
   the user adds `process` by hand. Which name a plugin runs as is not

@@ -72,7 +72,7 @@ At the end, a new user gets a working config by answering questions.
 | # | Ticket | Depends on | Status |
 | --- | --- | --- | --- |
 | 020 | [First run on the main machine](020-init-main.md) | 007, 009, 010, 017 | done |
-| 021 | [First run on a viewer](021-init-viewer.md) | 018, 019 | todo |
+| 021 | [First run on a viewer](021-init-viewer.md) | 018, 019 | done |
 
 ### M5 Fleetwatch and release
 

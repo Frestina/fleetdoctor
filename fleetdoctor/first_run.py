@@ -1,6 +1,11 @@
-"""First run on the main machine: fleetdoctor init (ticket 020).
+"""First run: fleetdoctor init (tickets 020 and 021).
 
-It looks around this machine and proposes a starting config, asking about
+It asks first whether this is the main machine or a viewer. On a viewer
+(viewer_init) it asks for the main machine's alias, checks that Fleet
+doctor answers there, asks which machine in the main machine's list this
+one is, writes the viewer's config, and offers the notification timer.
+
+On the main machine it looks around this machine and proposes a starting config, asking about
 what it found rather than having the user read a reference:
 
 1. the machine list, picked from the concrete Host entries of ~/.ssh/config
@@ -23,16 +28,18 @@ is.
 """
 
 import glob
+import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fleetdoctor import checks, collect, config, run, show, timers
+from fleetdoctor import checks, collect, config, notify, run, show, timers, viewer
 from fleetdoctor.checks import fields, shown
 from fleetdoctor.checks.stow import judge as stow_judge
 from fleetdoctor.config import Config, Stow
@@ -50,6 +57,9 @@ _SSH_LINE = re.compile(r"(\S+?)(?:\s*=\s*|\s+)(.*)")
 _SSH_PATTERN = re.compile(r"[*?!]")
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 _NAME = re.compile(r"[^\x00-\x1f\x7f-\x9f:]+")
+# Seconds the main machine has to answer fleetdoctor --version, which an
+# agent that asks before each use of a key can hold up.
+_REACH_TIMEOUT = 60
 
 
 class InitError(Exception):
@@ -594,11 +604,179 @@ def _check(p: Proposal) -> None:
           + "; fleetdoctor check lists them once the config is written.")
 
 
+# On a viewer.
+
+
+def viewer_text(main: str, ssh_options: str = "", machine: str | None = None) -> str:
+    """A viewer's config: main, and ssh_options and machine when given."""
+    out = ["# Fleet doctor's config on a viewer, written by fleetdoctor init. Every",
+           "# command goes to the main machine, which holds the full config.",
+           "",
+           f"main = {_str(main)}"]
+    if ssh_options:
+        out.append(f"ssh_options = {_str(ssh_options)}")
+    if machine is not None:
+        out.append(f"machine = {_str(machine)}  # this machine, in the main machine's list")
+    return "\n".join(out) + "\n"
+
+
+def reach(cfg: Config) -> tuple[bool, str]:
+    """Whether the main machine answered fleetdoctor --version, and what it
+    said, or why not.
+
+    ssh exiting 255, or no answer in time, is not answered: other
+    ssh_options can change that. InitError when it answered without Fleet
+    doctor, which they cannot.
+    """
+    try:
+        done = subprocess.run(viewer.command(cfg, ["--version"]), capture_output=True,
+                              stdin=subprocess.DEVNULL, timeout=_REACH_TIMEOUT)
+    except OSError as e:
+        raise InitError(f"cannot run ssh: {e.strerror}; nothing written") from None
+    except subprocess.TimeoutExpired:
+        return False, f"no answer in {_REACH_TIMEOUT}s"
+    lines = [show.plain(x).strip()
+             for x in done.stderr.decode(errors="replace").split("\n") if x.strip()]
+    said = show.plain(done.stdout.decode(errors="replace")).strip()
+    if done.returncode == collect.SSH_ERROR_RC:
+        return False, lines[-1] if lines else "ssh exited 255"
+    if done.returncode != 0 or not said.startswith("fleetdoctor "):
+        why = lines[-1] if lines else f"it exited {done.returncode}"
+        raise InitError(f"Fleet doctor is not installed on {cfg.main}: nothing answered "
+                        f"as fleetdoctor at {cfg.main_command} ({why}). Install it "
+                        "there and run fleetdoctor init again; nothing written")
+    return True, said
+
+
+def listed(cfg: Config) -> tuple[list[str] | None, str]:
+    """The machines in the main machine's list, from its fleetdoctor --json,
+    or None and why not."""
+    try:
+        rc, out, err = viewer.ask(cfg, ["--json"])
+    except viewer.ViewerError as e:
+        return None, str(e)
+    if rc not in (0, 1):
+        return None, err or f"it exited {rc}"
+    try:
+        names = [m["name"] for m in json.loads(out)["machines"]]
+        if not all(config.is_alias(n) for n in names):
+            raise ValueError("a name that is not an alias")
+    except (ValueError, KeyError, TypeError) as e:
+        return None, f"its answer does not read ({type(e).__name__})"
+    return names, ""
+
+
+def _main_alias() -> str:
+    while True:
+        answer = _answer("The main machine's ssh alias, as you would ssh to it: ")
+        if answer is None:
+            raise InitError("no main machine given; nothing written")
+        if config.is_alias(answer):
+            return answer
+        if answer:
+            print(f"  {show.plain(answer)!r} cannot be an alias: letters, digits, '.', "
+                  "'_' and '-', starting with a letter or digit")
+
+
+def _ssh_options(main: str, path: Path) -> str | None:
+    """Options to try, which the config takes; None to stop."""
+    while True:
+        answer = _answer("ssh options to try, such as -o IdentityAgent=none, or Enter "
+                         "to stop: ")
+        if not answer:
+            return None
+        try:
+            config.from_text(viewer_text(main, answer), path)
+        except config.ConfigError as e:
+            print(f"  {show.plain(str(e))}")
+            continue
+        return answer
+
+
+def _this_one(cfg: Config) -> str | None:
+    """Which machine in the main machine's list this one is, or None."""
+    names, why = listed(cfg)
+    if names is None:
+        print(f"{cfg.main} gave no machine list ({show.plain(why)}), so this machine is "
+              "not named in the config; add machine = \"<name>\" later if it is "
+              "checked too.")
+        return None
+    names = [n for n in names if n != cfg.main]
+    if not names:
+        return None
+    print(f"\nIs this machine one that {cfg.main} checks? Name it, and a fix that needs "
+          "your key runs here for it, without ssh.")
+    for i, name in enumerate(names, 1):
+        print(f"  {i}) {name}")
+    while True:
+        answer = _answer("Number, or Enter for none: ")
+        if not answer:
+            return None
+        if answer.isdigit() and 1 <= int(answer) <= len(names):
+            return names[int(answer) - 1]
+        print(f"  a number from 1 to {len(names)}, or Enter")
+
+
+def viewer_init(path: Path) -> int:
+    """First run on a viewer."""
+    main = _main_alias()
+    options = ""
+    while True:
+        cfg = config.from_text(viewer_text(main, options), path)
+        print(f"asking {main} for fleetdoctor --version...", flush=True)
+        answered, said = reach(cfg)
+        if answered:
+            print(f"{main} answers: {said}")
+            break
+        print(f"cannot reach {main}: {said}")
+        options = _ssh_options(main, path)
+        if options is None:
+            raise InitError(f"{main} did not answer; nothing written")
+
+    machine = _this_one(cfg)
+    text = viewer_text(main, options, machine)
+    print(f"\nThe config for {path}:\n")
+    print(text)
+    if not _yes(f"Write it to {path}?"):
+        print("Nothing written.")
+        return 0
+    config.create(text, path)
+    print(f"Written to {path}; every fleetdoctor command here now goes to {main}.")
+
+    there = notify.fleetwatch_here()
+    if _yes("\nInstall the notification timer, which raises "
+            f"{main}'s news here as desktop notifications every 10 minutes?"
+            + (" Fleetwatch is installed here, and shows it in its badge already."
+               if there else ""), default=not there):
+        try:
+            timers.install(timers.NOTIFY)
+        except timers.TimersError as e:
+            raise InitError(f"{e}; the config is written, and fleetdoctor timers "
+                            "install --notify tries again") from None
+    else:
+        print("Not installed; fleetdoctor timers install --notify installs it later.")
+    return 0
+
+
+def _is_viewer() -> bool:
+    while True:
+        answer = _answer("Is this the main machine, which holds the config and checks "
+                         "the others, or a viewer, which asks the main machine? [M/v] ")
+        if not answer or answer.lower() in ("m", "main"):
+            return False
+        if answer.lower() in ("v", "viewer"):
+            return True
+        print("  m or v")
+
+
 def init() -> int:
     path = config.config_path()
     if os.path.lexists(path):
         raise InitError(f"there is a config at {path} already, and init never replaces "
                         "one; fleetdoctor edit changes it")
+    if _is_viewer():
+        return viewer_init(path)
+    print()
     home = Path.home()
     print("Fleet doctor looks around this machine and proposes a config for you to "
           "read. Nothing changes until you accept it.\n")
