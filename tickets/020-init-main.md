@@ -35,6 +35,10 @@ Fleet doctor found, not by reading a reference.
 - Then offers, one at a time: the timers and lingering (017).
 - Nothing is changed on any machine before the config is accepted, and the
   check it runs is read-only.
+- Review follow-ups: the shared-or-only question says only what the check
+  will do. With `packages = "all"` each machine is judged on its own stow
+  dir, so a machine whose stow dir lacks the package gets no finding for it
+  until the package is there and not stowed.
 
 ## Done when
 
@@ -44,3 +48,7 @@ Fleet doctor found, not by reading a reference.
       shared-or-only question, and "only" writes `only.starship`.
 - [x] Declining at the end writes nothing.
 - [x] An existing config is never replaced.
+- [x] A package stowed on one machine and missing from another's stow dir:
+      the question's "shared" line does not promise that machine a finding
+      now, and a `check` after answering "shared" reports what the question
+      said, tested. The spec's "The check" bullet says so.

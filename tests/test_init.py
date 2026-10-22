@@ -11,7 +11,9 @@ command in ~/.local/bin, crate has none.
 
 import contextlib
 import io
+import json
 import os
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -163,6 +165,34 @@ class ScriptedTest(InitTest):
             cli.main(["check", "--json"])
         self.assertNotIn("stow:anvil:starship", shown.getvalue())
         self.assertNotIn("stow:crate:starship", shown.getvalue())
+
+    def test_shared_promises_a_finding_only_where_the_check_gives_one(self):
+        # Under packages = "all" crate is judged on its own ~/dotfiles, which
+        # has no starship: no finding there until it does.
+        shutil.rmtree(self.fleet.path("crate", "dotfiles/starship"))
+        code, out, err = self.init(*self.answers(starship="s"))
+        self.assertEqual(code, 0, err)
+        self.assertIn("starship is stowed on bench, not on anvil; "
+                      "not in crate's ~/dotfiles.", out)
+        self.assertIn("s) shared: anvil gets a finding until it is there too; crate "
+                      "gets one only once its ~/dotfiles holds it and it is not stowed",
+                      out)
+        with contextlib.redirect_stdout(io.StringIO()) as shown:
+            cli.main(["check", "--json"])
+        ids = {f["id"] for f in json.loads(shown.getvalue())["findings"]}
+        self.assertIn("stow:anvil:starship", ids)
+        self.assertNotIn("stow:crate:starship", ids)
+
+    def test_only_on_machines_without_the_package_is_asked_too(self):
+        for name in ("anvil", "crate"):
+            shutil.rmtree(self.fleet.path(name, "dotfiles/starship"))
+        code, out, err = self.init(*self.answers())
+        self.assertEqual(code, 0, err)
+        self.assertIn("starship is stowed on bench, not in anvil's and crate's "
+                      "~/dotfiles.", out)
+        self.assertIn("s) shared: anvil, crate get one only once their ~/dotfiles "
+                      "holds it and it is not stowed", out)
+        self.assertEqual(config.load(self.config).stow.only, {"starship": ("bench",)})
 
     def test_shared_writes_no_only_rule(self):
         code, out, err = self.init(*self.answers(starship="s"))

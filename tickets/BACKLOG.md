@@ -51,11 +51,13 @@ Paths already ruled out are not here; they are under
   still required, so unrelated repos never compare. Revisit if it misleads.
 - **A flaky stow test.**
   `test_stow.StowedTest.test_paths_asked_one_by_one_give_the_same_answers`
-  failed once in five full `./tests/run` runs during 009's follow-ups,
-  finding nothing where it expects four findings, and passes on its own.
-  It sends every `readlink` through a bash wrapper, so a per-check timeout
-  under load is the likely cause; not verified. Look at the machines'
-  unknown reasons when it fails next.
+  fails about one full `./tests/run` in six (found in 009, seen again on
+  main in 020), finding nothing where it expects four findings, and passes
+  on its own. Its second run sends every `readlink` through a bash wrapper
+  written just before. Two likely causes, neither verified: a per-check
+  timeout under load, or "text file busy" from running a script written a
+  moment earlier while another thread forks. Look at the machines' unknown
+  reasons when it fails next.
 - **Backups before destructive fixes.** Copy a file to
   `~/.local/state/fleetdoctor/backup/` on its machine before deleting or
   overwriting it. Not in the spec. Since 014, `stow.replace` already moves
@@ -127,12 +129,6 @@ Paths already ruled out are not here; they are under
   They write nothing to the repo's index, but they are the user's programs
   running on every hourly call. `-c filter.<driver>.clean=` per driver could
   turn them off; it would also change what the hash covers. Found in 012.
-- **A stow test that fails now and then.** 006's
-  `test_paths_asked_one_by_one_give_the_same_answers` fails about one run
-  in six, on main as well: its second run, with a fake `readlink` written
-  just before, finds nothing at all. Likely "text file busy" from running
-  a script written a moment earlier while another thread forks; not
-  confirmed. Found in 020.
 - **init and `ssh_options`.** First run on the main machine has no
   `ssh_options` to give its check, so a machine reached only with extra
   options (`-o IdentityAgent=none`) reads unreachable there and is not

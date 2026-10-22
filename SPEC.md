@@ -894,10 +894,15 @@ On the main machine, in detail:
   asks about each stow package stowed (fully or partly) on some machines
   and not stowed, or not in the stow dir, on others, and about each tool
   found on some machines and missing on others; "only" writes
-  `only.<package>` or the tool's `machines`. A machine where it cannot tell
-  (unreachable, unknown, no stow dir) is named as not known, and counts as
-  neither. Other drift is not asked about; init says how much the first
-  `fleetdoctor check` will report.
+  `only.<package>` or the tool's `machines`. "Shared" promises a finding
+  only where the check will give one: with `packages = "all"` each machine
+  is judged on its own stow dir, so a machine whose stow dir lacks the
+  package is named apart ("not in crate's ~/dotfiles") and gets a finding
+  only once its stow dir holds the package and it is not stowed. A machine
+  where it cannot tell (unreachable, unknown) is named as not known, and
+  one with no stow dir in a note; neither counts either way. Other drift
+  is not asked about; init says how much the first `fleetdoctor check`
+  will report.
 - **Answers**: Enter takes the default shown (`[Y/n]`, `[y/N]`, `[S/o]`),
   and no more input takes it too, so a closed stdin writes nothing. The
   check, writing and the timers default to no; "shared" is the default

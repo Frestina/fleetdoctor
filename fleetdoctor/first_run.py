@@ -369,6 +369,10 @@ class Question:
     unknown: list[str]       # where the check could not tell
     rule: str                # what "only" writes, as the config says it
     only: Callable[[], None]  # writes it into the proposal
+    # Where its stow dir does not hold the package: no finding there under
+    # packages = "all" until it does (stow_dir names it).
+    absent: list[str] = field(default_factory=list)
+    stow_dir: str = ""
 
 
 def questions(p: Proposal, cfg: Config, seen: Seen) -> tuple[list[Question], list[str]]:
@@ -409,15 +413,17 @@ def _stow_questions(p: Proposal, stow: Stow, seen: Seen, names: Sequence[str],
     unknown = [m for m in names if m not in known and m not in no_dir]
     asked = []
     for package in sorted(union):
-        lack = [m for m in known if any(
-            f.machine == m and f.subject == package and not f.facts.get("linked")
-            for f in verdict.findings)]
-        have = [m for m in known if m not in lack]
-        if have and lack:
+        mine = {f.machine: f.facts for f in verdict.findings if f.subject == package}
+        absent = [m for m in known if mine.get(m, {}).get("in_dir") is False]
+        lack = [m for m in known if m in mine and m not in absent
+                and not mine[m].get("linked")]
+        have = [m for m in known if m not in lack and m not in absent]
+        if have and (lack or absent):
             asked.append(Question(
                 f"{package} is stowed", have, lack, unknown,
                 f"only.{_key(package)} = {_list(have)}",
-                lambda package=package, have=have: p.only.__setitem__(package, have)))
+                lambda package=package, have=have: p.only.__setitem__(package, have),
+                absent, stow.dir))
     return asked
 
 
@@ -519,11 +525,23 @@ def _stow_dir(home: Path) -> str | None:
 
 def _ask(q: Question) -> bool:
     """Whether the user says "only" (True) or "shared" (False)."""
-    also = f"; not known on {', '.join(q.unknown)}" if q.unknown else ""
-    print(f"\n{show.plain(q.what)} on {', '.join(q.have)}, not on "
-          f"{', '.join(q.lack)}{also}.")
-    print(f"  s) shared: {', '.join(q.lack)} {'gets' if len(q.lack) == 1 else 'get'} "
-          "a finding until it is there too")
+    where = show.plain(q.stow_dir)
+    said = [f"not on {', '.join(q.lack)}"] if q.lack else []
+    if q.absent:
+        said.append(f"not in {_owners(q.absent)} {where}")
+    if q.unknown:
+        said.append(f"not known on {', '.join(q.unknown)}")
+    print(f"\n{show.plain(q.what)} on {', '.join(q.have)}, {'; '.join(said)}.")
+    # Under packages = "all" a machine is judged on its own stow dir, so one
+    # without the package gets a finding only once it holds it.
+    promised = []
+    if q.lack:
+        promised.append(f"{', '.join(q.lack)} {_s('gets', q.lack)} a finding until it "
+                        "is there too")
+    if q.absent:
+        promised.append(f"{', '.join(q.absent)} {_s('gets', q.absent)} one only once "
+                        f"{_s('its', q.absent)} {where} holds it and it is not stowed")
+    print(f"  s) shared: {'; '.join(promised)}")
     print(f"  o) only on {', '.join(q.have)}: {show.plain(q.rule)}")
     while True:
         answer = _answer("Shared or only? [S/o] ")
@@ -532,6 +550,17 @@ def _ask(q: Question) -> bool:
         if answer.lower() in ("o", "only"):
             return True
         print("  s or o")
+
+
+def _owners(machines: Sequence[str]) -> str:
+    """crate's, or crate's and dock's."""
+    names = [f"{m}'s" for m in machines]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _s(word: str, machines: Sequence[str]) -> str:
+    """word for one machine, its plural for several."""
+    return word if len(machines) == 1 else {"gets": "get", "its": "their"}[word]
 
 
 def _check(p: Proposal) -> None:
