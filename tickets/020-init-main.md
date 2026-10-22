@@ -38,9 +38,9 @@ Fleet doctor found, not by reading a reference.
 
 ## Done when
 
-- [ ] Scripted-input test from an empty fixture home to an accepted config.
-- [ ] `~/.ssh/config` parsing skips wildcards and `Match` blocks.
-- [ ] A starship package stowed only on one fixture machine produces the
+- [x] Scripted-input test from an empty fixture home to an accepted config.
+- [x] `~/.ssh/config` parsing skips wildcards and `Match` blocks.
+- [x] A starship package stowed only on one fixture machine produces the
       shared-or-only question, and "only" writes `only.starship`.
-- [ ] Declining at the end writes nothing.
-- [ ] An existing config is never replaced.
+- [x] Declining at the end writes nothing.
+- [x] An existing config is never replaced.

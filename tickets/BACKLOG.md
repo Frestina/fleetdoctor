@@ -127,3 +127,18 @@ Paths already ruled out are not here; they are under
   They write nothing to the repo's index, but they are the user's programs
   running on every hourly call. `-c filter.<driver>.clean=` per driver could
   turn them off; it would also change what the hash covers. Found in 012.
+- **A stow test that fails now and then.** 006's
+  `test_paths_asked_one_by_one_give_the_same_answers` fails about one run
+  in six, on main as well: its second run, with a fake `readlink` written
+  just before, finds nothing at all. Likely "text file busy" from running
+  a script written a moment earlier while another thread forks; not
+  confirmed. Found in 020.
+- **init and `ssh_options`.** First run on the main machine has no
+  `ssh_options` to give its check, so a machine reached only with extra
+  options (`-o IdentityAgent=none`) reads unreachable there and is not
+  asked about. 021 lets a viewer's init take options; the main machine's
+  could do the same. Found in 020.
+- **init proposes no `process`.** Tool rules from init match no running
+  process, so a plugin still running from an old place is not caught until
+  the user adds `process` by hand. Which name a plugin runs as is not
+  something init can tell from its directory. Found in 020.

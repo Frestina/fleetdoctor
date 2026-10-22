@@ -868,6 +868,47 @@ starting config for the user to read and accept. Proposing changes nothing.
    hourly timer, lingering and, on viewers, the notification timer, each
    separately.
 
+On the main machine, in detail:
+
+- **This machine's name** is asked, offering the label of its own line in
+  Fleetwatch's hosts file (target `local`, or its hostname), else its host
+  name. It is `local = true`, and is not offered again as another machine.
+- **Other machines** are offered by number for the user to pick, none by
+  default, since `~/.ssh/config` holds hosts outside the fleet. From
+  `~/.ssh/config`, with its `Include`s: every name on a `Host` line that is
+  not a pattern (`*`, `?`, `!`); a `Match` line names none. From
+  Fleetwatch's hosts file: each line's ssh target with any `user@` dropped,
+  the machine the Fleetwatch hosts check maps it to.
+- **The dotfiles directory** is where most links found at the top of
+  `$HOME`, `~/.config` and `~/.local/bin` lead: a link at `~/<rel>` that
+  resolves to `<dir>/<package>/<rel>` is stow's, in `<dir>`. The user
+  confirms it or types another, or none. It becomes `[stow]` with
+  `packages = "all"`, and `[[repo]]` when it is the top of a git repo.
+- **Tool rules**: one per plugin directory, with `path` and, when it holds
+  a `VERSION` file, `version_file`; one per link in `~/.local/bin` with
+  `command`. A link that resolves into a plugin is that plugin's command,
+  and names its rule. Each says, as a comment, where it resolves here.
+- **The check** is the proposed config's checks in one call per machine,
+  collectors only: it takes no lock, records no results and applies no
+  fix, so nothing is written anywhere before the config is accepted. It
+  asks about each stow package stowed (fully or partly) on some machines
+  and not stowed, or not in the stow dir, on others, and about each tool
+  found on some machines and missing on others; "only" writes
+  `only.<package>` or the tool's `machines`. A machine where it cannot tell
+  (unreachable, unknown, no stow dir) is named as not known, and counts as
+  neither. Other drift is not asked about; init says how much the first
+  `fleetdoctor check` will report.
+- **Answers**: Enter takes the default shown (`[Y/n]`, `[y/N]`, `[S/o]`),
+  and no more input takes it too, so a closed stdin writes nothing. The
+  check, writing and the timers default to no; "shared" is the default
+  answer to a difference, as it is the config's.
+- **Writing**: the config is a new file, mode 600, written only when it
+  loads, never over anything already at its path, not even a link to
+  nothing. A config already there stops `init` before it asks anything;
+  `fleetdoctor edit` changes it.
+- **The timers** are offered once the config is written, as `fleetdoctor
+  timers install`, which then offers lingering itself.
+
 `init` on a viewer asks which machine is the main one and checks that it
 answers, then which machine in the main machine's list this one is, if any
 (`machine`). If it does not, `init` shows the ssh error and lets the user give

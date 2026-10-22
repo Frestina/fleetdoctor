@@ -5,7 +5,8 @@ every default filled in, so no other code reads TOML or guesses a default.
 
 Fleet doctor writes to the config only by appending a [[leave]] or an
 [[approve]] table (add_leave, add_approve), so every byte the user wrote
-stays as it was.
+stays as it was, and by writing a new one where there is none (create, for
+init).
 
 Paths stay as written (~/...): they are expanded on the machine they apply to.
 """
@@ -216,6 +217,36 @@ def _loads(text: bytes, path: Path) -> Config:
         raise ConfigError(f"{path}: {e}") from None
 
 
+def from_text(text: str, path: Path | str | None = None) -> Config:
+    """The config text would be at path, or ConfigError; nothing is read or written."""
+    return _loads(text.encode(), config_path() if path is None else Path(path))
+
+
+def create(text: str, path: Path | str | None = None) -> Config:
+    """Write text as a new config, mode 600; return it as loaded.
+
+    Only a text that loads is written, and never over anything already at
+    path, even a link to nothing: then ConfigError, and nothing changed.
+    """
+    path = config_path() if path is None else Path(path)
+    from_text(text, path)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        f = open(path, "x", opener=lambda p, flags: os.open(p, flags, 0o600))
+    except FileExistsError:
+        raise ConfigError(f"{path} is there already; it was not changed") from None
+    except OSError as e:
+        raise ConfigError(f"cannot write {path}: {e.strerror}") from None
+    try:
+        with f:
+            os.fchmod(f.fileno(), 0o600)  # whatever the umask
+            f.write(text)
+    except OSError as e:
+        path.unlink(missing_ok=True)  # this made it, so nothing else is in it
+        raise ConfigError(f"cannot write {path}: {e.strerror}; nothing was written") from None
+    return load(path)
+
+
 def add_leave(rule: Leave, path: Path | str | None = None) -> Config:
     """Append rule to the config as a [[leave]] table; return the config after."""
     return _append(_leave_table(rule), lambda cfg: cfg.leaves[-1:] == (rule,),
@@ -264,24 +295,24 @@ def _append(added: bytes, reads_back, what: str, path: Path | str | None) -> Con
 
 
 def _leave_table(rule: Leave) -> bytes:
-    lines = ["[[leave]]", f"finding = {_quoted(rule.finding, 'finding')}",
-             f"scope = {_quoted(rule.scope, 'scope')}"]
+    lines = ["[[leave]]", f"finding = {quoted(rule.finding, 'finding')}",
+             f"scope = {quoted(rule.scope, 'scope')}"]
     if rule.fingerprint is not None:
-        lines.append(f"fingerprint = {_quoted(rule.fingerprint, 'fingerprint')}")
+        lines.append(f"fingerprint = {quoted(rule.fingerprint, 'fingerprint')}")
     if rule.note:
-        lines.append(f"note = {_quoted(rule.note, 'note')}")
+        lines.append(f"note = {quoted(rule.note, 'note')}")
     if rule.added is not None:
         lines.append(f"added = {rule.added.isoformat()}")
     return ("\n".join(lines) + "\n").encode()
 
 
 def _approve_table(rule: Approve) -> bytes:
-    machines = ", ".join(_quoted(m, "machine") for m in rule.machines)
-    return (f"[[approve]]\nfix = {_quoted(rule.fix, 'fix')}\n"
+    machines = ", ".join(quoted(m, "machine") for m in rule.machines)
+    return (f"[[approve]]\nfix = {quoted(rule.fix, 'fix')}\n"
             f"machines = [{machines}]\n").encode()
 
 
-def _quoted(text: str, what: str) -> str:
+def quoted(text: str, what: str) -> str:
     """text as a TOML basic string, with every control character escaped."""
     try:
         text.encode()
@@ -737,6 +768,15 @@ def _text(value: str, where: str) -> str:
 def is_alias(value) -> bool:
     """Whether value can be a machine's ssh alias, as the config takes them."""
     return isinstance(value, str) and _ALIAS.fullmatch(value) is not None
+
+
+def is_package(value) -> bool:
+    """Whether value can be a stow package's name, as the config takes them."""
+    try:
+        _package(value, "")
+    except ConfigError:
+        return False
+    return True
 
 
 def _alias(value: str, where: str) -> str:

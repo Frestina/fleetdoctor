@@ -15,8 +15,9 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from fleetdoctor import (__version__, approve, checks, collect, config, diff, findings, fix,
-                         key, news, notify, results, run, show, timers, viewer)
+from fleetdoctor import (__version__, approve, checks, collect, config, diff, findings,
+                         first_run, fix, key, news, notify, results, run, show, timers,
+                         viewer)
 from fleetdoctor.show import EXIT_ERROR
 
 # In the state dir: needs-key fixes handed back to a viewer, until it says
@@ -106,6 +107,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("edit", help="open the config in $EDITOR")
 
+    commands.add_parser(
+        "init", help="first run: propose a config from what is here, and write it "
+        "when you accept it",
+        description="Look around this machine, ask which machines belong and about "
+        "what differs between them, and propose a config. Nothing changes until "
+        "you accept it, and an existing config is never replaced. Then offers the "
+        "timers.")
+
     timers_ = commands.add_parser(
         "timers", help="install, remove or show the systemd user timers",
         description="The systemd user timers on the main machine: the hourly run "
@@ -136,6 +145,9 @@ def main(argv: list[str] | None = None) -> int:
             return _notify_timers(args)
         if args.command == "news" and args.notify:
             return _notify(args)
+        # Before any config is read: there is none yet.
+        if args.command == "init":
+            return _init(args)
         cfg = _viewer_config(args)
         if cfg is not None:
             asks = args.command == "edit" or args.command == "fix" and not args.approved
@@ -159,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
         return _show(args)
     except (_Error, config.ConfigError, results.ResultsError, fix.FixError,
             diff.Unavailable, timers.TimersError, viewer.ViewerError,
-            news.NewsError) as e:
+            news.NewsError, first_run.InitError) as e:
         print(f"fleetdoctor: {e}", file=sys.stderr)
         return EXIT_ERROR
     except Exception as e:  # noqa: BLE001: a bug must never read as exit 1, drift
@@ -686,6 +698,15 @@ def _notify_timers(args) -> int:
     if args.action == "remove":
         return timers.remove(timers.NOTIFY)
     return timers.status(timers.NOTIFY)
+
+
+def _init(args) -> int:
+    """First run on the main machine."""
+    if args.json:
+        raise _Error("init asks questions; it has no --json")
+    if args.from_viewer is not None:
+        raise _Error("init runs on the main machine itself, not from a viewer")
+    return first_run.init()
 
 
 def _edit() -> int:
