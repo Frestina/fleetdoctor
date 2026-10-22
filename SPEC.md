@@ -1033,7 +1033,7 @@ Fleet doctor works without Fleetwatch. With Fleetwatch installed on a viewer:
   terminal, the way Fleetwatch's uninstall does, so the confirmation, the
   choice of fix and the diff appear where the user can read them.
 - Drift is not machine health. It does not raise Fleetwatch's health status to
-  warn or bad; it gets its own badge (open question 3).
+  warn or bad; it gets its own badge (see Open questions).
 - This lands in Fleetwatch after its v0.1.0 release, which is close, so Fleet
   doctor does not hold that release up.
 
