@@ -13,14 +13,17 @@ it is given, and fails when told to.
 
 import contextlib
 import datetime
+import html
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
+import unittest
 from unittest import mock
 
-from fleetdoctor import cli, news, notify, results, timers
+from fleetdoctor import cli, news, notify, results, timers, viewer
 from tests.fleet import BIN, FleetTest
 from tests.test_show import COMMAND
 from tests.test_timers import FakeSystemd, service, values
@@ -305,8 +308,9 @@ class ViewerTest(NewsTest):
         self.notifier = Notifier(self.fleet)
         self.viewer_config("bench")
 
-    def viewer_config(self, name):
-        path = self.fleet.write(name, ".config/fleetdoctor/config.toml", 'main = "anvil"\n')
+    def viewer_config(self, name, extra=""):
+        path = self.fleet.write(name, ".config/fleetdoctor/config.toml",
+                                'main = "anvil"\n' + extra)
         path.chmod(0o600)
 
     def view(self, *argv, home="bench"):
@@ -513,13 +517,118 @@ class UnreachableTest(ViewerTest):
         self.assertTrue(self.said().exists())
         self.assertEqual(len(self.cannot_reach()), 2)
 
-    def test_an_error_on_the_main_machine_is_an_error_here(self):
+    def test_unreachable_then_no_news_is_said_once_each(self):
+        self.check()
+        self.fleet.unreachable("anvil")
+        for _ in range(2):
+            self.assertEqual(self.timer()[0], 1)
+        self.fleet.back("anvil")
+        self.fleet.path("anvil", ".local/bin/fleetdoctor").unlink()
+        for _ in range(2):
+            self.assertEqual(self.timer()[0], 2)
+        self.assertEqual([c[2] for c in self.notifier.calls()],
+                         ["Fleet doctor: cannot reach anvil", "Fleet doctor: no news from anvil"])
+
+        # News that reads removes the note: the next outage is said again.
+        self.fleet.link("anvil", ".local/bin/fleetdoctor", COMMAND)
+        self.assertEqual(self.timer()[0], 0)
+        self.assertFalse(self.said().exists())
+        self.fleet.unreachable("anvil")
+        self.assertEqual(self.timer()[0], 1)
+        self.assertEqual(len(self.cannot_reach()), 2)
+
+
+class NoNewsTest(ViewerTest):
+    """The main machine answers, but without news: said once, exit 2."""
+
+    def no_news(self):
+        return [c for c in self.notifier.calls() if c[2] == "Fleet doctor: no news from anvil"]
+
+    def assertSaidOnce(self, *said):
+        for _ in range(2):
+            code, _, err = self.timer()
+            self.assertEqual(code, 2, err)
+            for text in said:
+                self.assertIn(html.unescape(text), err)
+        [call] = self.no_news()
+        self.assertEqual(call[:2], ["--app-name=Fleet doctor", "--"])
+        for text in said:
+            self.assertIn(text, call[3])
+        self.assertEqual(len(self.notifier.calls()), 1)
+        self.assertTrue(self.said().exists())
+
+    def fake_main(self, script):
+        """main_command on the viewer names this script on the main machine."""
+        self.fleet.write("anvil", "fake-fd", "#!/usr/bin/env bash\n" + script, mode=0o755)
+        self.viewer_config("bench", 'main_command = "~/fake-fd"\n')
+
+    def test_an_error_there(self):
         self.check()
         self.fleet.write("anvil", ".local/state/fleetdoctor/shown.json", "{not json")
-        code, _, err = self.timer()
+        self.assertSaidOnce("shown.json: cannot read it")
+
+    def test_no_fleetdoctor_at_main_command(self):
+        self.check()
+        self.fleet.path("anvil", ".local/bin/fleetdoctor").unlink()
+        self.assertSaidOnce("fleetdoctor did not run on anvil", "exited 127")
+
+    def test_news_that_does_not_read(self):
+        self.fake_main("echo 'not json'\n")
+        self.assertSaidOnce("the news from anvil does not read")
+
+    def test_markup_in_the_error_is_escaped(self):
+        self.fake_main("echo '<b>broken</b> & more' >&2; exit 2\n")
+        self.assertSaidOnce("&lt;b&gt;broken&lt;/b&gt; &amp; more")
+
+    def test_no_answer_in_time(self):
+        self.fake_main("sleep 2\n")
+        env = {"HOME": str(self.fleet.home("bench")), **self.notifier.env()}
+        with mock.patch.dict(os.environ, env), mock.patch.object(viewer, "_ASK_TIMEOUT", 0.3):
+            for _ in range(2):
+                code, _, err = self.main("news", "--notify")
+                self.assertEqual(code, 2)
+                self.assertIn("the main machine, anvil, gave no answer in 0.3s", err)
+        [call] = self.no_news()
+        self.assertIn("gave no answer in 0.3s", call[3])
+
+    def test_one_that_did_not_go_out_is_tried_again(self):
+        self.check()
+        self.fleet.path("anvil", ".local/bin/fleetdoctor").unlink()
+        self.notifier.fail(1)
+        self.assertEqual(self.timer()[0], 2)
+        self.assertFalse(self.said().exists())
+        self.assertEqual(self.timer()[0], 2)
+        self.assertTrue(self.said().exists())
+        self.assertEqual(len(self.no_news()), 2)
+        self.assertEqual(self.timer()[0], 2)
+        self.assertEqual(len(self.no_news()), 2)
+
+    def test_a_call_that_cannot_be_made_from_here_is_not_no_news(self):
+        self.check()
+        env = {"HOME": str(self.fleet.home("bench")), **self.notifier.env()}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(viewer.key, "_MAX_COMMAND", 10):
+            code, _, err = self.main("news", "--notify")
         self.assertEqual(code, 2)
-        self.assertIn("no news from anvil", err)
+        self.assertIn("the command does not fit in one call", err)
         self.assertEqual(self.notifier.calls(), [])
+        self.assertFalse(self.said().exists())
+
+
+class BatchesTest(unittest.TestCase):
+    def test_keys_split_into_calls_in_order(self):
+        keys = [f"finding sha256:{n} user.x:crate:k{n}" for n in range(10)]
+        size = len(shlex.quote(keys[0])) + 1  # as each travels
+        with mock.patch.object(notify, "_MARK_BYTES", 3 * size):
+            batches = list(notify._batches(keys))
+        self.assertEqual([len(b) for b in batches], [3, 3, 3, 1])
+        self.assertEqual([k for b in batches for k in b], keys)
+
+    def test_a_key_over_the_limit_goes_alone(self):
+        keys = ["finding a x", "finding " + "b" * 100, "finding c y"]
+        with mock.patch.object(notify, "_MARK_BYTES", 30):
+            self.assertEqual(list(notify._batches(keys)), [[k] for k in keys])
+        self.assertEqual(list(notify._batches([])), [])
 
 
 class NotifyTimerTest(ViewerTest):

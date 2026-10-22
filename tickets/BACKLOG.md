@@ -19,7 +19,12 @@ Paths already ruled out are not here; they are under
   session imports it. With a key that needs an agent, every timer run then
   reads each machine as unreachable ("Permission denied"): safe under rule
   1, but useless. 023's live run will show whether the services need an
-  `SSH_AUTH_SOCK`, or the README a word. Found in 017.
+  `SSH_AUTH_SOCK`, or the README a word. Found in 017. Since 019 the
+  notification timer on a viewer has the same problem with its call to the
+  main machine, and there it shows: one "cannot reach <main>" that is not
+  true, then no news at all. With an agent that asks before each use of a
+  key (Bitwarden), it would also ask every 10 minutes unless the viewer's
+  `ssh_options` keep the agent out.
 - **`-o` spellings of the options that stop the remote command.** 003
   refuses `-N`, `-n`, `-f`, `-G`, `-V`, `-W`, `-s`, `-O` and `-Q`, but
   `-o SessionType=none`, `-o StdinNull=yes`, `-o ForkAfterAuthentication=yes`
@@ -91,12 +96,6 @@ Paths already ruled out are not here; they are under
   at the main machine, too, gets no notifications there. Running the news
   in the same process would do; worth it when someone's main machine is a
   desktop they use. Found in 019.
-- **The notification timer when the main machine answers with an error.**
-  A broken config or an unreadable `shown.json` there makes the timer exit
-  2 every 10 minutes, into the journal, with no notification, while the
-  hourly run fails too and nothing is checked: the stale notice cannot get
-  through either. Saying so once, like "cannot reach <main>", would close
-  it (rule 1). Found in 019.
 - **An unreachable checked machine as news.** 019 makes unknowns and the
   stale notice news, but not a checked machine that stops answering. A
   laptop that sleeps would then raise one at every wake, often about the

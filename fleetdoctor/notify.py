@@ -13,9 +13,13 @@ badge where Fleetwatch's plugin directory is on this machine, else
 notifications. A badge only raises nothing and marks nothing.
 
 When the main machine cannot be reached, it says so in one notification,
-once for each time it goes away: the note in the state dir (SAID) says it
-has, and goes when the main machine answers again. The main machine never
-raises a notification itself.
+once for each time it goes away. So it does when the main machine answers
+without news (an error there, no answer in time, news that does not read):
+nothing is being checked, or nothing gets through, and a timer that only
+exits 2 into the journal would read as no news (rule 1). The note in the
+state dir (SAID) holds which of the two it has said, so the other is said
+once too, and goes when news reads again. The main machine never raises a
+notification itself.
 
 Text from the main machine goes into notifications through news.line and
 with markup escaped, since notification daemons may read the body as markup.
@@ -27,12 +31,14 @@ import json
 import shlex
 import subprocess
 import sys
+from pathlib import Path
 
 from fleetdoctor import collect, config, news, results, viewer
 from fleetdoctor.config import Config
 from fleetdoctor.show import EXIT_ATTENTION, EXIT_CLEAN, SCHEMA
 
-SAID = "unreachable-said"
+SAID = "no-news-said"
+UNREACHABLE, NO_NEWS = "unreachable", "no news"  # what the note says was said
 # Where Omarchy keeps Fleetwatch, under the config home.
 FLEETWATCH = ("omarchy", "plugins", "io.github.frestina.fleetwatch")
 APP = "Fleet doctor"
@@ -62,22 +68,24 @@ def how(notify: str) -> str:
 
 def run(cfg: Config) -> int:
     """One run of the timer: 0 when all news went out (or there was none to
-    raise), 1 when the main machine did not answer or some news did not go
-    out, or ViewerError."""
-    said = results.state_dir() / SAID
-    rc, out, err = viewer.ask(cfg, ["news", "--json"])
-    if rc == collect.SSH_ERROR_RC:
-        if said.exists():
-            print(f"cannot reach {cfg.main}, said so already: {err}", file=sys.stderr)
-        elif send(f"Fleet doctor: cannot reach {cfg.main}", err or "ssh exited 255"):
-            said.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            said.write_text(f"{results.stamp(datetime.datetime.now(datetime.timezone.utc))}"
-                            f" {cfg.main}\n")
-        return EXIT_ATTENTION
-    said.unlink(missing_ok=True)
-    if rc != 0:
-        raise viewer.ViewerError(f"no news from {cfg.main}: {err or f'exit {rc}'}")
-    notify, items = _read(cfg, out)
+    raise), 1 when the main machine could not be reached or some news did
+    not go out, or ViewerError (NoAnswer when the main machine gave no
+    news)."""
+    note = results.state_dir() / SAID
+    try:
+        rc, out, err = viewer.ask(cfg, ["news", "--json"])
+        if rc == collect.SSH_ERROR_RC:
+            if not _say_once(note, UNREACHABLE, f"Fleet doctor: cannot reach {cfg.main}",
+                             err or "ssh exited 255"):
+                print(f"cannot reach {cfg.main}, said so already: {err}", file=sys.stderr)
+            return EXIT_ATTENTION
+        if rc != 0:
+            raise viewer.NoAnswer(f"no news from {cfg.main}: {err or f'exit {rc}'}")
+        notify, items = _read(cfg, out)
+    except viewer.NoAnswer as e:
+        _say_once(note, NO_NEWS, f"Fleet doctor: no news from {cfg.main}", str(e))
+        raise
+    note.unlink(missing_ok=True)
     if how(notify) == "badge":
         return EXIT_CLEAN
     went = []
@@ -93,6 +101,21 @@ def run(cfg: Config) -> int:
                   f"comes again: {err or f'exit {rc}'}", file=sys.stderr)
             return EXIT_ATTENTION
     return EXIT_CLEAN if len(went) == len(items) else EXIT_ATTENTION
+
+
+def _say_once(note: Path, said: str, summary: str, body: str) -> bool:
+    """Raise this notification unless the note says it was said; note it
+    once it went out. Whether it was raised now."""
+    try:
+        before = note.read_text().split("\n", 1)[0]
+    except FileNotFoundError:
+        before = None
+    if before == said or not send(summary, body):
+        return False
+    note.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    now = results.stamp(datetime.datetime.now(datetime.timezone.utc))
+    note.write_text(f"{said}\n{now}\n")
+    return True
 
 
 def send(summary: str, body: str) -> bool:
@@ -126,7 +149,7 @@ def _text(group: list[dict]) -> tuple[str, str]:
 
 
 def _read(cfg: Config, out: bytes) -> tuple[str, list[dict]]:
-    """notify and the news from news --json, or ViewerError."""
+    """notify and the news from news --json, or NoAnswer."""
     try:
         data = json.loads(out)
         if data["schema"] != SCHEMA or data["notify"] not in config.NOTIFY:
@@ -140,8 +163,8 @@ def _read(cfg: Config, out: bytes) -> tuple[str, list[dict]]:
                     raise TypeError(f"{name} {i[name]!r}")
             news.line(i)
     except (ValueError, KeyError, TypeError, AttributeError) as e:
-        raise viewer.ViewerError(f"the news from {cfg.main} does not read ({type(e).__name__}"
-                                 f": {e}); nothing was raised") from None
+        raise viewer.NoAnswer(f"the news from {cfg.main} does not read ({type(e).__name__}"
+                              f": {e}); nothing of it was raised") from None
     return data["notify"], items
 
 

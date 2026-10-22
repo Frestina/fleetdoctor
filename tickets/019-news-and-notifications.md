@@ -36,6 +36,12 @@ Tell the user about new drift once, on the machine they are sitting at.
   doctor: cannot reach <main>", per outage. The viewer notes it in
   `~/.local/state/fleetdoctor/unreachable-said` and removes the note when
   the main machine answers again.
+- Review follow-ups: the main machine answering without news (an error
+  there, no answer in time, news that does not read) is said once, "Fleet
+  doctor: no news from <main>", like "cannot reach". One note,
+  `no-news-said` in place of `unreachable-said`, holds which of the two
+  was said; the other is said once too, and the note goes when news reads.
+  A test of `notify._batches`.
 - `notify-send` joins the test guard (`tests/guard/sitecustomize.py`), with
   a loud stand-in in `tests/bin`, so no test raises a real notification.
 - The main machine never notifies other machines.
@@ -53,3 +59,14 @@ Tell the user about new drift once, on the machine they are sitting at.
 - [x] The main machine unreachable: one notification for the outage, not
       one per timer run, and one again after it answered and went away.
 - [x] No test reaches the real `notify-send`: the guard refuses it.
+- [x] The main machine answering with an error, with no `fleetdoctor` at
+      `main_command`, with news that does not read, and giving no answer in
+      time: one "no news from <main>" notification with the error, not one
+      per timer run, and exit 2.
+- [x] Unreachable, then answering with an error: "cannot reach" and then
+      "no news from" once each. News that reads removes the note, and the
+      next outage is said again.
+- [x] A "no news from" notification that does not go out is tried again on
+      the next run.
+- [x] `notify._batches` is tested: keys split into calls under
+      `_MARK_BYTES`, none lost, a single long key still sent.

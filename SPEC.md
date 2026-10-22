@@ -212,10 +212,10 @@ On a viewer: `~/.config/fleetdoctor/config.toml` holding `main = "<alias>"`,
 and optionally `main_command` (see Command), `ssh_options` (see The ssh
 call) and `machine`, the name in the main machine's list of the viewer
 itself, when it is a checked machine too (see Classes). With the
-notification timer, `~/.local/state/fleetdoctor/unreachable-said` notes that
-the viewer has already said it cannot reach the main machine (see
-Notifications). Nothing else that matters lives there. `$XDG_CONFIG_HOME`
-and `$XDG_STATE_HOME` are honoured.
+notification timer, `~/.local/state/fleetdoctor/no-news-said` notes that
+the viewer has already said it cannot reach the main machine, or gets no
+news from it (see Notifications). Nothing else that matters lives there.
+`$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` are honoured.
 
 ## Checks
 
@@ -1016,10 +1016,16 @@ per new finding, or both, as `notify` says.
   plugin directory on the viewer itself. A badge only (`badge`, or `auto`
   with Fleetwatch there) raises no notification and marks nothing.
 - When the timer cannot reach the main machine, it says so in one
-  notification, "Fleet doctor: cannot reach <main>", once per outage: the
-  viewer keeps a note that it has said so (`unreachable-said`) and removes it
-  when the main machine answers again. While the main machine is off nothing
-  is checked anywhere, which the user must hear about (rule 1).
+  notification, "Fleet doctor: cannot reach <main>", once per outage. While
+  the main machine is off nothing is checked anywhere, which the user must
+  hear about (rule 1). The same holds when the main machine answers without
+  news: an error there (a config that does not load, a `shown.json` that
+  does not read, no `fleetdoctor` at `main_command`), no answer in time, or
+  an answer that does not read. A broken config stops the hourly run too,
+  and a timer that only exits 2 into the journal reads as "no news". It
+  says so once, "Fleet doctor: no news from <main>", with the error. The
+  viewer keeps a note of what it has said (`no-news-said`): the other of
+  the two is said once too, and the note goes when news reads again.
 - The main machine records what has been shown in `shown.json`, keyed by
   finding id and fingerprint, so a finding seen on xps does not pop up again on
   desktop, and a finding that changes is news again.
@@ -1043,9 +1049,8 @@ per new finding, or both, as `notify` says.
   text reaches it. It exits 0 when everything went out, 1 when the main
   machine could not be reached or something did not go out
   (`SuccessExitStatus=1`, as the main machine's timers), and 2 when the
-  main machine answered with an error or with news that does not read,
-  raising nothing. `news --notify` and `timers install --notify` are
-  refused on the main machine.
+  main machine gave no news, as above, raising none of it. `news --notify`
+  and `timers install --notify` are refused on the main machine.
 
 ## Stack and repository
 

@@ -54,6 +54,11 @@ class ViewerError(Exception):
     """The command did not run on the main machine. str() is the message."""
 
 
+class NoAnswer(ViewerError):
+    """The call reached the main machine, or ran out of time, without an
+    answer that can be used (ask)."""
+
+
 def command(cfg: Config, argv: Sequence[str], tty: bool = False) -> list[str]:
     """The ssh call that runs fleetdoctor on the main machine with argv."""
     where = cfg.main_command
@@ -96,8 +101,9 @@ def ask(cfg: Config, argv: Sequence[str]) -> tuple[int, bytes, str | None]:
     notification timer does: its exit code, its output, and the last line
     of its stderr.
 
-    Exit 255 is ssh's: the main machine was not reached. Any other code but
-    0, 1 and 2 is ViewerError, as for a command passed through.
+    Exit 255 is ssh's: the main machine was not reached. No answer in time,
+    or any other code but 0, 1 and 2, is NoAnswer. ViewerError is a call
+    that could not be made from here.
     """
     try:
         cmd = command(cfg, ["--from-viewer", socket.gethostname(), *argv])
@@ -109,12 +115,15 @@ def ask(cfg: Config, argv: Sequence[str]) -> tuple[int, bytes, str | None]:
     except OSError as e:
         raise ViewerError(f"cannot run {cmd[0]}: {e.strerror}") from None
     except subprocess.TimeoutExpired:
-        raise ViewerError(f"the main machine, {cfg.main}, gave no answer in "
-                          f"{_ASK_TIMEOUT}s") from None
+        raise NoAnswer(f"the main machine, {cfg.main}, gave no answer in "
+                       f"{_ASK_TIMEOUT}s") from None
     lines = [x.strip() for x in done.stderr.decode(errors="replace").split("\n") if x.strip()]
     err = plain(lines[-1]) if lines else None
     if done.returncode != collect.SSH_ERROR_RC:
-        _exit(cfg, done.returncode, err)
+        try:
+            _exit(cfg, done.returncode, err)
+        except ViewerError as e:
+            raise NoAnswer(str(e)) from None
     return done.returncode, done.stdout, err
 
 
