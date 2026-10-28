@@ -31,6 +31,10 @@ acceptance scenario has been seen to hold on a real fleet.
   installed, staged or fixed on any real machine, this one included, and
   hand the runbook to the user. The live steps run only once the user has
   read it and is there to approve each one.
+- Two comments still say summaries reach "Fleetwatch and notifications":
+  `shown()` in `fleetdoctor/checks/__init__.py` and a docstring in
+  `tests/test_stow.py`. Fleetwatch shows no findings since 025; say
+  notifications only. (The user chose to do this here, 2026-10-28.)
 
 ## Done when
 
