@@ -49,7 +49,7 @@ rather than guessing.
   installed Omarchy plugin directory, while `fleetdrop` and `git-whoami` link
   into dev checkouts under `~/Projects/Personal/`. This is what the tool
   location check (ticket 009) is built around.
-- **Sibling repos to follow.** `../omarchy-fleetwatch` (its `bin/fleetwatch`
+- **Sibling repos to follow.** `../fleetwatch` (its `bin/fleetwatch`
   and `ARCHITECTURE.md` are the pattern for collecting over ssh) and
   `../fleetdrop` (the pattern for `install.sh`).
 - **GitHub.** Repos here belong to the Frestina account; `gh` needs the token
