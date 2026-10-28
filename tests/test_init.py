@@ -2,7 +2,8 @@
 
 Each command test runs fleetdoctor init from a fixture home on anvil, the
 main machine, with no config, answering its questions through stdin. The
-other machines are fixture homes reached through the fake ssh.
+machines are anvil's hosts file's: anvil itself, and bench and crate,
+fixture homes reached through the fake ssh.
 
 In the fleet below, every machine has the same ~/dotfiles and stows bash
 and fleetdrop; only bench stows starship. anvil and bench have a fleetdrop
@@ -22,40 +23,11 @@ from pathlib import Path
 from unittest import mock
 
 from fleetdoctor import cli, config, first_run
+from fleetdoctor.config import Machine
 from tests.fleet import BIN, FleetTest
 from tests.test_stow import DOTFILES
 from tests.test_timers import FakeSystemd
 from tests.test_viewer import ViewerTest
-
-SSH_CONFIG = """\
-# Fixture ssh config: only concrete Host entries are machines.
-Host *
-    ServerAliveInterval 30
-
-Host bench crate
-    User someone
-
-Host github.com
-    HostName github.com
-
-Host *.example !dock
-
-Match host crate exec "true"
-    ForwardX11 no
-
-Host=dock
-"""
-
-FLEETWATCH = """\
-# label  target  [hostname]
-anvil    local
-bench    bench
-edge     someone@edge
-"""
-
-# Picked from: 1) bench 2) crate 3) github.com 4) dock 5) edge
-PICK = "1 2"
-
 
 def snapshot(root: Path) -> dict[str, tuple]:
     """Every path under root, with what it is and holds."""
@@ -81,9 +53,8 @@ class InitTest(FleetTest):
         # may be: commands are looked for on the PATH too.
         self.enterContext(mock.patch.dict(os.environ, {
             "PATH": os.pathsep.join([str(BIN), "/usr/local/bin", "/usr/bin", "/bin"])}))
-        self.config = self.fleet.path("anvil", ".config/fleetdoctor/config.toml")
-        self.fleet.write("anvil", ".ssh/config", SSH_CONFIG)
-        self.fleet.write("anvil", ".config/fleetwatch/hosts", FLEETWATCH)
+        self.config = self.fleet.path("anvil", ".config/fleet/doctor/config.toml")
+        self.hosts = self.fleet.path("anvil", ".config/fleet/hosts")
         for name in self.names:
             for package, files in DOTFILES.items():
                 for rel, text in files.items():
@@ -118,9 +89,9 @@ class InitTest(FleetTest):
         return code, out.getvalue(), err.getvalue()
 
     def answers(self, starship="o", fleetdrop="", write="y", timers="n"):
-        """The main machine, the name, the machines, the dotfiles, the check,
-        the two questions, writing and the timers."""
-        return ("m", "", PICK, "", "y", starship, fleetdrop, write, timers)
+        """The main machine, the dotfiles, the check, the two questions,
+        writing and the timers."""
+        return ("m", "", "y", starship, fleetdrop, write, timers)
 
 
 class ScriptedTest(InitTest):
@@ -131,9 +102,12 @@ class ScriptedTest(InitTest):
         self.assertEqual(code, 0, err)
         self.assertEqual(err, "")
 
+        self.assertIn(f"The machines are those in {self.hosts}, which every Fleet tool "
+                      "shares: anvil (this machine), bench, crate.", out)
         cfg = config.load(self.config)
         self.assertEqual([(m.name, m.local) for m in cfg.machines],
                          [("anvil", True), ("bench", False), ("crate", False)])
+        self.assertNotIn("[machines]", self.config.read_text())
         self.assertEqual(cfg.stow.dir, "~/dotfiles")
         self.assertEqual(cfg.stow.packages, "all")
         self.assertEqual(cfg.stow.only, {"starship": ("bench",)})
@@ -149,8 +123,8 @@ class ScriptedTest(InitTest):
         # Only the config was written, on anvil, and nothing on any machine.
         after = snapshot(homes)
         made = {k for k in after if k not in before or after[k] != before[k]}
-        self.assertEqual(made, {"anvil/.config/fleetdoctor",
-                                "anvil/.config/fleetdoctor/config.toml"})
+        self.assertEqual(made, {"anvil/.config/fleet/doctor",
+                                "anvil/.config/fleet/doctor/config.toml"})
         self.assertEqual(set(before) - set(after), set())
 
         # One call to each other machine: the read-only check.
@@ -216,7 +190,7 @@ class ScriptedTest(InitTest):
         self.assertIn(self.config.read_text(), shown)
 
     def test_no_check_without_permission(self):
-        code, out, err = self.init("", "", PICK, "", "n", "y", "n")
+        code, out, err = self.init("", "", "n", "y", "n")
         self.assertEqual(code, 0, err)
         self.assertEqual(self.fleet.calls(), [])
         self.assertNotIn("Shared or only?", out)
@@ -225,7 +199,7 @@ class ScriptedTest(InitTest):
     def test_an_unreachable_machine_is_not_known_and_not_clean(self):
         self.fleet.unreachable("crate")
         # crate cannot say whether it has fleetdrop, so it is not asked about.
-        code, out, err = self.init("", "", PICK, "", "y", "o", "y", "n")
+        code, out, err = self.init("", "", "y", "o", "y", "n")
         self.assertEqual(code, 0, err)
         self.assertIn("crate: unreachable: ", out)
         self.assertIn("starship is stowed on bench, not on anvil; not known on crate.", out)
@@ -243,6 +217,50 @@ class ScriptedTest(InitTest):
         self.assertIn("Turn lingering on now", out)
         self.assertEqual(systemd.linger(), "yes")
         self.assertLess(out.index("Written to"), out.index("Install the timers"))
+
+
+class HostsFileTest(InitTest):
+    def test_skip_in_the_config_leaves_a_machine_out(self):
+        self.fleet.hosts("anvil local\nbench bench\ncrate crate\n")
+        code, out, err = self.init(*self.answers())
+        self.assertEqual(code, 0, err)
+        self.assertIn("skip = [...] in the config leaves some out.", out)
+        self.assertIn("skip = [\"<label>\"] leaves some out", self.config.read_text())
+
+    def test_without_one_this_machine_alone_and_it_is_written_with_the_config(self):
+        self.hosts.unlink()
+        with mock.patch("socket.gethostname", return_value="anvil.example.org"):
+            code, out, err = self.init("m", "", "y", "n")
+            self.assertEqual(code, 0, err)
+            self.assertIn(f"There is no list of machines yet, {self.hosts}", out)
+            self.assertIn(f"and the list of machines to {self.hosts}?", out)
+            self.assertEqual(self.hosts.read_text(), config.HOSTS_TEMPLATE.format(
+                short="anvil", name="anvil.example.org"))
+            self.assertEqual(config.load(self.config).machines, (Machine("anvil", local=True),))
+        self.assertEqual(self.fleet.calls(), [])  # one machine: nothing to compare
+
+    def test_without_one_declining_writes_neither(self):
+        self.hosts.unlink()
+        before = snapshot(self.fleet.root / "homes")
+        with mock.patch("socket.gethostname", return_value="anvil"):
+            code, out, err = self.init("m", "", "n")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Nothing written.", out)
+        self.assertEqual(snapshot(self.fleet.root / "homes"), before)
+
+    def test_when_none_of_them_is_this_machine_it_says_so(self):
+        self.fleet.hosts("bench bench\ncrate crate\n")
+        code, out, err = self.init("m", "", "n", "y", "n")
+        self.assertEqual(code, 0, err)
+        self.assertIn("None of them is this machine", out)
+        self.assertEqual(config.load(self.config).machine_names, ("bench", "crate"))
+
+    def test_one_that_does_not_read_stops_it(self):
+        self.fleet.hosts("anvil local\nbench\n")
+        code, out, err = self.init("m")
+        self.assertEqual(code, 2)
+        self.assertIn("line 2: 'bench' has no ssh target; nothing written", err)
+        self.assertFalse(self.config.exists())
 
 
 class DeclineTest(InitTest):
@@ -266,7 +284,7 @@ class DeclineTest(InitTest):
 
 class ExistingConfigTest(InitTest):
     def test_an_existing_config_is_never_replaced(self):
-        self.fleet.write("anvil", ".config/fleetdoctor/config.toml", "# mine\n", mode=0o600)
+        self.fleet.write("anvil", ".config/fleet/doctor/config.toml", "# mine\n", mode=0o600)
         code, out, err = self.init(*self.answers())
         self.assertEqual(code, 2)
         self.assertIn("never replaces one", err)
@@ -274,44 +292,23 @@ class ExistingConfigTest(InitTest):
         self.assertEqual(self.fleet.calls(), [])
 
     def test_a_link_to_nothing_there_is_not_replaced_either(self):
-        self.fleet.link("anvil", ".config/fleetdoctor/config.toml", "elsewhere.toml")
+        self.fleet.link("anvil", ".config/fleet/doctor/config.toml", "elsewhere.toml")
         code, out, err = self.init(*self.answers())
         self.assertEqual(code, 2)
         self.assertIn("never replaces one", err)
-        self.assertFalse(self.fleet.path("anvil", ".config/fleetdoctor/elsewhere.toml").exists())
+        self.assertFalse(self.fleet.path("anvil", ".config/fleet/doctor/elsewhere.toml").exists())
 
     def test_a_config_made_while_init_asked_is_not_replaced(self):
         # Made after init looked, before it wrote: create refuses it.
-        self.fleet.write("anvil", ".config/fleetdoctor/config.toml", "# mine\n", mode=0o600)
+        self.fleet.write("anvil", ".config/fleet/doctor/config.toml", "# mine\n", mode=0o600)
         with self.assertRaisesRegex(config.ConfigError, "is there already"):
-            config.create("[machines]\nanvil = { local = true }\n", self.config)
+            config.create('mode = "manual"\n', self.config)
         self.assertEqual(self.config.read_text(), "# mine\n")
 
     def test_create_writes_only_a_config_that_loads(self):
         with self.assertRaises(config.ConfigError):
-            config.create("[machines]\n", self.config)
+            config.create("mode = 1\n", self.config)
         self.assertFalse(self.config.exists())
-
-
-class SshConfigTest(InitTest):
-    def hosts(self, text, **extra):
-        for rel, more in extra.items():
-            self.fleet.write("anvil", rel, more)
-        path = self.fleet.write("anvil", ".ssh/config", text)
-        return first_run.ssh_hosts(path, self.fleet.home("anvil"))
-
-    def test_wildcards_and_match_blocks_are_skipped(self):
-        self.assertEqual(self.hosts(SSH_CONFIG), ["bench", "crate", "github.com", "dock"])
-
-    def test_includes_are_followed_relative_to_dot_ssh(self):
-        got = self.hosts("Include config.d/*\nHost bench\n",
-                         **{".ssh/config.d/a": "Host crate\nMatch all\n",
-                            ".ssh/config.d/b": "Host = dock *.lan\n"})
-        self.assertEqual(got, ["crate", "dock", "bench"])
-
-    def test_no_ssh_config_proposes_no_machines(self):
-        self.assertEqual(first_run.ssh_hosts(self.fleet.path("anvil", "none"),
-                                             self.fleet.home("anvil")), [])
 
 
 class LookingAroundTest(InitTest):
@@ -355,7 +352,8 @@ class LookingAroundTest(InitTest):
         self.assertEqual(rules["fleetdrop"].command_here, "~/Projects/fleetdrop/fleetdrop")
 
     def test_a_proposal_with_awkward_names_still_loads(self):
-        p = first_run.Proposal("old.laptop", ["x-1"], "~/dotfiles", ["a b", "c.d"],
+        p = first_run.Proposal((Machine("old.laptop", local=True), Machine("x-1")),
+                               "~/dotfiles", ["a b", "c.d"],
                                only={"c.d": ["x-1"]},
                                tools=[first_run.ToolRule("t", command="t",
                                                          command_here="~/odd\nplace")])
@@ -371,7 +369,7 @@ class ViewerInitTest(ViewerTest):
 
     def setUp(self):
         super().setUp()
-        self.config = self.fleet.path("bench", ".config/fleetdoctor/config.toml")
+        self.config = self.fleet.path("bench", ".config/fleet/doctor/config.toml")
         self.config.unlink()
         self.systemd = FakeSystemd(self.fleet)
         self.enterContext(self.systemd.patch)
@@ -385,28 +383,49 @@ class ViewerInitTest(ViewerTest):
     def written(self):
         return tomllib.loads(self.config.read_text())
 
-    def test_naming_this_machine_writes_main_and_machine(self):
-        code, out, err = self.init("v", "anvil", "1", "y", "n")
+    def test_the_main_machine_is_picked_from_the_hosts_file(self):
+        self.fleet.hosts("anvil anvil\nbench local\ncrate crate\n", "bench")
+        code, out, err = self.init("v", "1", "y", "n")
         self.assertEqual(code, 0, out + err)
+        self.assertIn("  1) anvil\n  2) crate\n", out)  # not bench, this machine
         self.assertIn("anvil answers: fleetdoctor ", out)
-        self.assertIn("  1) bench\n  2) crate\n", out)  # not anvil, the main machine
-        self.assertEqual(self.written(), {"main": "anvil", "machine": "bench"})
+        self.assertIn("This machine is bench in the hosts file", out)
+        self.assertEqual(self.written(), {"main": "anvil"})
         self.assertEqual(stat.S_IMODE(self.config.stat().st_mode), 0o600)
-        cfg = config.load(self.config)
+        bench = {"XDG_CONFIG_HOME": str(self.fleet.path("bench", ".config"))}
+        with mock.patch.dict(os.environ, bench):
+            cfg = config.load(self.config)
         self.assertEqual((cfg.main, cfg.machine, cfg.ssh_options), ("anvil", "bench", ()))
-        # --version, then the machine list: two calls, both as any viewer's.
-        calls = self.fleet.calls("anvil")
-        self.assertEqual(len(calls), 2)
-        self.assertTrue(all(c[:2] == ["-T", "-o"] and "ForwardAgent=no" in c for c in calls))
+        # --version only, as any viewer's call.
+        [call] = self.fleet.calls("anvil")
+        self.assertTrue(call[:2] == ["-T", "-o"] and "ForwardAgent=no" in call)
 
-    def test_naming_none_writes_main_only(self):
-        code, out, err = self.init("v", "anvil", "", "y", "n")
+    def test_without_a_line_for_this_machine_main_only(self):
+        code, out, err = self.init("v", "1", "y", "n")
         self.assertEqual(code, 0, out + err)
+        self.assertNotIn("This machine is", out)
         self.assertEqual(self.written(), {"main": "anvil"})
 
+    def test_without_a_hosts_file_nothing_is_written(self):
+        self.fleet.path("bench", ".config/fleet/hosts").unlink()
+        code, out, err = self.init("v")
+        self.assertEqual(code, 2)
+        self.assertIn("no list of machines at", err)
+        self.assertIn("copy the main machine's hosts file here", err)
+        self.assertFalse(self.config.exists())
+        self.assertFalse(self.fleet.path("bench", ".config/fleet/hosts").exists())
+
+    def test_with_only_this_machine_listed_nothing_is_written(self):
+        self.fleet.hosts("bench local\n", "bench")
+        code, out, err = self.init("v")
+        self.assertEqual(code, 2)
+        self.assertIn("lists no machine but this one", err)
+        self.assertFalse(self.config.exists())
+
     def test_a_main_machine_that_does_not_answer_writes_nothing(self):
+        self.fleet.hosts("nowhere nowhere\nbench bench\n", "bench")
         before = snapshot(self.fleet.root / "homes")
-        code, out, err = self.init("v", "nowhere", "-o IdentityAgent=none", "")
+        code, out, err = self.init("v", "1", "-o IdentityAgent=none", "")
         self.assertEqual(code, 2)
         self.assertEqual(out.count("cannot reach nowhere: ssh: connect to host nowhere "
                                    "port 22: No route to host\n"), 2)
@@ -426,8 +445,8 @@ class ViewerInitTest(ViewerTest):
             'echo "someone@anvil: Permission denied (publickey)." >&2\nexit 255\n')
         (bin_ / "ssh").chmod(0o755)
         env = {"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"}
-        code, out, err = self.init("v", "anvil", "-A", "-o ConnectTimeout=9",
-                                   "-o IdentityAgent=none", "", "y", "n", env=env)
+        code, out, err = self.init("v", "1", "-A", "-o ConnectTimeout=9",
+                                   "-o IdentityAgent=none", "y", "n", env=env)
         self.assertEqual(code, 0, out + err)
         self.assertIn("cannot reach anvil: someone@anvil: Permission denied (publickey).",
                       out)
@@ -438,7 +457,7 @@ class ViewerInitTest(ViewerTest):
 
     def test_a_main_machine_without_fleet_doctor_writes_nothing(self):
         self.fleet.path("anvil", ".local/bin/fleetdoctor").unlink()
-        code, out, err = self.init("v", "anvil", "1", "y", "n")
+        code, out, err = self.init("v", "1", "y", "n")
         self.assertEqual(code, 2)
         self.assertIn("Fleet doctor is not installed on anvil: nothing answered as "
                       "fleetdoctor at ~/.local/bin/fleetdoctor (", err)
@@ -446,22 +465,15 @@ class ViewerInitTest(ViewerTest):
         self.assertFalse(self.config.exists())
         self.assertEqual(len(self.fleet.calls("anvil")), 1)
 
-    def test_a_main_machine_without_its_config_gives_no_list(self):
-        self.fleet.path("anvil", ".config/fleetdoctor/config.toml").unlink()
-        code, out, err = self.init("v", "anvil", "y", "n")
-        self.assertEqual(code, 0, out + err)
-        self.assertIn("anvil gave no machine list (fleetdoctor: no config at ", out)
-        self.assertEqual(self.written(), {"main": "anvil"})
-
     def test_declining_writes_nothing(self):
-        for answers in (("v", "anvil", "1", "n"), ("v", "anvil", "1"), ("v",)):
+        for answers in (("v", "1", "n"), ("v", "1"), ("v",)):
             with self.subTest(answers=answers):
                 code, out, err = self.init(*answers)
                 self.assertFalse(self.config.exists())
                 self.assertEqual(self.systemd.calls("systemctl"), [])
 
     def test_the_notification_timer_defaults_to_yes_without_fleetwatch(self):
-        code, out, err = self.init("v", "anvil", "", "y", "")
+        code, out, err = self.init("v", "1", "y", "")
         self.assertEqual(code, 0, out + err)
         self.assertIn("every 10 minutes? [Y/n]", out)
         self.assertIn("installed fleetdoctor-notify.timer", out)
@@ -470,7 +482,7 @@ class ViewerInitTest(ViewerTest):
 
     def test_with_fleetwatch_it_defaults_to_no(self):
         self.fleet.mkdir("bench", ".config/omarchy/plugins/io.github.frestina.fleetwatch")
-        code, out, err = self.init("v", "anvil", "", "y", "")
+        code, out, err = self.init("v", "1", "y", "")
         self.assertEqual(code, 0, out + err)
         self.assertIn("shows it in its badge already. [y/N]", out)
         self.assertIn("Not installed; fleetdoctor timers install --notify installs it "

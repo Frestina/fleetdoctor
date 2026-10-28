@@ -46,7 +46,7 @@ def run(
     else:
         unknown = [n for n in only if n not in names]
         if unknown:
-            raise ValueError(f"not in [machines]: {', '.join(unknown)}")
+            raise ValueError(f"not a machine Fleet doctor checks: {', '.join(unknown)}")
         targets = [m for m in machines if m.name in only]
     state_dir = results.state_dir() if state_dir is None else state_dir
     started = _now()

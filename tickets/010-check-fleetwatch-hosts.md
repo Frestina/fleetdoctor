@@ -7,6 +7,10 @@ depends_on: ["005"]
 
 # 010 Machine list against Fleetwatch hosts check
 
+Removed later, outside the tickets (Fleet plan task 9): the machines are now
+`~/.config/fleet/hosts`, the list every Fleet tool shares, so there is no
+second list to compare. See [The machine list](../SPEC.md#the-machine-list).
+
 ## Goal
 
 Notice when Fleet doctor's machine list and a Fleetwatch hosts file disagree,

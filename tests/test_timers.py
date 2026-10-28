@@ -128,7 +128,7 @@ class UnitsTest(CommandTest):
                 self.assertTrue(all(os.path.isabs(a) for a in argv[:2]))
                 env = dict(shlex.split(v)[0].split("=", 1) for v in values(lines, "Environment"))
                 self.assertEqual(env, {"XDG_CONFIG_HOME": str(self.config_dir),
-                                       "XDG_STATE_HOME": str(self.state.parent)})
+                                       "XDG_STATE_HOME": str(self.state.parent.parent)})
                 self.assertEqual(values(lines, "Type"), ["oneshot"])
                 self.assertEqual(values(lines, "SuccessExitStatus"), ["1"])
                 # Nothing a shell, systemd's specifiers or variables would change.

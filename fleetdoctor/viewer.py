@@ -72,7 +72,7 @@ def command(cfg: Config, argv: Sequence[str], tty: bool = False) -> list[str]:
     if tty:
         ssh[ssh.index("-T")] = "-t"
     script = f"exec nice -n 10 {where} {shlex.join(argv)}"
-    return [*ssh, *cfg.ssh_options, "--", cfg.main, key.packed(script)]
+    return [*ssh, *cfg.ssh_options, "--", cfg.target(cfg.main), key.packed(script)]
 
 
 def pass_through(cfg: Config, argv: Sequence[str], *, asks: bool = False,
@@ -254,10 +254,15 @@ def _run(cfg: Config, handed: bytes) -> tuple[str, list[list[int | str] | str]]:
     ran: list[list[int | str] | str] = []
     with tempfile.TemporaryDirectory(prefix="fleetdoctor-") as tmp:
         for i, x in enumerate(fixes):
-            alias = cfg.main if x["main"] else x["machine"]
+            name = cfg.main if x["main"] else x["machine"]
             # Never the main machine's fixes, whatever machine says.
-            here = not x["main"] and alias == cfg.machine
-            where = "here" if here else f"on {alias} through your own ssh"
+            here = not x["main"] and name == cfg.machine
+            target = cfg.target(name)
+            if not here and target is None:
+                ran.append(f"{name} is not in this machine's hosts file, so it has no "
+                           "ssh target here")
+                continue
+            where = "here" if here else f"on {name} through your own ssh"
             print(f"{plain(x['finding'])}: {plain(x['kind'])} runs {where}, so your key "
                   "can be asked for", flush=True)
             if x["then"] is not None:
@@ -265,8 +270,9 @@ def _run(cfg: Config, handed: bytes) -> tuple[str, list[list[int | str] | str]]:
                       "own ssh, which can ask for it too", flush=True)
             try:
                 argv = (["bash", "-c", x["script"]] if here
-                        else key.over_ssh(alias, x["script"]))
-                then = None if x["then"] is None else key.over_ssh(cfg.main, x["then"])
+                        else key.over_ssh(target, x["script"]))
+                then = (None if x["then"] is None
+                        else key.over_ssh(cfg.target(cfg.main), x["then"]))
             except ValueError as e:
                 ran.append(f"it does not fit in one command: {e}")
                 continue

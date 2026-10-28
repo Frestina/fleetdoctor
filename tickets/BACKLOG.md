@@ -59,7 +59,7 @@ Paths already ruled out are not here; they are under
   moment earlier while another thread forks. Look at the machines' unknown
   reasons when it fails next.
 - **Backups before destructive fixes.** Copy a file to
-  `~/.local/state/fleetdoctor/backup/` on its machine before deleting or
+  `~/.local/state/fleet/doctor/backup/` on its machine before deleting or
   overwriting it. Not in the spec. Since 014, `stow.replace` already moves
   what it deletes aside before stow links, so keeping it would be a rename
   in place of the `rm -rf`; `file.copy` over a file would need a copy.

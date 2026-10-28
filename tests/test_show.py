@@ -31,9 +31,6 @@ TIME = re.compile(r'"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"')
 CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
 
 CONFIG = """\
-[machines]
-{machines}
-
 [[approve]]
 fix = "file.copy"
 machines = ["bench"]
@@ -61,10 +58,10 @@ class CommandTest(FleetTest):
     def setUp(self):
         super().setUp()
         self.config_dir = self.fleet.root / "config"
-        self.state = self.fleet.root / "state" / "fleetdoctor"
+        self.state = self.fleet.root / "state" / "fleet" / "doctor"
         self.enterContext(mock.patch.dict(os.environ, {
             "XDG_CONFIG_HOME": str(self.config_dir),
-            "XDG_STATE_HOME": str(self.state.parent),
+            "XDG_STATE_HOME": str(self.state.parent.parent),
         }))
         self.write_config()
         for name in self.names:
@@ -74,12 +71,14 @@ class CommandTest(FleetTest):
                                      lambda cfg: self.checks))
 
     def write_config(self, names=None, text=None):
+        """The config, and a hosts file listing names (every machine by default)."""
         names = self.names if names is None else names
-        lines = "\n".join(f"{n} = {{ local = true }}" if n == "anvil" else f"{n} = {{}}"
-                          for n in names)
-        path = self.config_dir / "fleetdoctor" / "config.toml"
+        hosts = self.config_dir / "fleet" / "hosts"
+        hosts.parent.mkdir(parents=True, exist_ok=True)
+        hosts.write_text("".join(f"{n} {'local' if n == 'anvil' else n}\n" for n in names))
+        path = self.config_dir / "fleet" / "doctor" / "config.toml"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(CONFIG.format(machines=lines) if text is None else text)
+        path.write_text(CONFIG if text is None else text)
         path.chmod(0o600)
         return path
 
@@ -234,7 +233,7 @@ class ExitCodeTest(CommandTest):
     def test_errors(self):
         code, out, err = self.main("check", "bench", "nowhere")
         self.assertEqual((code, out), (2, ""))
-        self.assertIn("not in [machines]: nowhere", err)
+        self.assertIn("not a machine Fleet doctor checks: nowhere", err)
         self.assertEqual(self.fleet.calls(), [])
         self.assertFalse((self.state / results.FILE).exists())
 
@@ -244,10 +243,10 @@ class ExitCodeTest(CommandTest):
         self.assertEqual((code, out), (2, ""))
         self.assertIn("run fleetdoctor check to write it again", err)
 
-        self.write_config(text="[machines]\nanvil = 3\n")
+        self.write_config(text="[machines]\nanvil = {}\n")
         code, out, err = self.main("--json")
         self.assertEqual((code, out), (2, ""))
-        self.assertIn("machines.anvil: must be a table", err)
+        self.assertIn("machines: is gone", err)
 
         # A viewer whose main machine has no fleetdoctor (ticket 018).
         self.write_config(text='main = "anvil"\n')
@@ -255,7 +254,7 @@ class ExitCodeTest(CommandTest):
         self.assertEqual((code, out), (2, ""))
         self.assertIn("fleetdoctor did not run on anvil", err)
 
-        (self.config_dir / "fleetdoctor" / "config.toml").unlink()
+        (self.config_dir / "fleet" / "doctor" / "config.toml").unlink()
         code, out, err = self.main()
         self.assertEqual((code, out), (2, ""))
         self.assertIn("run fleetdoctor init", err)
@@ -389,7 +388,7 @@ class EditTest(CommandTest):
         return mock.patch.dict(os.environ, {"EDITOR": f"{path} --wait"})
 
     def test_opens_the_config(self):
-        config = self.config_dir / "fleetdoctor" / "config.toml"
+        config = self.config_dir / "fleet" / "doctor" / "config.toml"
         with self.editor('[ "$1" = --wait ] && echo "# $2" >>"$2"\n'):
             self.assertEqual(self.main("edit"), (0, "", ""))
         self.assertTrue(config.read_text().endswith(f"# {config}\n"))
@@ -407,14 +406,14 @@ class EditTest(CommandTest):
         self.assertIn("exited with 4", err)
 
     def test_works_on_a_broken_or_missing_config(self):
-        config = self.write_config(text="[machines\n")
-        with self.editor(f"printf '[machines]\\nanvil = {{}}\\n' >\"$2\"\n"):
+        config = self.write_config(text="[stow\n")
+        with self.editor(f"printf 'mode = \"manual\"\\n' >\"$2\"\n"):
             self.assertEqual(self.main("edit")[0], 0)
         config.unlink()
         config.parent.rmdir()
-        with self.editor(f"printf '[machines]\\nanvil = {{}}\\n' >\"$2\"\n"):
+        with self.editor(f"printf 'mode = \"manual\"\\n' >\"$2\"\n"):
             self.assertEqual(self.main("edit")[0], 0)
-        self.assertEqual(config.read_text(), "[machines]\nanvil = {}\n")
+        self.assertEqual(config.read_text(), 'mode = "manual"\n')
 
 
 class CommandLineTest(CommandTest):

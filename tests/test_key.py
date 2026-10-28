@@ -33,11 +33,6 @@ from tests.test_repo import GIT_ENV, git
 from tests.test_show import CommandTest
 
 CONFIG = """\
-[machines]
-anvil = { local = true }
-bench = {}
-crate = {}
-
 [[repo]]
 path = "~/dotfiles"
 """
@@ -186,8 +181,7 @@ class BehindTest(KeyTest):
                                                  "fixed"])
 
     def test_it_adds_no_ssh_options_of_its_own(self):
-        self.use(CONFIG.replace("[machines]", 'ssh_options = "-o IdentityAgent=none"\n\n'
-                                "[machines]"))
+        self.use('ssh_options = "-o IdentityAgent=none"\n\n' + CONFIG)
         self.main("check")
         self.fix(PULL, stdin=Terminal("y\n"))
         [pull], own = self.calls("crate")

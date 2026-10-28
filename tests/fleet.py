@@ -11,7 +11,10 @@ for notifications, so none appears on the desktop. The local machine runs
 with HOME set to its own fixture home in the same way, and no machine sees
 the XDG_*_HOME variables of the person running the tests, which point into
 their real home. A machine whose home is moved aside with unreachable()
-answers like a machine that is off, until back() puts it back.
+answers like a machine that is off, until back() puts it back. The local
+machine's ~/.config/fleet/hosts lists every machine, itself with target
+local and the others by name; hosts() replaces it, or writes one for
+another machine that runs Fleet doctor, such as a viewer.
 
 A test that needs a fake of its own puts its directory in front of the
 PATH, and never drops tests/bin from it. Should one do so anyway, the guard
@@ -42,10 +45,13 @@ GUARD = Path(__file__).resolve().parent / "guard"
 class FakeFleet:
     def __init__(self, names=("anvil", "bench", "crate"), local="anvil"):
         self.root = Path(tempfile.mkdtemp(prefix="fleetdoctor-test-"))
+        self.local = local
         (self.root / "calls").mkdir()
         self.machines = tuple(Machine(n, local=n == local) for n in names)
         for name in names:
             self.home(name).mkdir(parents=True)
+        if local is not None:
+            self.hosts("".join(f"{n} {'local' if n == local else n}\n" for n in names))
         env = {
             "PATH": f"{BIN}{os.pathsep}{os.environ.get('PATH', '')}",
             "FD_FAKE_FLEET": str(self.root),
@@ -66,6 +72,15 @@ class FakeFleet:
     def __exit__(self, *exc):
         self._env.stop()
         shutil.rmtree(self.root)
+
+    def hosts(self, text: str, name: str | None = None) -> Path:
+        """Replace a machine's hosts file, the local machine's by default."""
+        return self.write(name or self.local, ".config/fleet/hosts", text)
+
+    def copy_hosts(self, name: str) -> Path:
+        """A hosts file on another machine that runs Fleet doctor, such as a
+        viewer, listing every machine and none of them as that one."""
+        return self.hosts("".join(f"{m.name} {m.name}\n" for m in self.machines), name)
 
     def machine(self, name: str) -> Machine:
         return next(m for m in self.machines if m.name == name)

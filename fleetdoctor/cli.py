@@ -216,7 +216,7 @@ def _show(args) -> int:
     if args.command == "check":
         unknown = [n for n in args.machines if n not in cfg.machine_names]
         if unknown:
-            raise _Error(f"not in [machines]: {', '.join(unknown)}")
+            raise _Error(f"not a machine Fleet doctor checks: {', '.join(unknown)}")
         if args.scheduled and args.machines:
             raise _Error("check --scheduled checks every machine; it takes no "
                          "machine names")

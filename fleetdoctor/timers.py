@@ -87,7 +87,7 @@ FILES = files(TIMERS)
 
 def unit_dir() -> Path:
     """$XDG_CONFIG_HOME/systemd/user, else ~/.config/systemd/user."""
-    return config.config_path().parent.parent / "systemd" / "user"
+    return config.config_home() / "systemd" / "user"
 
 
 def command() -> list[str]:
@@ -98,8 +98,8 @@ def command() -> list[str]:
 def environment() -> dict[str, str]:
     """The config and state homes this command uses, for the services."""
     return {
-        "XDG_CONFIG_HOME": str(config.config_path().parent.parent),
-        "XDG_STATE_HOME": str(results.state_dir().parent),
+        "XDG_CONFIG_HOME": str(config.config_home()),
+        "XDG_STATE_HOME": str(results.state_home()),
     }
 
 

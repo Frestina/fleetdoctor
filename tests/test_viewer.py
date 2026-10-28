@@ -33,11 +33,6 @@ from tests.test_show import COMMAND
 
 ID = "user.marker:crate:marker"
 MAIN = """\
-[machines]
-anvil = {{ local = true }}
-bench = {{}}
-crate = {{}}
-
 [[check]]
 name = "marker"
 run = '''
@@ -59,12 +54,16 @@ class ViewerTest(FleetTest):
 
     def main_config(self, fix_="touch ~/marker", fix_class="normal",
                     summary="no marker here"):
-        path = self.fleet.write("anvil", ".config/fleetdoctor/config.toml",
+        path = self.fleet.write("anvil", ".config/fleet/doctor/config.toml",
                                 MAIN.format(fix=fix_, fix_class=fix_class, summary=summary))
         path.chmod(0o600)
 
-    def viewer_config(self, extra=""):
-        path = self.fleet.write("bench", ".config/fleetdoctor/config.toml",
+    def viewer_config(self, extra="", local=None):
+        """bench's config and hosts file, which lists every machine and says
+        local is this one (none by default: bench's line has no hostname)."""
+        self.fleet.hosts("".join(f"{n} {'local' if n == local else n}\n" for n in self.names),
+                         "bench")
+        path = self.fleet.write("bench", ".config/fleet/doctor/config.toml",
                                 'main = "anvil"\n' + extra)
         path.chmod(0o600)
         return path
@@ -85,7 +84,7 @@ class ViewerTest(FleetTest):
         return done.returncode, done.stdout, done.stderr
 
     def state(self):
-        return self.fleet.home("anvil") / ".local" / "state" / "fleetdoctor"
+        return self.fleet.home("anvil") / ".local" / "state" / "fleet" / "doctor"
 
     def stored(self):
         return results.load(self.state() / results.FILE)
@@ -194,7 +193,7 @@ class PassThroughTest(ViewerTest):
 
     def test_a_viewer_does_not_pass_it_on_again(self):
         # The main machine's config is a viewer's too: an error, not a loop.
-        self.fleet.write("anvil", ".config/fleetdoctor/config.toml", 'main = "bench"\n')
+        self.fleet.write("anvil", ".config/fleet/doctor/config.toml", 'main = "bench"\n')
         code, out, err = self.view()
         self.assertEqual((code, out), (2, ""))
         self.assertIn("is a viewer's config too (main = bench)", err)
@@ -252,7 +251,7 @@ class FixFromViewerTest(ViewerTest):
 
     def test_approved_fixes_after_a_check_log_the_viewer(self):
         text = MAIN.format(fix="touch ~/marker", fix_class="normal", summary="no marker")
-        path = self.fleet.write("anvil", ".config/fleetdoctor/config.toml",
+        path = self.fleet.write("anvil", ".config/fleet/doctor/config.toml",
                                 'mode = "auto"\n' + text
                                 + '\n[[approve]]\nfix = "user.marker"\nmachines = ["crate"]\n')
         path.chmod(0o600)
@@ -348,7 +347,7 @@ class NeedsKeyFromViewerTest(ViewerTest):
     def test_on_the_main_machine_itself(self):
         # The viewer reaches the main machine by its main alias.
         text = MAIN.format(fix="touch ~/marker", fix_class="needs_key", summary="none")
-        path = self.fleet.write("anvil", ".config/fleetdoctor/config.toml",
+        path = self.fleet.write("anvil", ".config/fleet/doctor/config.toml",
                                 text.replace('machines = ["crate"]', 'machines = ["anvil"]'))
         path.chmod(0o600)
         self.view("check")
@@ -360,14 +359,14 @@ class NeedsKeyFromViewerTest(ViewerTest):
         [ran], _ = self.keyed("anvil")
         self.assertEqual(ran[:3], ["-t", "--", "anvil"])
 
-    def mine(self, viewer_config):
+    def mine(self, local):
         """A needs-key fix for bench, the viewer, fixed from there: the calls
         to bench in front of the user, and the others since the check."""
         text = MAIN.format(fix="touch ~/marker", fix_class="needs_key", summary="none")
-        path = self.fleet.write("anvil", ".config/fleetdoctor/config.toml",
+        path = self.fleet.write("anvil", ".config/fleet/doctor/config.toml",
                                 text.replace('machines = ["crate"]', 'machines = ["bench"]'))
         path.chmod(0o600)
-        self.viewer_config(viewer_config)
+        self.viewer_config(local=local)
         self.view("check")
         _, before = self.keyed("bench")
         mine = ID.replace("crate", "bench")
@@ -381,7 +380,7 @@ class NeedsKeyFromViewerTest(ViewerTest):
         return out, ran, after[len(before):]
 
     def test_on_the_viewers_own_machine_without_ssh(self):
-        out, ran, since = self.mine('machine = "bench"\n')
+        out, ran, since = self.mine("bench")
         mine = ID.replace("crate", "bench")
         self.assertIn(f"{mine}: user.marker runs here, so your key can be asked for\n", out)
         # No ssh to bench for the fix; the main machine's re-check, in its own call.
@@ -392,15 +391,32 @@ class NeedsKeyFromViewerTest(ViewerTest):
         self.assertEqual(line[1:], ["bench", "user.marker", "marker",
                                     socket.gethostname(), "fixed"])
 
-    def test_without_machine_the_viewers_own_goes_through_ssh(self):
-        out, ran, _ = self.mine("")
+    def test_without_a_line_for_this_machine_its_own_goes_through_ssh(self):
+        out, ran, _ = self.mine(None)
         self.assertIn("runs on bench through your own ssh", out)
         [ran] = ran
         self.assertEqual(ran[:3], ["-t", "--", "bench"])
 
-    def test_machine_never_takes_the_main_machines_fixes(self):
-        self.viewer_config('machine = "anvil"\n')
+    def test_this_machine_never_takes_the_main_machines_fixes(self):
+        self.viewer_config(local="anvil")
         self.test_on_the_main_machine_itself()
+
+    def test_a_machine_not_in_the_viewers_hosts_file_runs_nothing(self):
+        self.fleet.hosts("anvil anvil\nbench bench\n", "bench")
+        code, out, err = self.view("fix", ID, input="y\n", env=self.window())
+        self.assertNotEqual(code, 0)
+        self.assertIn("crate is not in this machine's hosts file", out + err)
+        self.assertFalse(self.fleet.path("crate", "marker").exists())
+        self.assertEqual(self.keyed("crate")[0], [])
+
+    def test_the_main_machine_is_reached_by_its_target(self):
+        self.fleet.hosts("main anvil\nbench bench\ncrate crate\n", "bench")
+        path = self.fleet.write("bench", ".config/fleet/doctor/config.toml", 'main = "main"\n')
+        path.chmod(0o600)
+        before = len(self.fleet.calls("anvil"))
+        code, out, err = self.view("--json")
+        self.assertIn(code, (0, 1), err)
+        self.assertEqual(len(self.fleet.calls("anvil")), before + 1)
 
 
 class PushFromViewerTest(KeyTest):
@@ -433,8 +449,9 @@ class PushFromViewerTest(KeyTest):
             f'exec {shlex.quote(str(COMMAND))} "$@"\n')
         wrapper.chmod(0o755)
         self.viewer_home = self.fleet.root / "viewer-config"
-        path = self.viewer_home / "fleetdoctor" / "config.toml"
+        path = self.viewer_home / "fleet" / "doctor" / "config.toml"
         path.parent.mkdir(parents=True)
+        (self.viewer_home / "fleet" / "hosts").write_text("anvil anvil\nbench bench\n")
         path.write_text(f'main = "anvil"\nmain_command = "{wrapper}"\n')
         path.chmod(0o600)
 

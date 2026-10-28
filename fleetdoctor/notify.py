@@ -56,7 +56,7 @@ _FIELDS = {
 
 def fleetwatch_here() -> bool:
     """Whether Fleetwatch is installed on this machine."""
-    return config.config_path().parent.parent.joinpath(*FLEETWATCH).is_dir()
+    return config.config_home().joinpath(*FLEETWATCH).is_dir()
 
 
 def how(notify: str) -> str:

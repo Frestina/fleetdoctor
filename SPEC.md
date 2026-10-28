@@ -105,19 +105,19 @@ them.
   by the main machine.
 - **The same command runs everywhere.** `fleetdoctor` on the main machine has
   the full config. On a viewer its config names the main machine
-  (`main = "<ssh alias>"`) and holds little else, and every command is passed
+  (`main = "<label>"`) and holds little else, and every command is passed
   through to the main machine over one ssh call.
 - **Far side reports facts, main machine judges.** The bash that runs on a
   checked machine collects facts and prints them. All comparison and judgement
   happens on the main machine in Python. Fields that identify a machine always
-  come from the main machine's config, never from the far side's output.
+  come from the main machine's hosts file, never from the far side's output.
 
 ### The ssh call
 
 All of one machine's checks travel in one call and run there:
 
 ```
-ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o ForwardAgent=no [ssh_options] -- <alias> nice -n 10 bash -s
+ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o ForwardAgent=no [ssh_options] -- <target> nice -n 10 bash -s
 ```
 
 - One call per machine per run keeps under Omarchy's `ufw limit 22/tcp` (6 new
@@ -188,31 +188,35 @@ it closely.
 
 On the main machine:
 
-- `~/.config/fleetdoctor/config.toml`: the config, including user checks,
+- `~/.config/fleet/hosts`: the machines, the list every
+  [Fleet](https://github.com/Frestina/fleet) tool shares (see The machine
+  list).
+- `~/.config/fleet/doctor/config.toml`: the config, including user checks,
   approvals and "leave it" rules.
-- `~/.local/state/fleetdoctor/results.json`: the last result per machine,
+- `~/.local/state/fleet/doctor/results.json`: the last result per machine,
   with the facts from its last call that reached it. It is replaced whole (a
   temp file, then a rename), so a run that dies mid-write leaves the previous
   results readable.
-- `~/.local/state/fleetdoctor/shown.json`: which findings, unknowns and
+- `~/.local/state/fleet/doctor/shown.json`: which findings, unknowns and
   stale notices have been shown to the user, so a notification seen on xps
   does not pop up again on desktop (see Notifications). It is replaced whole
   under its own lock.
-- `~/.local/state/fleetdoctor/log`: one line per fix attempted: when, which
+- `~/.local/state/fleet/doctor/log`: one line per fix attempted: when, which
   machine, which fix kind, which subject, from which machine the user asked
   (a viewer's host name, or the main machine's name), and the outcome
   (`fixed`, or `failed: <reason>`), separated by tabs. Text from a checked
   machine has its control characters written `\xNN`, so each attempt stays on
   its line.
-- `~/.local/state/fleetdoctor/handed/`: needs-key fixes handed back to a
+- `~/.local/state/fleet/doctor/handed/`: needs-key fixes handed back to a
   viewer (see Classes), each kept until the viewer says how it went, and
   removed after a day if it never does.
 
-On a viewer: `~/.config/fleetdoctor/config.toml` holding `main = "<alias>"`,
-and optionally `main_command` (see Command), `ssh_options` (see The ssh
-call) and `machine`, the name in the main machine's list of the viewer
-itself, when it is a checked machine too (see Classes). With the
-notification timer, `~/.local/state/fleetdoctor/no-news-said` notes that
+On a viewer: `~/.config/fleet/hosts`, the same list, where the main
+machine and any machine a needs-key fix runs on are looked up (see
+Classes), and `~/.config/fleet/doctor/config.toml` holding
+`main = "<label>"`, the main machine's label there, and optionally
+`main_command` (see Command) and `ssh_options` (see The ssh call). With the
+notification timer, `~/.local/state/fleet/doctor/no-news-said` notes that
 the viewer has already said it cannot reach the main machine, or gets no
 news from it (see Notifications). Nothing else that matters lives there.
 `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` are honoured.
@@ -283,7 +287,6 @@ complete and its judge found nothing.
 | | | Content differs from the reference | `file.copy` over an existing file (destructive) |
 | | | Plain file on one machine, link on another | report, or `stow.replace` when the stow check owns it |
 | Tool and plugin locations | For each listed tool or plugin: where its command on the `PATH` resolves to (following links such as `~/.local/bin/fleetwatch`), where its plugin directory resolves to, its version, and any running process whose executable or command line matches it, with that process's path. | Command, directory or process resolves somewhere other than the configured location, or somewhere different from the other machines; version differs across machines | none: updating is installing, restarting disturbs what is running (rule 3) |
-| Machine list vs Fleetwatch hosts | Fleetwatch's `~/.config/fleetwatch/hosts`, where it exists. | A machine in one list and not the other | none: the user edits the list |
 
 Notes on the table:
 
@@ -412,22 +415,11 @@ Notes on the table:
   `version:<name>` and `process:<name>` (`tool:desktop:path:fleetwatch`),
   none with a fix. `command` and `process` are file names, and
   `version_file` is a path inside `path`.
-- **Fleetwatch hosts, in detail.** Each machine with a hosts file is judged
-  on its own file, found as Fleetwatch finds it (`$XDG_CONFIG_HOME`, else
-  `~/.config`), and read as Fleetwatch reads it: `#` starts a comment, and a
-  line is `<label> <ssh target> [<hostname>]`. A line whose target is
-  `local`, or whose hostname is that machine's own (`uname -n`), is that
-  machine, since Fleetwatch checks it locally; so a file copied to every
-  machine needs the hostname column, not `local`. Any other line maps to the
-  machine its target names, with a `user@` dropped, else to the machine its
-  label names. Findings are on the machine holding the file, with no fix:
-  `missing:<machine>` for a machine with no line
-  (`fleetwatch:xps:missing:old-laptop`) and `extra:<label>` for a line that
-  maps to no machine, lines sharing a label being one finding. A file
-  Fleetwatch would refuse, with a line that has no ssh target, is one
-  finding, `hosts` (`fleetwatch:xps:hosts`), and never clean. The check
-  runs on every machine. No hosts file means it does not apply there, which
-  is known, not unknown; a hosts file it cannot read is unknown.
+- **The hosts file on every machine.** There is no check of its own: the
+  machines are the hosts file (see The machine list), so there is no second
+  list to compare it with. To see that every machine has the same one, a
+  `[[file]]` rule for `~/.config/fleet/hosts` compares it, or the stow
+  check does, when it is stowed from the dotfiles.
 - **Diffs at fix time.** The hourly call collects hashes, not contents. A diff
   shown before a destructive fix is fetched when the user asks for it, with
   one read-only call per machine holding its lock, by `fleetdoctor diff` or
@@ -582,7 +574,8 @@ classed by default.
   `fix` prints one hand-back line, marked with a nonce the viewer made for
   that call (so far-side text in the output cannot fake one), holding each
   needs-key fix's script. The viewer runs each as above, `ssh -t` through
-  its own ssh config, reaching the main machine by its `main` alias, then
+  its own ssh config, reaching each machine at its target in the viewer's
+  own hosts file (the main machine by its `main` label), then
   makes a second call asking the main machine to re-check, which records
   `fixed` or `failed` and logs it. The main machine keeps the findings it
   handed back, so that answer can only be about them, and only once. A
@@ -590,10 +583,12 @@ classed by default.
   too, right after the push, and writes its error to a file on the main
   machine for the reason. The command runs between two calls, so the lock
   is held for the re-check only. A fix for the viewer's own machine, the
-  one its config names as `machine`, runs on the viewer without ssh, as one
-  for the main machine does there; without `machine`, every fix goes
-  through ssh, the viewer's own machine included. With no terminal on the viewer to run it
-  in, `fix` refuses before anything runs, as above.
+  hosts file's line for it (target `local`, or its hostname), runs on the
+  viewer without ssh, as one for the main machine does there; without such
+  a line, every fix goes through ssh, the viewer's own machine included. A
+  fix for a machine missing from the viewer's hosts file does not run, and
+  says why. With no terminal on the viewer to run it in, `fix` refuses
+  before anything runs, as above.
 
 ### Permission modes
 
@@ -764,7 +759,7 @@ added = 2026-10-15
 
 ## Config
 
-TOML at `~/.config/fleetdoctor/config.toml` on the main machine, read with
+TOML at `~/.config/fleet/doctor/config.toml` on the main machine, read with
 Python's `tomllib`. Because the config holds code that runs on every machine,
 Fleet doctor refuses to run if the file is writable by anyone but its owner.
 
@@ -774,11 +769,7 @@ unattended = false         # hourly run applies auto-approved fixes (mode = "aut
 notify = "auto"            # auto | badge | notification | both
 stale_after = "2h"
 ssh_options = ""
-
-[machines]                 # ssh aliases; users, ports and keys stay in ~/.ssh/config
-old-laptop = { local = true }
-xps = {}
-desktop = {}
+skip = ["pi"]              # machines in ~/.config/fleet/hosts not checked
 
 [stow]
 dir = "~/dotfiles"
@@ -841,19 +832,43 @@ product for anyone who never opens the config:
 
 ### The machine list
 
-The machine list is Fleet doctor's own, kept in the config as ssh aliases, so
-the user's ssh config still decides users, ports and keys. Reading
-`~/.ssh/config` directly as the list was rejected: it holds hosts that are not
-part of the fleet (GitHub, a Pi server), which would then get checked.
+The machines are the lines of `~/.config/fleet/hosts`, the list every Fleet
+tool shares, in the format of the Fleet repo's
+[HOSTS.md](https://github.com/Frestina/fleet/blob/main/HOSTS.md):
+`<label> <ssh target> [<hostname>]`. The label names the machine everywhere
+in Fleet doctor (rules, finding ids, `check <machine>`); the target is what
+ssh is given, so the user's ssh config still decides users, ports and keys.
+The line whose target is `local`, or whose hostname is this machine's
+(`uname -n`, in full or up to the first dot), is this machine, checked
+without ssh: the main machine on the main machine, the viewer's own on a
+viewer.
+
+- `skip = [...]` in the main machine's config leaves machines out by label,
+  for one in the list Fleet doctor should not check (a Pi server). Rules
+  may name only machines that are checked.
+- Fleet doctor keeps no list of its own: `[machines]`, or a viewer's
+  `machine =`, is an error that says so.
+- A label must be one Fleet doctor can use in finding ids (letters, digits,
+  `.`, `_`, `-`). A line with no target, a target starting with `-`, a
+  label listed twice, or two lines that are this machine, is an error that
+  names the line.
+- Because the file says where every check and fix goes, it is refused as
+  the config is when anyone but its owner can write it.
+- Fleet doctor writes it only when there is none, at the end of `init`, and
+  never after.
+
+Fleet doctor once kept its own list, picked in `init` from `~/.ssh/config`;
+one shared file replaced it, so a machine is listed once for every Fleet
+tool.
 
 ### First run
 
 On a machine with no config, `fleetdoctor init` looks around and proposes a
 starting config for the user to read and accept. Proposing changes nothing.
 
-1. It proposes the machine list from `~/.ssh/config` (concrete `Host` entries,
-   no wildcards) and any Fleetwatch hosts file, and the user picks which
-   machines belong.
+1. It reads the machines from the hosts file, and asks for no list. With no
+   hosts file, the machines are this machine alone, and the hosts file is
+   written with it when the config is.
 2. It finds the dotfiles directory: where existing links in `$HOME` point,
    then `~/dotfiles` and `~/.dotfiles`. It lists its stow packages and its git
    repo.
@@ -870,15 +885,12 @@ starting config for the user to read and accept. Proposing changes nothing.
 
 On the main machine, in detail:
 
-- **This machine's name** is asked, offering the label of its own line in
-  Fleetwatch's hosts file (target `local`, or its hostname), else its host
-  name. It is `local = true`, and is not offered again as another machine.
-- **Other machines** are offered by number for the user to pick, none by
-  default, since `~/.ssh/config` holds hosts outside the fleet. From
-  `~/.ssh/config`, with its `Include`s: every name on a `Host` line that is
-  not a pattern (`*`, `?`, `!`); a `Match` line names none. From
-  Fleetwatch's hosts file: each line's ssh target with any `user@` dropped,
-  the machine the Fleetwatch hosts check maps it to.
+- **The machines** are named, this machine marked, with how to leave some
+  out (`skip`). When none of them is this machine, `init` says so: this
+  machine is then not checked. A hosts file that does not read stops
+  `init`, exit 2. With none, `init` says it is written with this machine,
+  by its short host name, when the config is: one file, as HOSTS.md says
+  every Fleet tool writes it.
 - **The dotfiles directory** is where most links found at the top of
   `$HOME`, `~/.config` and `~/.local/bin` lead: a link at `~/<rel>` that
   resolves to `<dir>/<package>/<rel>` is stow's, in `<dir>`. The user
@@ -909,17 +921,17 @@ On the main machine, in detail:
   answer to a difference, as it is the config's.
 - **Writing**: the config is a new file, mode 600, written only when it
   loads, never over anything already at its path, not even a link to
-  nothing. A config already there stops `init` before it asks anything;
+  nothing. A new hosts file is written just before it, the same way,
+  and only then. A config already there stops `init` before it asks anything;
   `fleetdoctor edit` changes it.
 - **The timers** are offered once the config is written, as `fleetdoctor
   timers install`, which then offers lingering itself.
 
 `init` asks first whether this is the main machine or a viewer (`[M/v]`,
-the main machine by default). On a viewer it asks for the main machine's
-alias and checks that it answers. If it does not, `init` shows the ssh
-error and lets the user give `ssh_options` and try again; options that
-worked are kept in the viewer's config. Then it asks which machine in the
-main machine's list this one is, if any (`machine`).
+the main machine by default). On a viewer it asks which machine in the
+hosts file is the main one and checks that it answers. If it does not,
+`init` shows the ssh error and lets the user give `ssh_options` and try
+again; options that worked are kept in the viewer's config.
 
 On a viewer, in detail:
 
@@ -931,19 +943,22 @@ On a viewer, in detail:
   refuses them, or Enter to stop, exit 2. Anything else that is not
   `fleetdoctor <version>` means Fleet doctor is not installed there: `init`
   says so and stops, exit 2. Either way nothing is written.
-- **This machine** is picked by number from the `machines` of the main
-  machine's `fleetdoctor --json`, a second call, leaving out the main
-  machine's alias; none by default. When the main machine gives no list
-  (no config there yet), `init` says why and writes no `machine`.
+- **The main machine** is picked by number from the hosts file's lines,
+  leaving out this machine's. With no hosts file, or none but this
+  machine's, `init` stops, exit 2, and says to copy the main machine's
+  hosts file there first; it writes no hosts file on a viewer, which
+  would hold no main machine.
+- **This machine** is the hosts file's line for it, and `init` says so
+  when there is one: a fix that needs the key runs there without ssh.
 - **Writing** is as on the main machine: the config is shown, written only
   when accepted (default no), as a new file, mode 600. It holds `main`,
-  plus `ssh_options` and `machine` when given.
+  plus `ssh_options` when given.
 - **The notification timer** is then offered, defaulting to yes only when
   Fleetwatch is not installed on the viewer: with it, the badge shows the
   news already.
-- `machine` never takes the main machine's fixes: one for the main machine
-  goes there through ssh whatever `machine` says, and `machine` in a main
-  machine's config is refused.
+- This machine never takes the main machine's fixes: one for the main
+  machine goes there through ssh, whatever line of the hosts file is this
+  machine.
 
 Prompts are plain terminal prompts, so `init` works on machines without
 Omarchy or `gum`.

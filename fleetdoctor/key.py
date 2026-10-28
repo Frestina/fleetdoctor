@@ -66,7 +66,7 @@ def command(machine: Machine, step: Step) -> list[str]:
     script = collect.prepared(Check("key", step.code, step.variables))
     if machine.local:
         return ["bash", "-c", script]
-    return over_ssh(machine.name, script)
+    return over_ssh(machine.ssh_target, script)
 
 
 def over_ssh(alias: str, script: str) -> list[str]:

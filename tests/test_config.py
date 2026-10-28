@@ -15,12 +15,10 @@ from fleetdoctor.config import ConfigError
 
 ROOT = Path(__file__).resolve().parent.parent
 
-MACHINES = """
-[machines]
-anvil = { local = true }
-bench = {}
-crate = {}
-"""
+# The machines are the hosts file's (ConfigTest writes one); a main
+# machine's config needs nothing more.
+MACHINES = ""
+HOSTS = "anvil local  # this one\nbench bench\ncrate crate\n"
 
 # The spec's config example, with fictional machines and paths.
 FULL = """
@@ -29,11 +27,6 @@ unattended = true
 notify = "both"
 stale_after = "90m"
 ssh_options = "-o IdentityAgent=none -p 2222"
-
-[machines]
-anvil = { local = true }
-bench = {}
-crate = {}
 
 [stow]
 dir = "~/dotfiles"
@@ -106,6 +99,16 @@ class ConfigTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir)
         self.path = self.dir / "config.toml"
+        # The hosts file in here, never the real one.
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.dir)}))
+        self.hosts(HOSTS)
+
+    def hosts(self, text, mode=0o644):
+        path = self.dir / "fleet" / "hosts"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+        path.chmod(mode)
+        return path
 
     def write(self, text, mode=0o600):
         self.path.write_text(textwrap.dedent(text))
@@ -135,10 +138,11 @@ class ShapeTest(ConfigTest):
             cfg.machines,
             (
                 config.Machine("anvil", local=True),
-                config.Machine("bench", local=False),
-                config.Machine("crate", local=False),
+                config.Machine("bench"),
+                config.Machine("crate"),
             ),
         )
+        self.assertEqual(cfg.hosts, cfg.machines)
         self.assertEqual(cfg.path, self.path)
 
     def test_viewer_shape(self):
@@ -157,13 +161,26 @@ class ShapeTest(ConfigTest):
         self.assertEqual(cfg.ssh_options, ("-o", "IdentityAgent=none", "-p", "2222"))
         self.assertEqual(self.load('main = "anvil"\n').ssh_options, ())
 
-    def test_viewer_with_machine(self):
-        self.assertEqual(self.load('main = "anvil"\nmachine = "bench"\n').machine, "bench")
+    def test_a_viewer_is_the_hosts_files_line_for_this_machine(self):
+        self.hosts("anvil anvil\nbench local\n")
+        cfg = self.load('main = "anvil"\n')
+        self.assertEqual(cfg.machine, "bench")
+        self.assertEqual(cfg.target("anvil"), "anvil")
+        self.assertEqual(cfg.target("bench"), "bench")  # local: ssh is given the label
+        self.assertIsNone(cfg.target("crate"))
+        self.hosts("anvil anvil\nbench bench\n")
         self.assertIsNone(self.load('main = "anvil"\n').machine)
-        self.assertError('main = "anvil"\nmachine = "a b"\n',
-                         "machine: 'a b' is not an ssh alias")
-        self.assertError('machine = "bench"\n' + MACHINES,
-                         "machine: only goes with main = in a viewer's config")
+
+    def test_a_viewers_main_machine_is_in_the_hosts_file(self):
+        self.hosts("anvil me@192.0.2.10\nbench local\n")
+        self.assertEqual(self.load('main = "anvil"\n').target("anvil"), "me@192.0.2.10")
+        self.assertError('main = "nowhere"\n', "main: 'nowhere' is not a machine in",
+                         str(self.dir / "fleet" / "hosts"))
+
+    def test_machine_is_gone(self):
+        for text in ('main = "anvil"\nmachine = "bench"\n', 'machine = "bench"\n'):
+            with self.subTest(text=text):
+                self.assertError(text, "machine: is gone", "hostname")
 
     def test_viewer_ssh_options_follow_the_main_machines_rules(self):
         for options, message in (
@@ -178,14 +195,14 @@ class ShapeTest(ConfigTest):
                 self.assertError(f'main = "anvil"\nssh_options = "{options}"\n',
                                  "ssh_options:", message)
 
-    def test_both_shapes_is_an_error(self):
-        self.assertError('main = "anvil"\n' + MACHINES, "both [machines]", "main =")
+    def test_machines_is_gone(self):
+        for text in ("[machines]\nanvil = { local = true }\n", 'main = "anvil"\n[machines]\n'):
+            with self.subTest(text=text):
+                self.assertError(text, "machines: is gone", "the machines are the hosts file",
+                                 str(self.dir / "fleet" / "hosts"), "skip = [...]")
 
-    def test_neither_shape_is_an_error(self):
-        self.assertError('mode = "manual"\n', "neither [machines] nor main =")
-
-    def test_empty_file_is_an_error(self):
-        self.assertError("", "neither")
+    def test_an_empty_config_checks_every_machine(self):
+        self.assertEqual(self.load("").machine_names, ("anvil", "bench", "crate"))
 
     def test_main_machine_key_in_a_viewer_config(self):
         self.assertError('main = "anvil"\nmode = "auto"\n', "mode:", "viewer")
@@ -260,9 +277,10 @@ class DefaultsTest(ConfigTest):
                       cfg.leaves):
             self.assertEqual(rules, ())
 
-    def test_machine_defaults_to_not_local(self):
-        cfg = self.load("[machines]\nbench = {}\n")
-        self.assertEqual(cfg.machines, (config.Machine("bench", local=False),))
+    def test_no_line_is_this_machine(self):
+        self.hosts("bench bench\n")
+        self.assertEqual(self.load("").machines,
+                         (config.Machine("bench"),))
 
     def test_stow_defaults(self):
         cfg = self.load(MACHINES + '[stow]\ndir = "~/dotfiles"\n')
@@ -326,10 +344,7 @@ class TypeTest(ConfigTest):
              "unattended: must be true or false, not a string"),
             ('stale_after = 2\n' + MACHINES, "stale_after: must be a string"),
             ('ssh_options = ["-4"]\n' + MACHINES, "ssh_options: must be a string"),
-            ("machines = []\n", "machines: must be a table, not a list"),
-            ('[machines]\nbench = { local = "true" }\n',
-             "machines.bench.local: must be true or false, not a string"),
-            ("[machines]\nbench = 1\n", "machines.bench: must be a table"),
+            ('skip = "bench"\n', "skip: must be a list, not a string"),
             (MACHINES + '[stow]\ndir = "~/d"\nscan_depth = true\n',
              "stow.scan_depth: must be a whole number, not true or false"),
             (MACHINES + '[stow]\ndir = "~/d"\nscan_depth = 4.5\n',
@@ -367,12 +382,8 @@ class TypeTest(ConfigTest):
         cases = [
             ('mode = "sometimes"\n' + MACHINES, 'mode: must be "manual" or "auto"'),
             ('notify = "email"\n' + MACHINES, "notify: must be"),
-            ("[machines]\n", "machines: lists no machines"),
-            ("[machines]\na = { local = true }\nb = { local = true }\n",
-             "only the main machine is local = true, not a, b"),
-            ('[machines]\n"-oProxyCommand=x" = {}\n',
-             'machines."-oProxyCommand=x": \'-oProxyCommand=x\' is not an ssh alias'),
-            ('[machines]\n"a:b" = {}\n', "is not an ssh alias"),
+            ('skip = ["nowhere"]\n', "skip[1]: 'nowhere' is not a machine in"),
+            ('skip = ["anvil", "bench", "crate"]\n', "skip: leaves none of the machines"),
             ('main = "a b"\n', "main: 'a b' is not an ssh alias"),
             ('main = "anvil"\nmain_command = "fleetdoctor"\n',
              "main_command: must start with ~/ or /"),
@@ -385,7 +396,7 @@ class TypeTest(ConfigTest):
             (MACHINES + '[stow]\ndir = "~/d"\npackages = ["a"]\nonly.b = ["bench"]\n',
              "stow.only.b: 'b' is not in stow.packages"),
             (MACHINES + '[stow]\ndir = "~/d"\nonly.prompt = ["nowhere"]\n',
-             "stow.only.prompt[1]: 'nowhere' is not in [machines]"),
+             "stow.only.prompt[1]: 'nowhere' is not a machine Fleet doctor checks"),
             (MACHINES + '[stow]\ndir = "~/d"\nscan_depth = 0\n',
              "stow.scan_depth: must be 1 or more"),
             (MACHINES + "[[repo]]\nfetch = true\n", "repo[1].path: is required"),
@@ -411,7 +422,7 @@ class TypeTest(ConfigTest):
             (MACHINES + '[[tool]]\nname = "t"\npath = "~/t"\nversion_file = "/V"\n',
              "tool[1].version_file: must be a path inside path"),
             (MACHINES + '[[tool]]\nname = "t"\ncommand = "t"\nmachines = ["nowhere"]\n',
-             "tool[1].machines[1]: 'nowhere' is not in [machines]"),
+             "tool[1].machines[1]: 'nowhere' is not a machine Fleet doctor checks"),
             (MACHINES + '[[tool]]\nname = "t"\ncommand = "t"\nmachines = []\n',
              "tool[1].machines: is empty"),
             (MACHINES + '[[check]]\nname = "x"\nrun = "  "\n', "check[1].run: is empty"),
@@ -431,7 +442,7 @@ class TypeTest(ConfigTest):
             (MACHINES + '[[approve]]\nfix = "stow.link"\n',
              "approve[1].machines: is required"),
             (MACHINES + '[[approve]]\nfix = "stow.link"\nmachines = ["nowhere"]\n',
-             "approve[1].machines[1]: 'nowhere' is not in [machines]"),
+             "approve[1].machines[1]: 'nowhere' is not a machine Fleet doctor checks"),
             (MACHINES + '[[leave]]\nfinding = "stow-prompt"\nscope = "always"\n',
              "leave[1].finding: must be <check>:<machine>:<subject>"),
             (MACHINES + '[[leave]]\nfinding = "a:b:c"\nscope = "forever"\n',
@@ -476,8 +487,8 @@ class TypeTest(ConfigTest):
         self.assertEqual(cfg.leaves[0].finding, "user.x:bench:a:b")
 
     def test_machine_alias_with_dots(self):
-        cfg = self.load('[machines]\n"box.example" = {}\n')
-        self.assertEqual(cfg.machine_names, ("box.example",))
+        self.hosts("box.example box.example\n")
+        self.assertEqual(self.load("").machine_names, ("box.example",))
 
 
 class UnknownKeyTest(ConfigTest):
@@ -486,9 +497,6 @@ class UnknownKeyTest(ConfigTest):
             ('mdoe = "auto"\n' + MACHINES, "mdoe: unknown key"),
             (MACHINES + '[stow]\ndir = "~/d"\nonyl.prompt = ["bench"]\n',
              "stow.onyl: unknown key"),
-            ('[machines]\nbench = { lcoal = true }\n', "machines.bench.lcoal: unknown key"),
-            ('[machines]\n"box.example" = { lcoal = true }\n',
-             'machines."box.example".lcoal: unknown key'),
             (MACHINES + '[[repo]]\npath = "~/d"\n[[repo]]\npath = "~/e"\nfech = true\n',
              "repo[2].fech: unknown key"),
             (MACHINES + '[[file]]\npath = "~/f"\nsmae = false\n', "file[1].smae: unknown key"),
@@ -625,7 +633,8 @@ class PathTest(unittest.TestCase):
     def test_xdg_config_home(self):
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/srv/conf"}):
             self.assertEqual(config.config_path(),
-                             Path("/srv/conf/fleetdoctor/config.toml"))
+                             Path("/srv/conf/fleet/doctor/config.toml"))
+            self.assertEqual(config.hosts_path(), Path("/srv/conf/fleet/hosts"))
 
     def test_falls_back_to_dot_config(self):
         for xdg in ("", "relative/conf"):
@@ -634,18 +643,102 @@ class PathTest(unittest.TestCase):
                                                   "HOME": "/home/someone"}):
                     self.assertEqual(
                         config.config_path(),
-                        Path("/home/someone/.config/fleetdoctor/config.toml"),
+                        Path("/home/someone/.config/fleet/doctor/config.toml"),
                     )
 
     def test_load_reads_the_default_path(self):
         home = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, home)
-        path = home / "fleetdoctor" / "config.toml"
-        path.parent.mkdir()
+        path = home / "fleet" / "doctor" / "config.toml"
+        path.parent.mkdir(parents=True)
         path.write_text('main = "anvil"\n')
+        (home / "fleet" / "hosts").write_text("anvil anvil\n")
         path.chmod(0o600)
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(home)}):
             self.assertEqual(config.load().main, "anvil")
+
+
+class HostsTest(ConfigTest):
+    """The hosts file, read as HOSTS.md in the Fleet repo says."""
+
+    def test_comments_blank_lines_and_extra_columns(self):
+        self.hosts("# mine\n\nanvil local\t# here\nbench  me@bench.lan  bench  later  fields\n")
+        cfg = self.load("")
+        self.assertEqual(cfg.machines, (config.Machine("anvil", local=True),
+                                        config.Machine("bench", target="me@bench.lan")))
+
+    def test_this_machine_by_hostname_in_full_or_short(self):
+        # The line's hostname against this one's in full, or up to the first dot.
+        with mock.patch("socket.gethostname", return_value="anvil.example.org"):
+            for hostname in ("anvil.example.org", "anvil"):
+                with self.subTest(hostname=hostname):
+                    self.hosts(f"anvil anvil.lan {hostname}\nbench bench bench\n")
+                    self.assertEqual(self.load("").machines[0],
+                                     config.Machine("anvil", local=True, target="anvil.lan"))
+                    self.assertFalse(self.load("").machines[1].local)
+        with mock.patch("socket.gethostname", return_value="anvil"):
+            self.hosts("anvil anvil.lan anvil.example.org\n")
+            self.assertFalse(self.load("").machines[0].local)
+
+    def test_skip_leaves_machines_out(self):
+        cfg = self.load('skip = ["crate"]\n')
+        self.assertEqual(cfg.machine_names, ("anvil", "bench"))
+        self.assertEqual(len(cfg.hosts), 3)
+        self.assertError('skip = ["crate"]\n[[file]]\npath = "~/f"\nmachines = ["crate"]\n',
+                         "file[1].machines[1]: 'crate' is not a machine Fleet doctor checks")
+
+    def test_errors_name_the_line(self):
+        hosts = str(self.dir / "fleet" / "hosts")
+        for text, expected in (
+            ("anvil local\nbench\n", "line 2: 'bench' has no ssh target"),
+            ("anvil local\nbench bench\nbench crate\n", "line 3: bench is listed twice"),
+            ("a:b a\n", "line 1: 'a:b' cannot be a machine's name in Fleet doctor"),
+            ("-x a\n", "line 1: '-x' cannot be a machine's name"),
+            ("bench -oProxyCommand=x\n", "line 1: '-oProxyCommand=x' is not an ssh target"),
+            ("bench be\x1bnch\n", "is not an ssh target"),
+            ("anvil local\nbench local\n", "anvil, bench are each this machine"),
+        ):
+            with self.subTest(expected=expected):
+                self.hosts(text)
+                message = self.assertError("", expected, hosts)
+                self.assertNotIn(str(self.path), message)
+
+    def test_a_hosts_file_without_machines(self):
+        self.hosts("# none yet\n")
+        self.assertError("", "fleet/hosts lists no machines")
+
+    def test_no_hosts_file(self):
+        (self.dir / "fleet" / "hosts").unlink()
+        self.assertError("", "no list of machines at", "fleetdoctor init writes one")
+
+    def test_a_hosts_file_others_can_write_is_refused(self):
+        self.hosts(HOSTS, mode=0o664)
+        self.assertError("", "is writable by group or others",
+                         "it says where checks and fixes run")
+
+    def test_a_linked_hosts_file_is_read(self):
+        real = self.dir / "dotfiles-hosts"
+        real.write_text(HOSTS)
+        (self.dir / "fleet" / "hosts").unlink()
+        (self.dir / "fleet" / "hosts").symlink_to(real)
+        self.assertEqual(self.load("").machine_names, ("anvil", "bench", "crate"))
+
+    def test_ensure_hosts_writes_this_machine_once(self):
+        (self.dir / "fleet" / "hosts").unlink()
+        (self.dir / "fleet").rmdir()
+        with mock.patch("socket.gethostname", return_value="anvil.example.org"):
+            self.assertTrue(config.ensure_hosts())
+            text = (self.dir / "fleet" / "hosts").read_text()
+            self.assertEqual(text, config.HOSTS_TEMPLATE.format(
+                short="anvil", name="anvil.example.org"))
+            self.assertTrue(text.endswith("\nanvil  anvil  anvil.example.org\n"))
+            self.assertFalse(config.ensure_hosts())
+            self.assertEqual(self.load("").machines,
+                             (config.Machine("anvil", local=True),))
+        (self.dir / "fleet" / "hosts").unlink()
+        (self.dir / "fleet" / "hosts").symlink_to(self.dir / "nothing")
+        self.assertFalse(config.ensure_hosts())  # a link to nothing is not replaced
+        self.assertFalse((self.dir / "nothing").exists())
 
 
 class OnlyReaderTest(unittest.TestCase):

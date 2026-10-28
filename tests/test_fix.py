@@ -22,11 +22,6 @@ from tests.test_show import CommandTest
 from tests.test_stow import DOTFILES, HOSTS
 
 STOW = """\
-[machines]
-anvil = { local = true }
-bench = {}
-crate = {}
-
 [stow]
 dir = "~/dotfiles"
 """

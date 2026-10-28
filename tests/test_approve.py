@@ -207,10 +207,6 @@ class RetryTest(CommandTest):
 mode = "auto"
 unattended = true
 
-[machines]
-anvil = { local = true }
-bench = {}
-
 [[check]]
 name = "x"
 run = "printf 'finding\\\\ts\\\\tbad\\\\n'"
@@ -331,10 +327,6 @@ class UserKindsTest(CommandTest):
 
     names = ("anvil", "bench")
     TEXT = """\
-[machines]
-anvil = { local = true }
-bench = {}
-
 [[check]]
 name = "a"
 run = "echo ok"
@@ -428,12 +420,6 @@ class DestructiveStillAsksTest(CommandTest):
     TEXT = """\
 mode = "auto"
 unattended = true
-
-[machines]
-anvil = { local = true }
-bench = {}
-crate = {}
-dock = {}
 
 [[file]]
 path = "~/.config/example/hosts"

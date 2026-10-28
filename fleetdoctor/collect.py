@@ -73,7 +73,7 @@ def command(machine: Machine, ssh_options: Sequence[str] = ()) -> list[str]:
     """The command line for one machine's call."""
     if machine.local:
         return list(RUN)
-    return [*SSH, *ssh_options, "--", machine.name, *RUN]
+    return [*SSH, *ssh_options, "--", machine.ssh_target, *RUN]
 
 
 def build_script(checks: Sequence[Check], nonce: str) -> str:

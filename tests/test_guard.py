@@ -25,7 +25,7 @@ NAMES = ("xdg-terminal-exec", "ssh", "systemctl", "loginctl", "notify-send", "my
 class GuardTest(FleetTest):
     def setUp(self):
         super().setUp()
-        path = self.fleet.write("anvil", ".config/fleetdoctor/config.toml",
+        path = self.fleet.write("anvil", ".config/fleet/doctor/config.toml",
                                 MAIN.format(fix="touch ~/marker", fix_class="needs_key",
                                             summary="no marker here"))
         path.chmod(0o600)
@@ -75,8 +75,9 @@ class GuardTest(FleetTest):
     def test_nor_a_notification(self):
         normal = {**os.environ, "HOME": str(self.fleet.home("anvil"))}
         self.assertEqual(self.fleetdoctor("check", env=normal)[0], 1)
-        self.fleet.write("bench", ".config/fleetdoctor/config.toml", 'main = "anvil"\n',
+        self.fleet.write("bench", ".config/fleet/doctor/config.toml", 'main = "anvil"\n',
                          mode=0o600)
+        self.fleet.copy_hosts("bench")
         self.fleet.link("anvil", ".local/bin/fleetdoctor", COMMAND)
         # The fake ssh only, so the viewer gets its news and comes to notify-send.
         ssh = self.tmp / "ssh-only"

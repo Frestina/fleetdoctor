@@ -24,11 +24,6 @@ from tests.test_stow import DOTFILES, HOSTS, StowTest
 
 CONFIG = """\
 # Fleet doctor, by hand.
-[machines]
-anvil = { local = true }   # this one
-bench = {}
-crate = {}
-
 [stow]
 dir = "~/dotfiles"   # where the packages are
 # the end, with no newline"""

@@ -1,15 +1,16 @@
 """First run: fleetdoctor init (tickets 020 and 021).
 
-It asks first whether this is the main machine or a viewer. On a viewer
-(viewer_init) it asks for the main machine's alias, checks that Fleet
-doctor answers there, asks which machine in the main machine's list this
-one is, writes the viewer's config, and offers the notification timer.
+It asks first whether this is the main machine or a viewer. The machines are
+the hosts file every Fleet tool shares, ~/.config/fleet/hosts, and init asks
+for no list of its own. On a viewer (viewer_init) it asks which machine in
+the hosts file is the main one, checks that Fleet doctor answers there,
+writes the viewer's config, and offers the notification timer.
 
 On the main machine it looks around this machine and proposes a starting config, asking about
 what it found rather than having the user read a reference:
 
-1. the machine list, picked from the concrete Host entries of ~/.ssh/config
-   and the machines in Fleetwatch's hosts file
+1. the machines in the hosts file. With none there, this machine alone, and
+   the hosts file is written with it when the config is
 2. the dotfiles directory: where links in $HOME point, else ~/dotfiles or
    ~/.dotfiles. Its stow packages and its git repo become rules
 3. a tool rule for each Omarchy plugin and each link in ~/.local/bin, with
@@ -20,18 +21,16 @@ what it found rather than having the user read a reference:
 
 Nothing changes on any machine before the config is accepted (rule 2): the
 check runs the collectors alone, takes no lock and records no results. The
-config is a new file, mode 600, never written over one (config.create).
+config is a new file, mode 600, never written over one (config.create), and
+so is the hosts file (config.ensure_hosts).
 
 What is read here, on this machine, is the user's own; it is still shown
 with control characters stripped or escaped, as text from a checked machine
 is.
 """
 
-import glob
-import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 from collections import Counter
@@ -42,7 +41,7 @@ from pathlib import Path
 from fleetdoctor import checks, collect, config, notify, run, show, timers, viewer
 from fleetdoctor.checks import fields, shown
 from fleetdoctor.checks.stow import judge as stow_judge
-from fleetdoctor.config import Config, Stow
+from fleetdoctor.config import Config, Machine, Stow
 
 PLUGINS = ".config/omarchy/plugins"
 BIN = ".local/bin"
@@ -51,10 +50,6 @@ DOTFILES = ("dotfiles", ".dotfiles")
 # Where links into a stow dir usually are, relative to $HOME: its top level
 # and these directories' entries.
 _LINKED_FROM = (".config", BIN)
-# ssh's own limit on nested Include.
-_INCLUDE_DEPTH = 16
-_SSH_LINE = re.compile(r"(\S+?)(?:\s*=\s*|\s+)(.*)")
-_SSH_PATTERN = re.compile(r"[*?!]")
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 _NAME = re.compile(r"[^\x00-\x1f\x7f-\x9f:]+")
 # Seconds the main machine has to answer fleetdoctor --version, which an
@@ -67,75 +62,6 @@ class InitError(Exception):
 
 
 # Reading what is here.
-
-
-def ssh_hosts(path: Path, home: Path, _depth: int = 0) -> list[str]:
-    """The concrete Host names in an ssh config, in order, with its Includes.
-
-    A pattern (*, ?, a negation) is no machine, and a Match block's criteria
-    name none either. Names that cannot be an alias in the config are left
-    out. A file that cannot be read holds none.
-    """
-    try:
-        text = path.read_text(errors="replace")
-    except OSError:
-        return []
-    hosts: list[str] = []
-    for line in text.splitlines():
-        # "Keyword value" or "Keyword=value"
-        m = _SSH_LINE.fullmatch(line.strip())
-        if m is None or m[1].startswith("#"):
-            continue
-        try:
-            args = shlex.split(m[2], comments=True)
-        except ValueError:
-            continue
-        keyword = m[1].lower()
-        if keyword == "host":
-            hosts.extend(a for a in args
-                         if not _SSH_PATTERN.search(a) and config.is_alias(a))
-        elif keyword == "include" and _depth < _INCLUDE_DEPTH:
-            for pattern in args:
-                if pattern.startswith("~/"):
-                    pattern = str(home / pattern[2:])
-                elif not pattern.startswith("/"):
-                    pattern = str(home / ".ssh" / pattern)
-                for found in sorted(glob.glob(pattern)):
-                    hosts.extend(ssh_hosts(Path(found), home, _depth + 1))
-    return list(dict.fromkeys(hosts))
-
-
-def fleetwatch_hosts(path: Path, hostname: str) -> tuple[str | None, list[str]]:
-    """This machine's label in a Fleetwatch hosts file, and the other machines.
-
-    Read as Fleetwatch reads it: "#" starts a comment, and a line is
-    `<label> <ssh target> [<hostname>]`. A line whose target is local, or
-    whose hostname is this machine's, is this machine. Another names the
-    machine its target does, user@ dropped, as the Fleetwatch hosts check
-    maps it.
-    """
-    try:
-        text = path.read_text(errors="replace")
-    except OSError:
-        return None, []
-    here, others = None, []
-    for line in text.splitlines():
-        words = line.split("#", 1)[0].split()
-        if len(words) < 2:
-            continue
-        label, target, host = (words + [None])[:3]
-        if target == "local" or host == hostname:
-            if here is None and config.is_alias(label):
-                here = label
-        elif config.is_alias(name := target.rpartition("@")[2]):
-            others.append(name)
-    return here, list(dict.fromkeys(others))
-
-
-def fleetwatch_path(home: Path) -> Path:
-    """Fleetwatch's hosts file, found as Fleetwatch finds it."""
-    base = os.environ.get("XDG_CONFIG_HOME", "")
-    return (Path(base) if os.path.isabs(base) else home / ".config") / "fleetwatch" / "hosts"
 
 
 def in_home(path: str, home: Path) -> str:
@@ -268,8 +194,7 @@ def _here(resolves: str, home: Path) -> str:
 
 @dataclass
 class Proposal:
-    main: str
-    others: list[str] = field(default_factory=list)
+    hosts: tuple[Machine, ...]  # the hosts file's lines, or this machine alone
     stow_dir: str | None = None
     packages: list[str] = field(default_factory=list)
     repo: bool = False
@@ -278,16 +203,15 @@ class Proposal:
 
     @property
     def machines(self) -> list[str]:
-        return [self.main, *self.others]
+        return [m.name for m in self.hosts]
 
     def text(self) -> str:
         out = [
             "# Fleet doctor's config, proposed by fleetdoctor init. What is not",
             "# set has its default: manual mode, and the hourly run only reports.",
-            "",
-            "[machines]",
-            f"{_key(self.main)} = {{ local = true }}  # this machine, the main one",
-            *(f"{_key(m)} = {{}}" for m in self.others),
+            "#",
+            f"# The machines are those in {shown(str(config.hosts_path()))}, which",
+            "# every Fleet tool shares; skip = [\"<label>\"] leaves some out.",
         ]
         if self.stow_dir is not None:
             here = ", ".join(self.packages) or "none yet"
@@ -309,7 +233,7 @@ class Proposal:
         return "\n".join(out) + "\n"
 
     def config(self) -> Config:
-        return config.from_text(self.text())
+        return config.from_text(self.text(), machines=self.hosts)
 
 
 def _str(text: str) -> str:
@@ -474,48 +398,6 @@ def _yes(prompt: str, default: bool = False) -> bool:
     return answer.lower() in ("y", "yes")
 
 
-def _main_name(default: str | None) -> str:
-    """This machine's name, default (a valid one) on Enter."""
-    offered = f" [{default}]" if default is not None else ""
-    while True:
-        answer = _answer(f"This machine's name in the machine list{offered}: ")
-        if not answer:
-            if default is not None:
-                return default
-            if answer is None:
-                raise InitError("no name given for this machine; nothing written")
-            continue
-        if config.is_alias(answer):
-            return answer
-        print(f"  {show.plain(answer)!r} cannot be a name in the list: letters, digits, "
-              "'.', '_' and '-', starting with a letter or digit")
-
-
-def _pick(candidates: dict[str, list[str]]) -> list[str]:
-    if not candidates:
-        print("No other machines in ~/.ssh/config or Fleetwatch's hosts file, so the "
-              "list holds this machine only; add others later with fleetdoctor edit.")
-        return []
-    print("Other machines, from ~/.ssh/config and Fleetwatch's hosts file. Pick those "
-          "Fleet doctor should check; hosts that are not part of your fleet, such as "
-          "a git server, are best left out.")
-    width = max(len(n) for n in candidates)
-    for i, (name, where) in enumerate(candidates.items(), 1):
-        print(f"  {i}) {name:<{width}}  {', '.join(where)}")
-    names = list(candidates)
-    while True:
-        answer = _answer("Numbers, such as 1 3, or Enter for none: ")
-        if not answer:
-            return []
-        try:
-            picked = [int(w) for w in answer.replace(",", " ").split()]
-        except ValueError:
-            picked = [0]
-        if all(1 <= n <= len(names) for n in picked):
-            return [names[n - 1] for n in dict.fromkeys(picked)]
-        print(f"  numbers from 1 to {len(names)} only")
-
-
 def _stow_dir(home: Path) -> str | None:
     found, links = dotfiles(home)
     if found is not None:
@@ -575,7 +457,7 @@ def _s(word: str, machines: Sequence[str]) -> str:
 
 def _check(p: Proposal) -> None:
     """With the user's permission, check once and ask about each difference."""
-    if not p.others:
+    if len(p.machines) < 2:
         return
     if not _yes(f"\nCheck {', '.join(p.machines)} once now, to ask about what differs "
                 "between them? One read-only call to each; it changes nothing."):
@@ -607,16 +489,14 @@ def _check(p: Proposal) -> None:
 # On a viewer.
 
 
-def viewer_text(main: str, ssh_options: str = "", machine: str | None = None) -> str:
-    """A viewer's config: main, and ssh_options and machine when given."""
+def viewer_text(main: str, ssh_options: str = "") -> str:
+    """A viewer's config: main, and ssh_options when given."""
     out = ["# Fleet doctor's config on a viewer, written by fleetdoctor init. Every",
            "# command goes to the main machine, which holds the full config.",
            "",
            f"main = {_str(main)}"]
     if ssh_options:
         out.append(f"ssh_options = {_str(ssh_options)}")
-    if machine is not None:
-        out.append(f"machine = {_str(machine)}  # this machine, in the main machine's list")
     return "\n".join(out) + "\n"
 
 
@@ -648,34 +528,30 @@ def reach(cfg: Config) -> tuple[bool, str]:
     return True, said
 
 
-def listed(cfg: Config) -> tuple[list[str] | None, str]:
-    """The machines in the main machine's list, from its fleetdoctor --json,
-    or None and why not."""
+def _main_label() -> str:
+    """The main machine, picked from the other lines of the hosts file."""
     try:
-        rc, out, err = viewer.ask(cfg, ["--json"])
-    except viewer.ViewerError as e:
-        return None, str(e)
-    if rc not in (0, 1):
-        return None, err or f"it exited {rc}"
-    try:
-        names = [m["name"] for m in json.loads(out)["machines"]]
-        if not all(config.is_alias(n) for n in names):
-            raise ValueError("a name that is not an alias")
-    except (ValueError, KeyError, TypeError) as e:
-        return None, f"its answer does not read ({type(e).__name__})"
-    return names, ""
-
-
-def _main_alias() -> str:
+        listed = config.hosts()
+    except config.ConfigError as e:
+        raise InitError(f"{e}. A viewer names the main machine there: copy the main "
+                        "machine's hosts file here, which every Fleet tool shares, then "
+                        "run fleetdoctor init again; nothing written") from None
+    names = [m.name for m in listed if not m.local]
+    if not names:
+        raise InitError(f"{config.hosts_path()} lists no machine but this one; add the "
+                        "main machine to it, then run fleetdoctor init again; nothing "
+                        "written")
+    print(f"Machines in {show.plain(str(config.hosts_path()))}:")
+    for i, name in enumerate(names, 1):
+        print(f"  {i}) {name}")
     while True:
-        answer = _answer("The main machine's ssh alias, as you would ssh to it: ")
+        answer = _answer("Which one is the main machine? Number: ")
         if answer is None:
             raise InitError("no main machine given; nothing written")
-        if config.is_alias(answer):
-            return answer
+        if answer.isdigit() and 1 <= int(answer) <= len(names):
+            return names[int(answer) - 1]
         if answer:
-            print(f"  {show.plain(answer)!r} cannot be an alias: letters, digits, '.', "
-                  "'_' and '-', starting with a letter or digit")
+            print(f"  a number from 1 to {len(names)}")
 
 
 def _ssh_options(main: str, path: Path) -> str | None:
@@ -693,33 +569,9 @@ def _ssh_options(main: str, path: Path) -> str | None:
         return answer
 
 
-def _this_one(cfg: Config) -> str | None:
-    """Which machine in the main machine's list this one is, or None."""
-    names, why = listed(cfg)
-    if names is None:
-        print(f"{cfg.main} gave no machine list ({show.plain(why)}), so this machine is "
-              "not named in the config; add machine = \"<name>\" later if it is "
-              "checked too.")
-        return None
-    names = [n for n in names if n != cfg.main]
-    if not names:
-        return None
-    print(f"\nIs this machine one that {cfg.main} checks? Name it, and a fix that needs "
-          "your key runs here for it, without ssh.")
-    for i, name in enumerate(names, 1):
-        print(f"  {i}) {name}")
-    while True:
-        answer = _answer("Number, or Enter for none: ")
-        if not answer:
-            return None
-        if answer.isdigit() and 1 <= int(answer) <= len(names):
-            return names[int(answer) - 1]
-        print(f"  a number from 1 to {len(names)}, or Enter")
-
-
 def viewer_init(path: Path) -> int:
     """First run on a viewer."""
-    main = _main_alias()
+    main = _main_label()
     options = ""
     while True:
         cfg = config.from_text(viewer_text(main, options), path)
@@ -733,8 +585,10 @@ def viewer_init(path: Path) -> int:
         if options is None:
             raise InitError(f"{main} did not answer; nothing written")
 
-    machine = _this_one(cfg)
-    text = viewer_text(main, options, machine)
+    if cfg.machine is not None:
+        print(f"This machine is {cfg.machine} in the hosts file, so a fix that needs your "
+              "key runs here for it, without ssh.")
+    text = viewer_text(main, options)
     print(f"\nThe config for {path}:\n")
     print(text)
     if not _yes(f"Write it to {path}?"):
@@ -756,6 +610,39 @@ def viewer_init(path: Path) -> int:
     else:
         print("Not installed; fleetdoctor timers install --notify installs it later.")
     return 0
+
+
+def _machines() -> tuple[Machine, ...]:
+    """The hosts file's machines, said aloud; this machine alone when there is
+    no hosts file, which is written with the config."""
+    path = config.hosts_path()
+    where = show.plain(str(path))
+    if not os.path.lexists(path):
+        here = config.this_machine()
+        if not config.is_alias(here.name):
+            raise InitError(f"this machine's hostname, {show.plain(here.name)!r}, cannot be "
+                            f"a machine's name in Fleet doctor; write {where} yourself "
+                            "(HOSTS.md in the Fleet repo), then run fleetdoctor init again; "
+                            "nothing written")
+        print(f"There is no list of machines yet, {where}, which every Fleet tool "
+              f"shares. It is written with this machine, {here.name}, when the config "
+              "is; add your other machines to it then.\n")
+        return (here,)
+    try:
+        listed = config.hosts()
+    except config.ConfigError as e:
+        raise InitError(f"{e}; nothing written") from None
+    if not listed:
+        raise InitError(f"{where} lists no machines; add them, then run fleetdoctor "
+                        "init again; nothing written")
+    said = ", ".join(f"{m.name} (this machine)" if m.local else m.name for m in listed)
+    print(f"The machines are those in {where}, which every Fleet tool shares: {said}. "
+          "skip = [...] in the config leaves some out.")
+    if not any(m.local for m in listed):
+        print("None of them is this machine (a line with its hostname, or target "
+              "local), so this machine is not checked.")
+    print()
+    return listed
 
 
 def _is_viewer() -> bool:
@@ -781,16 +668,7 @@ def init() -> int:
     print("Fleet doctor looks around this machine and proposes a config for you to "
           "read. Nothing changes until you accept it.\n")
 
-    hostname = os.uname().nodename
-    here, watched = fleetwatch_hosts(fleetwatch_path(home), hostname)
-    main = _main_name(here or (hostname if config.is_alias(hostname) else None))
-    candidates: dict[str, list[str]] = {}
-    for name in ssh_hosts(home / ".ssh" / "config", home):
-        candidates.setdefault(name, []).append("~/.ssh/config")
-    for name in watched:
-        candidates.setdefault(name, []).append("Fleetwatch hosts")
-    candidates.pop(main, None)
-    p = Proposal(main, _pick(candidates))
+    p = Proposal(_machines())
 
     print()
     p.stow_dir = _stow_dir(home)
@@ -805,9 +683,18 @@ def init() -> int:
     p.config()  # it loads, or this stops here
     print(f"\nThe proposed config, for {path}:\n")
     print(text)
-    if not _yes(f"Write it to {path}?"):
+    hosts = config.hosts_path()
+    new_hosts = not os.path.lexists(hosts)
+    also = f", and the list of machines to {hosts}" if new_hosts else ""
+    if not _yes(f"Write it to {path}{also}?"):
         print("Nothing written.")
         return 0
+    if new_hosts:
+        try:
+            config.ensure_hosts()
+        except config.ConfigError as e:
+            raise InitError(f"{e}; nothing written") from None
+        print(f"Written {hosts}, with this machine in it; add your other machines there.")
     config.create(text, path)
     print(f"Written to {path}; fleetdoctor edit changes it, fleetdoctor check checks.")
 

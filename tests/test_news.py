@@ -30,11 +30,6 @@ from tests.test_timers import FakeSystemd, service, values
 
 CONFIG = """\
 {top}
-[machines]
-anvil = {{ local = true }}
-bench = {{}}
-crate = {{}}
-
 [[check]]
 name = "news"
 run = '''
@@ -84,7 +79,7 @@ class NewsTest(FleetTest):
         self.fleet.link("anvil", ".local/bin/fleetdoctor", COMMAND)
 
     def write_config(self, top=None):
-        path = self.fleet.write("anvil", ".config/fleetdoctor/config.toml",
+        path = self.fleet.write("anvil", ".config/fleet/doctor/config.toml",
                                 CONFIG.format(top=self.top if top is None else top))
         path.chmod(0o600)
 
@@ -112,7 +107,7 @@ class NewsTest(FleetTest):
         self.fleet.write("crate", f"news-{name}", summary + "\n")
 
     def state(self):
-        return self.fleet.home("anvil") / ".local" / "state" / "fleetdoctor"
+        return self.fleet.home("anvil") / ".local" / "state" / "fleet" / "doctor"
 
     def make_stale(self, hours=3):
         path = self.state() / results.FILE
@@ -309,7 +304,8 @@ class ViewerTest(NewsTest):
         self.viewer_config("bench")
 
     def viewer_config(self, name, extra=""):
-        path = self.fleet.write(name, ".config/fleetdoctor/config.toml",
+        self.fleet.copy_hosts(name)
+        path = self.fleet.write(name, ".config/fleet/doctor/config.toml",
                                 'main = "anvil"\n' + extra)
         path.chmod(0o600)
 
@@ -326,7 +322,7 @@ class ViewerTest(NewsTest):
         return self.view("news", "--notify", home=home)
 
     def said(self, home="bench"):
-        return self.fleet.home(home) / ".local" / "state" / "fleetdoctor" / notify.SAID
+        return self.fleet.home(home) / ".local" / "state" / "fleet" / "doctor" / notify.SAID
 
 
 class NotifyTest(ViewerTest):
@@ -564,7 +560,7 @@ class NoNewsTest(ViewerTest):
 
     def test_an_error_there(self):
         self.check()
-        self.fleet.write("anvil", ".local/state/fleetdoctor/shown.json", "{not json")
+        self.fleet.write("anvil", ".local/state/fleet/doctor/shown.json", "{not json")
         self.assertSaidOnce("shown.json: cannot read it")
 
     def test_no_fleetdoctor_at_main_command(self):

@@ -1,7 +1,7 @@
 """The results store: the last result per machine, kept between runs.
 
-results.json lives in $XDG_STATE_HOME/fleetdoctor/ (by default
-~/.local/state/fleetdoctor/). It is replaced whole, by writing a temp file
+results.json lives in $XDG_STATE_HOME/fleet/doctor/ (by default
+~/.local/state/fleet/doctor/). It is replaced whole, by writing a temp file
 and renaming it over the old one, so a run that dies mid-write leaves the
 previous results readable. Writers hold the results lock (locks.py) around
 their read-change-write; readers need no lock.
@@ -37,12 +37,17 @@ class ResultsError(Exception):
     """results.json cannot be read. str() is the message to show."""
 
 
-def state_dir() -> Path:
-    """$XDG_STATE_HOME/fleetdoctor, else ~/.local/state/fleetdoctor."""
+def state_home() -> Path:
+    """$XDG_STATE_HOME, else ~/.local/state."""
     base = os.environ.get("XDG_STATE_HOME", "")
     if not os.path.isabs(base):  # the XDG spec says to ignore relative paths
         base = os.path.join(Path.home(), ".local", "state")
-    return Path(base) / "fleetdoctor"
+    return Path(base)
+
+
+def state_dir() -> Path:
+    """fleet/doctor in state_home()."""
+    return state_home() / "fleet" / "doctor"
 
 
 @dataclass

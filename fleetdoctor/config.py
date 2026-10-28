@@ -1,7 +1,15 @@
 """Config loading and validation, and the one way it is written.
 
-The only module that reads the config file. Everything else gets a Config with
-every default filled in, so no other code reads TOML or guesses a default.
+The only module that reads the config file, and the list of machines. Everything
+else gets a Config with every default filled in, so no other code reads TOML or
+guesses a default.
+
+The machines are the lines of ~/.config/fleet/hosts, the list every Fleet tool
+shares (https://github.com/Frestina/fleet/blob/main/HOSTS.md), each named by
+its label and reached with ssh at its target. On the main machine the config's
+skip leaves some of them out; on a viewer, main names the main machine's line.
+Fleet doctor writes the hosts file only when there is none (ensure_hosts, for
+init), and never after.
 
 Fleet doctor writes to the config only by appending a [[leave]] or an
 [[approve]] table (add_leave, add_approve), so every byte the user wrote
@@ -17,6 +25,7 @@ import fcntl
 import os
 import re
 import shlex
+import socket
 import stat
 import tomllib
 from collections.abc import Iterator
@@ -67,7 +76,7 @@ _MAIN_KEYS = (
     "notify",
     "stale_after",
     "ssh_options",
-    "machines",
+    "skip",
     "stow",
     "repo",
     "file",
@@ -76,7 +85,7 @@ _MAIN_KEYS = (
     "approve",
     "leave",
 )
-_VIEWER_KEYS = ("main", "main_command", "ssh_options", "machine")
+_VIEWER_KEYS = ("main", "main_command", "ssh_options")
 
 _REQUIRED = object()
 
@@ -87,8 +96,16 @@ class ConfigError(Exception):
 
 @dataclass(frozen=True)
 class Machine:
+    """A line of the hosts file: its label, whether it is this machine, and
+    what ssh is given to reach it when that is not the label."""
+
     name: str
     local: bool = False
+    target: str = ""
+
+    @property
+    def ssh_target(self) -> str:
+        return self.target or self.name
 
 
 @dataclass(frozen=True)
@@ -151,18 +168,23 @@ class Leave:
 @dataclass(frozen=True)
 class Config:
     """One loaded config. A viewer's has `main` set, no machines, and only
-    main_command, ssh_options and machine besides."""
+    main_command and ssh_options besides.
+
+    hosts is every line of the hosts file. machines is what the main machine
+    checks: hosts without skip.
+    """
 
     path: Path
     main: str | None = None
     main_command: str = DEFAULT_MAIN_COMMAND
-    # On a viewer: its own name in the main machine's list, when it is checked too.
+    # On a viewer: its own label, the hosts file's line for this machine.
     machine: str | None = None
     mode: str = "manual"
     unattended: bool = False
     notify: str = "auto"
     stale_after: datetime.timedelta = datetime.timedelta(hours=2)
     ssh_options: tuple[str, ...] = ()
+    hosts: tuple[Machine, ...] = ()
     machines: tuple[Machine, ...] = ()
     stow: Stow | None = None
     repos: tuple[Repo, ...] = ()
@@ -180,13 +202,118 @@ class Config:
     def machine_names(self) -> tuple[str, ...]:
         return tuple(m.name for m in self.machines)
 
+    def target(self, name: str) -> str | None:
+        """What ssh is given for the hosts line labelled name, or None."""
+        return next((m.ssh_target for m in self.hosts if m.name == name), None)
 
-def config_path() -> Path:
-    """$XDG_CONFIG_HOME/fleetdoctor/config.toml, else ~/.config/fleetdoctor/config.toml."""
+
+def config_home() -> Path:
+    """$XDG_CONFIG_HOME, else ~/.config."""
     base = os.environ.get("XDG_CONFIG_HOME", "")
     if not os.path.isabs(base):  # the XDG spec says to ignore relative paths
         base = os.path.join(Path.home(), ".config")
-    return Path(base) / "fleetdoctor" / "config.toml"
+    return Path(base)
+
+
+def config_path() -> Path:
+    """fleet/doctor/config.toml in config_home()."""
+    return config_home() / "fleet" / "doctor" / "config.toml"
+
+
+def hosts_path() -> Path:
+    """The list of machines every Fleet tool shares: fleet/hosts in config_home()."""
+    return config_home() / "fleet" / "hosts"
+
+
+# The header every Fleet tool writes into a new hosts file (HOSTS.md).
+HOSTS_TEMPLATE = """\
+# Your machines, one per line, read by every Fleet tool:
+#
+#   <label>  <ssh target>  [<hostname>]
+#
+# The target is whatever you would type after `ssh`. The line whose hostname
+# is the machine a tool runs on is read there without ssh, so the same file
+# works when copied to your other machines.
+# Format: https://github.com/Frestina/fleet/blob/main/HOSTS.md
+#
+# For example:
+#
+#   desktop     desktop.lan      desktop
+#   homeserver  me@192.0.2.10    homeserver
+
+{short}  {short}  {name}
+"""
+
+
+def this_machine() -> Machine:
+    """This machine as a new hosts file lists it: by its short hostname."""
+    short = socket.gethostname().split(".")[0]
+    return Machine(short, local=True, target=short)
+
+
+def ensure_hosts() -> bool:
+    """Write the hosts file with this machine in it when there is none, never
+    over one, or a link to one. Whether it wrote it."""
+    path = hosts_path()
+    name = socket.gethostname()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(path, "x") as f:
+            f.write(HOSTS_TEMPLATE.format(short=name.split(".")[0], name=name))
+    except FileExistsError:
+        return False
+    except OSError as e:
+        raise ConfigError(f"cannot write {path}: {e.strerror}") from None
+    return True
+
+
+def hosts() -> tuple[Machine, ...]:
+    """Every line of the hosts file, as HOSTS.md says to read it, or
+    ConfigError saying why not."""
+    path = hosts_path()
+    try:
+        f = open(path, "rb")
+    except FileNotFoundError:
+        raise ConfigError(
+            f"no list of machines at {path}; fleetdoctor init writes one"
+        ) from None
+    except OSError as e:
+        raise ConfigError(f"cannot read {path}: {e.strerror}") from None
+    with f:
+        _check_safe(path, os.fstat(f.fileno()), "it says where checks and fixes run")
+        raw = f.read()
+    try:
+        text = raw.decode()
+    except UnicodeDecodeError as e:
+        raise ConfigError(f"{path}: not UTF-8 ({e.reason} at byte {e.start})") from None
+    here = socket.gethostname()
+    out: list[Machine] = []
+    for n, line in enumerate(text.splitlines(), 1):
+        words = line.split("#", 1)[0].split()
+        if not words:
+            continue
+        where = f"{path} line {n}"
+        label, target, hostname = (words + [None, None])[:3]
+        if target is None:
+            raise ConfigError(f"{where}: {label!r} has no ssh target")
+        if not is_alias(label):
+            raise ConfigError(
+                f"{where}: {label!r} cannot be a machine's name in Fleet "
+                "doctor (letters, digits, '.', '_' and '-', starting with a letter or digit)"
+            )
+        if any(m.name == label for m in out):
+            raise ConfigError(f"{where}: {label} is listed twice")
+        if target.startswith("-") or _CONTROL.search(target):
+            raise ConfigError(f"{where}: {target!r} is not an ssh target")
+        local = target == "local" or hostname in (here, here.split(".")[0])
+        out.append(Machine(label, local, "" if target in ("local", label) else target))
+    local = [m.name for m in out if m.local]
+    if len(local) > 1:
+        raise ConfigError(
+            f"{path}: {', '.join(local)} are each this machine (target local, or "
+            "this machine's hostname); only one line can be"
+        )
+    return tuple(out)
 
 
 def load(path: Path | str | None = None) -> Config:
@@ -206,22 +333,35 @@ def load(path: Path | str | None = None) -> Config:
         return _loads(f.read(), path)
 
 
-def _loads(text: bytes, path: Path) -> Config:
+def _loads(text: bytes, path: Path, machines: tuple[Machine, ...] | None = None) -> Config:
     try:
         data = tomllib.loads(text.decode())
     except UnicodeDecodeError as e:
         raise ConfigError(f"{path}: not UTF-8 ({e.reason} at byte {e.start})") from None
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"{path}: {e}") from None
+    for key, why in (("machines", "the machines are the hosts file, "
+                                  f"{hosts_path()}; remove [machines], and list in "
+                                  "skip = [...] any there Fleet doctor should not check"),
+                     ("machine", "the hosts file says which machine this is, by its "
+                                 "hostname; remove machine =")):
+        if key in data:
+            raise ConfigError(f"{path}: {key}: is gone: {why}")
+    if machines is None:
+        machines = hosts()  # its messages name the hosts file
     try:
-        return _parse(data, path)
+        return _parse(data, path, machines)
     except ConfigError as e:
         raise ConfigError(f"{path}: {e}") from None
 
 
-def from_text(text: str, path: Path | str | None = None) -> Config:
-    """The config text would be at path, or ConfigError; nothing is read or written."""
-    return _loads(text.encode(), config_path() if path is None else Path(path))
+def from_text(text: str, path: Path | str | None = None,
+              machines: tuple[Machine, ...] | None = None) -> Config:
+    """The config text would be at path, or ConfigError; nothing is written.
+
+    The machines are the hosts file's, read now, unless given.
+    """
+    return _loads(text.encode(), config_path() if path is None else Path(path), machines)
 
 
 def create(text: str, path: Path | str | None = None) -> Config:
@@ -365,8 +505,8 @@ def _read(fd: int) -> bytes:
     return b"".join(chunks)
 
 
-def _check_safe(path: Path, st: os.stat_result) -> None:
-    why = "it holds code that runs on every machine"
+def _check_safe(path: Path, st: os.stat_result,
+                why: str = "it holds code that runs on every machine") -> None:
     if not stat.S_ISREG(st.st_mode):
         raise ConfigError(f"refusing to run: {path} is not a regular file")
     if st.st_uid != os.getuid():
@@ -382,23 +522,13 @@ def _check_safe(path: Path, st: os.stat_result) -> None:
         )
 
 
-def _parse(data: dict, path: Path) -> Config:
-    if "machines" in data and "main" in data:
-        raise ConfigError(
-            "has both [machines] (a main machine's config) and main = (a viewer's); "
-            "keep one"
-        )
+def _parse(data: dict, path: Path, hosts: tuple[Machine, ...]) -> Config:
     if "main" in data:
-        return _viewer(data, path)
-    if "machines" not in data:
-        raise ConfigError(
-            "has neither [machines] nor main =; a main machine's config lists its "
-            "machines, a viewer's names the main machine"
-        )
-    return _main(data, path)
+        return _viewer(data, path, hosts)
+    return _main(data, path, hosts)
 
 
-def _viewer(data: dict, path: Path) -> Config:
+def _viewer(data: dict, path: Path, hosts: tuple[Machine, ...]) -> Config:
     for key in data:
         if key in _MAIN_KEYS and key not in _VIEWER_KEYS:
             raise ConfigError(
@@ -406,27 +536,30 @@ def _viewer(data: dict, path: Path) -> Config:
                 "is a viewer's (it has main =)"
             )
     _known_keys(data, "", _VIEWER_KEYS)
+    main = _alias(_take(data, "", "main", str), "main")
+    if not any(m.name == main for m in hosts):
+        raise ConfigError(f"main: {main!r} is not a machine in {hosts_path()}, where the "
+                          "main machine is named by its label")
     return Config(
         path=path,
-        main=_alias(_take(data, "", "main", str), "main"),
+        main=main,
         main_command=_path(
             _take(data, "", "main_command", str, DEFAULT_MAIN_COMMAND), "main_command"
         ),
         # Its own, for its call to the main machine, under the same rules.
         ssh_options=_ssh_options(_take(data, "", "ssh_options", str, ""), "ssh_options"),
         # The list is on the main machine: a name not in it matches no fix.
-        machine=_alias(_take(data, "", "machine", str), "machine")
-        if "machine" in data else None,
+        machine=next((m.name for m in hosts if m.local), None),
+        hosts=hosts,
     )
 
 
-def _main(data: dict, path: Path) -> Config:
-    for key in ("main_command", "machine"):
-        if key in data:
-            raise ConfigError(f"{key}: only goes with main = in a viewer's config")
+def _main(data: dict, path: Path, hosts: tuple[Machine, ...]) -> Config:
+    if "main_command" in data:
+        raise ConfigError("main_command: only goes with main = in a viewer's config")
     _known_keys(data, "", _MAIN_KEYS)
 
-    machines = _machines(_take(data, "", "machines", dict))
+    machines = _machines(hosts, _take(data, "", "skip", list, []))
     names = tuple(m.name for m in machines)
     stow = _stow(data["stow"], names) if "stow" in data else None
     checks = tuple(_check(t, w, names) for t, w in _tables(data, "check"))
@@ -454,6 +587,7 @@ def _main(data: dict, path: Path) -> Config:
         notify=_choice(_take(data, "", "notify", str, "auto"), "notify", NOTIFY),
         stale_after=_duration(_take(data, "", "stale_after", str, "2h"), "stale_after"),
         ssh_options=_ssh_options(_take(data, "", "ssh_options", str, ""), "ssh_options"),
+        hosts=hosts,
         machines=machines,
         stow=stow,
         repos=repos,
@@ -465,25 +599,16 @@ def _main(data: dict, path: Path) -> Config:
     )
 
 
-def _machines(table: dict) -> tuple[Machine, ...]:
-    machines = []
-    for name, value in table.items():
-        where = _join("machines", name)
-        _alias(name, where)
-        if not isinstance(value, dict):
-            raise ConfigError(
-                f"{where}: must be a table, such as {{}} or {{ local = true }}"
-            )
-        _known_keys(value, where, ("local",))
-        machines.append(Machine(name, _take(value, where, "local", bool, False)))
+def _machines(hosts: tuple[Machine, ...], skip: list) -> tuple[Machine, ...]:
+    """The machines checked: the hosts file's, without those in skip."""
+    if not hosts:
+        raise ConfigError(f"{hosts_path()} lists no machines")
+    skipped = _machine_list(skip, "skip", tuple(m.name for m in hosts), empty_ok=True,
+                            among=f"a machine in {hosts_path()}")
+    machines = tuple(m for m in hosts if m.name not in skipped)
     if not machines:
-        raise ConfigError("machines: lists no machines")
-    local = [m.name for m in machines if m.local]
-    if len(local) > 1:
-        raise ConfigError(
-            f"machines: only the main machine is local = true, not {', '.join(local)}"
-        )
-    return tuple(machines)
+        raise ConfigError(f"skip: leaves none of the machines in {hosts_path()}")
+    return machines
 
 
 def _stow(value, names: tuple[str, ...]) -> Stow:
@@ -528,8 +653,8 @@ def _repo(table: dict, where: str, names: tuple[str, ...]) -> Repo:
     reference = _take(table, where, "reference", str, "upstream")
     if reference != "upstream" and reference not in names:
         raise ConfigError(
-            f'{where}.reference: must be "upstream" or a machine in [machines], '
-            f"not {reference!r}"
+            f'{where}.reference: must be "upstream" or a machine Fleet doctor '
+            f"checks, not {reference!r}"
         )
     return Repo(
         path=_path(_take(table, where, "path", str), f"{where}.path"),
@@ -817,7 +942,8 @@ def _path(value: str, where: str) -> str:
     return value
 
 
-def _machine_list(value, where: str, names: tuple[str, ...], empty_ok=False):
+def _machine_list(value, where: str, names: tuple[str, ...], empty_ok=False,
+                  among: str = "a machine Fleet doctor checks"):
     if not isinstance(value, list):
         raise ConfigError(f"{where}: must be a list of machines, not {_kind(value)}")
     if not value and not empty_ok:
@@ -826,7 +952,7 @@ def _machine_list(value, where: str, names: tuple[str, ...], empty_ok=False):
         if not isinstance(name, str):
             raise ConfigError(f"{where}[{i}]: must be a string, not {_kind(name)}")
         if name not in names:
-            raise ConfigError(f"{where}[{i}]: {name!r} is not in [machines]")
+            raise ConfigError(f"{where}[{i}]: {name!r} is not {among}")
     return tuple(value)
 
 
