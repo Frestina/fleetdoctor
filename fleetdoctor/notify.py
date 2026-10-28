@@ -8,9 +8,9 @@ GROUP, and only then marks exactly the items that went out as shown (news
 So news is never marked shown on a desktop where nothing appeared (a locked
 session, no notification daemon), and news that came in between stays news.
 
-notify comes from the main machine's answer and is decided here: auto is a
-badge where Fleetwatch's plugin directory is on this machine, else
-notifications. A badge only raises nothing and marks nothing.
+notify comes from the main machine's answer and is decided here: auto is
+notifications, since no panel shows a badge yet (fleetlog's, after the
+merge, will). A badge only raises nothing and marks nothing.
 
 When the main machine cannot be reached, it says so in one notification,
 once for each time it goes away. So it does when the main machine answers
@@ -39,8 +39,6 @@ from fleetdoctor.show import EXIT_ATTENTION, EXIT_CLEAN, SCHEMA
 
 SAID = "no-news-said"
 UNREACHABLE, NO_NEWS = "unreachable", "no news"  # what the note says was said
-# Where Omarchy keeps Fleetwatch, under the config home.
-FLEETWATCH = ("omarchy", "plugins", "io.github.frestina.fleetwatch")
 APP = "Fleet doctor"
 GROUP = 3  # more news than this goes in one notification
 _GROUP_LINES = 10  # items a grouped notification spells out
@@ -54,15 +52,10 @@ _FIELDS = {
 }
 
 
-def fleetwatch_here() -> bool:
-    """Whether Fleetwatch is installed on this machine."""
-    return config.config_home().joinpath(*FLEETWATCH).is_dir()
-
-
 def how(notify: str) -> str:
     """badge, notification or both: the config's notify as it holds here."""
     if notify == "auto":
-        return "badge" if fleetwatch_here() else "notification"
+        return "notification"
     return notify
 
 

@@ -472,7 +472,7 @@ class ViewerInitTest(ViewerTest):
                 self.assertFalse(self.config.exists())
                 self.assertEqual(self.systemd.calls("systemctl"), [])
 
-    def test_the_notification_timer_defaults_to_yes_without_fleetwatch(self):
+    def test_the_notification_timer_defaults_to_yes(self):
         code, out, err = self.init("v", "1", "y", "")
         self.assertEqual(code, 0, out + err)
         self.assertIn("every 10 minutes? [Y/n]", out)
@@ -480,11 +480,10 @@ class ViewerInitTest(ViewerTest):
         self.assertEqual(self.systemd.calls("systemctl")[-1],
                          "--user enable --now fleetdoctor-notify.timer")
 
-    def test_with_fleetwatch_it_defaults_to_no(self):
+    def test_with_fleetwatch_it_defaults_to_yes_too(self):
         self.fleet.mkdir("bench", ".config/omarchy/plugins/io.github.frestina.fleetwatch")
         code, out, err = self.init("v", "1", "y", "")
         self.assertEqual(code, 0, out + err)
-        self.assertIn("shows it in its badge already. [y/N]", out)
-        self.assertIn("Not installed; fleetdoctor timers install --notify installs it "
-                      "later.", out)
-        self.assertEqual(self.systemd.calls("systemctl"), [])
+        self.assertNotIn("badge", out)
+        self.assertIn("every 10 minutes? [Y/n]", out)
+        self.assertIn("installed fleetdoctor-notify.timer", out)

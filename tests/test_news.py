@@ -430,30 +430,25 @@ class NotifyTest(ViewerTest):
 
 
 class NotifySettingTest(ViewerTest):
-    def fleetwatch(self):
-        self.fleet.mkdir("bench", ".config/" + "/".join(notify.FLEETWATCH))
+    FLEETWATCH = ".config/omarchy/plugins/io.github.frestina.fleetwatch"
 
-    def test_auto_is_a_notification_without_fleetwatch(self):
+    def test_auto_is_a_notification(self):
         self.drift("a", "a is here")
         self.check()
         self.assertEqual(self.timer()[0], 0)
         self.assertEqual(len(self.notifier.calls()), 1)
+        self.assertEqual(self.news(), [])
 
-    def test_auto_is_a_badge_with_fleetwatch_here(self):
-        self.fleetwatch()
+    def test_auto_is_a_notification_with_fleetwatch_here(self):
+        # 019 made it a badge there, for a Fleetwatch section never built.
+        self.fleet.mkdir("bench", self.FLEETWATCH)
         self.drift("a", "a is here")
         self.check()
         code, out, err = self.timer()
-        self.assertEqual((code, out), (0, ""), err)
-        self.assertEqual(self.notifier.calls(), [])
-        self.assertEqual(len(self.news()), 1)  # nothing marked
-
-    def test_fleetwatch_on_the_main_machine_does_not_count(self):
-        self.fleet.mkdir("anvil", ".config/" + "/".join(notify.FLEETWATCH))
-        self.drift("a", "a is here")
-        self.check()
-        self.assertEqual(self.timer()[0], 0)
+        self.assertEqual(code, 0, err)
+        self.assertIn("notified: ", out)
         self.assertEqual(len(self.notifier.calls()), 1)
+        self.assertEqual(self.news(), [])  # marked shown
 
     def test_badge_raises_nothing_and_both_raises_them(self):
         self.drift("a", "a is here")
@@ -461,19 +456,15 @@ class NotifySettingTest(ViewerTest):
         self.write_config('notify = "badge"\n')
         self.assertEqual(self.timer()[0], 0)
         self.assertEqual(self.notifier.calls(), [])
-        self.fleetwatch()
         self.write_config('notify = "both"\n')
         self.assertEqual(self.timer()[0], 0)
         self.assertEqual(len(self.notifier.calls()), 1)
         self.assertEqual(self.news(), [])
 
     def test_how_resolves_auto(self):
-        with mock.patch.object(notify, "fleetwatch_here", return_value=True):
-            self.assertEqual(notify.how("auto"), "badge")
-        with mock.patch.object(notify, "fleetwatch_here", return_value=False):
-            self.assertEqual(notify.how("auto"), "notification")
-            for setting in ("badge", "notification", "both"):
-                self.assertEqual(notify.how(setting), setting)
+        self.assertEqual(notify.how("auto"), "notification")
+        for setting in ("badge", "notification", "both"):
+            self.assertEqual(notify.how(setting), setting)
 
 
 class UnreachableTest(ViewerTest):

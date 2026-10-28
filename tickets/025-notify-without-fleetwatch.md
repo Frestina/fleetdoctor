@@ -37,7 +37,7 @@ would hear no news there.
 
 ## Done when
 
-- [ ] `notify = "auto"` raises notifications on a viewer with Fleetwatch's
+- [x] `notify = "auto"` raises notifications on a viewer with Fleetwatch's
       plugin directory, and marks them shown.
-- [ ] `init` on a viewer with Fleetwatch installed defaults the timer to yes.
-- [ ] Nothing in `fleetdoctor/` names Fleetwatch's plugin directory.
+- [x] `init` on a viewer with Fleetwatch installed defaults the timer to yes.
+- [x] Nothing in `fleetdoctor/` names Fleetwatch's plugin directory.

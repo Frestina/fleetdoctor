@@ -38,7 +38,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fleetdoctor import checks, collect, config, notify, run, show, timers, viewer
+from fleetdoctor import checks, collect, config, run, show, timers, viewer
 from fleetdoctor.checks import fields, shown
 from fleetdoctor.checks.stow import judge as stow_judge
 from fleetdoctor.config import Config, Machine, Stow
@@ -597,11 +597,9 @@ def viewer_init(path: Path) -> int:
     config.create(text, path)
     print(f"Written to {path}; every fleetdoctor command here now goes to {main}.")
 
-    there = notify.fleetwatch_here()
     if _yes("\nInstall the notification timer, which raises "
-            f"{main}'s news here as desktop notifications every 10 minutes?"
-            + (" Fleetwatch is installed here, and shows it in its badge already."
-               if there else ""), default=not there):
+            f"{main}'s news here as desktop notifications every 10 minutes?",
+            default=True):
         try:
             timers.install(timers.NOTIFY)
         except timers.TimersError as e:
