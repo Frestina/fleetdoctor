@@ -29,8 +29,9 @@ reaches the others over ssh with one call per machine per run. The config says
 what is supposed to be shared, what is supposed to differ and on which machine,
 and which fixes may be applied without asking. Fleet doctor runs on demand,
 every hour, and as soon as an unreachable machine answers again. It ships as
-its own command, `fleetdoctor`, and Fleetwatch shows its results in a section
-of its popup.
+its own command, `fleetdoctor`, and tells the user about new drift with
+desktop notifications. It is one of the Fleet tools and is meant to merge into
+fleetlog, whose panel would then show its results (see Fleet tools).
 
 ### Terms
 
@@ -38,8 +39,8 @@ of its popup.
   carries out fixes. For the author, old-laptop, because it is always on.
 - **Checked machine**: any machine in the config's machine list, the main
   machine included (it checks itself locally, without ssh).
-- **Viewer**: a machine where the user looks at results, through the Fleetwatch
-  section or `fleetdoctor`. It asks the main machine for results and never
+- **Viewer**: a machine where the user looks at results, through `fleetdoctor`
+  and its notifications. It asks the main machine for results and never
   checks anything itself.
 - **Finding**: one piece of drift on one subject (a stow package, a repo, a
   file), on one machine or across machines.
@@ -50,7 +51,7 @@ of its popup.
 ## Who it is for
 
 The author first, with the three machines above. Also anyone else with a few
-Linux machines reachable over ssh, with or without Fleetwatch, and with a
+Linux machines reachable over ssh, with or without the other Fleet tools, and with a
 layout that is not the author's. Nothing may assume the author's paths,
 package names or machine names; they are only defaults that the first run
 proposes after looking around.
@@ -92,9 +93,9 @@ them.
 ```
   viewer (xps)                 main machine (old-laptop)            checked machines
  ┌──────────────────┐  ssh   ┌──────────────────────────────┐  ssh  ┌──────────────┐
- │ Fleetwatch popup │──────▶ │ fleetdoctor                  │─────▶ │ desktop      │
- │ fleetdoctor (cli)│        │  config.toml (source of truth│ bash  │ (bash only)  │
- │ notify timer     │ ◀───── │  results, shown, log         │ ◀──── │              │
+ │ fleetdoctor (cli)│──────▶ │ fleetdoctor                  │─────▶ │ desktop      │
+ │ notify timer     │        │  config.toml (source of truth│ bash  │ (bash only)  │
+ │                  │ ◀───── │  results, shown, log         │ ◀──── │              │
  └──────────────────┘  json  │  hourly + retry timer        │ facts └──────────────┘
                              │  checks itself locally       │
                              └──────────────────────────────┘
@@ -137,15 +138,15 @@ ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o ForwardAgent=no [ssh_options] -- 
   `-A`, a `ForwardAgent` option, a bare word, or an option that stops the
   remote command from running (such as `-N`, `-n` or `-f`) is refused. A
   viewer has its own `ssh_options`, under the same rules, for its call to the
-  main machine: that call uses the viewer's agent, and on a viewer such as xps
-  Fleetwatch makes it on every refresh.
+  main machine: that call uses the viewer's agent, and the notification
+  timer makes it every 10 minutes.
 
 This is the pattern Fleetwatch already uses to collect, and the code may follow
 it closely.
 
 ### When it runs
 
-- **On demand:** `fleetdoctor check`, or "check now" in the Fleetwatch section.
+- **On demand:** `fleetdoctor check`.
 - **Hourly:** a systemd user timer on the main machine. Without lingering
   (`loginctl enable-linger`), user timers stop when the user logs out, so the
   first run offers to enable it and explains why. It does not enable it
@@ -279,7 +280,7 @@ complete and its judge found nothing.
 | | | Package stowed where the config says it should not be | `stow.unlink` (normal, removes links only) |
 | | | Stale link into the stow dir pointing at nothing | `stow.remove-stale-link` (normal) |
 | | | A plain file or other link where a stow link should be | `stow.replace` or `stow.adopt` (destructive) |
-| Dotfiles and git repos | Exists, branch, HEAD, upstream, ahead/behind against the last fetch, uncommitted and untracked files (names, capped). | Uncommitted changes | none: a commit needs a message from the user |
+| Setup repos (dotfiles) | Exists, branch, HEAD, upstream, ahead/behind against the last fetch, uncommitted and untracked files (names, capped). | Uncommitted changes | none: a commit needs a message from the user |
 | | | Unpushed commits | `git.push` (needs key) |
 | | | Behind its upstream, or behind the reference machine | `git.pull-ff` (needs key when the remote is ssh) |
 | | | Diverged, detached, or no upstream | none: rebasing rewrites history, report only |
@@ -299,9 +300,14 @@ Notes on the table:
 - **Git without fetching.** Checks read the last fetch and do not fetch by
   default, because a fetch may need the user's key. A repo rule can set
   `fetch = true` (useful for https remotes). Across machines, HEADs are
-  compared using the main machine's own copy of the repo. Unlike Fleetwatch,
-  which only shows each machine's own counts, Fleet doctor says "clean", so
-  HEADs that copy cannot place are unknown, never taken as clean.
+  compared using the main machine's own copy of the repo. Fleet doctor says
+  "clean", so HEADs that copy cannot place are unknown, never taken as clean.
+- **Which repos.** The repo check is for the repos that hold the setup, the
+  dotfiles above all, where a machine at another commit has drifted. Project
+  repos, and where work was left in them, are fleetlog's to show (see Fleet
+  tools), so `init` proposes the dotfiles repo only. Nothing stops a
+  `[[repo]]` rule for another repo; it is just not what the check is for,
+  until Fleet doctor merges into fleetlog.
 - **Git repos, in detail.** Each machine is judged against its own upstream
   as it last fetched it. With `reference = "upstream"`, a machine is also
   behind any machine whose branch follows the same upstream branch and whose
@@ -826,8 +832,8 @@ product for anyone who never opens the config:
 - the hourly run only reports and applies nothing (`unattended = false`)
 - an approval covers only the machine it was given on
 - "leave it" re-reports when the difference changes (`scope = "as-is"`)
-- findings show as a badge where Fleetwatch is installed, otherwise as a
-  notification (`notify = "auto"`, decided per viewer)
+- findings show as desktop notifications on viewers with the notification
+  timer (`notify = "auto"`; see Notifications)
 - mode is manual
 
 ### The machine list
@@ -953,9 +959,9 @@ On a viewer, in detail:
 - **Writing** is as on the main machine: the config is shown, written only
   when accepted (default no), as a new file, mode 600. It holds `main`,
   plus `ssh_options` when given.
-- **The notification timer** is then offered, defaulting to yes only when
-  Fleetwatch is not installed on the viewer: with it, the badge shows the
-  news already.
+- **The notification timer** is then offered, defaulting to yes: until
+  Fleet doctor merges into fleetlog, notifications are the only way news
+  reaches a viewer by itself.
 - This machine never takes the main machine's fixes: one for the main
   machine goes there through ssh, whatever line of the hosts file is this
   machine.
@@ -1009,7 +1015,8 @@ Exit codes, the same on the main machine and on a viewer:
 
 ### JSON
 
-`--json` output is a contract with Fleetwatch, so it carries a version and
+`--json` output is a contract with whatever displays it (the notification
+timer now, fleetlog's panel after the merge), so it carries a version and
 only grows in backwards-compatible ways within one version:
 
 ```json
@@ -1054,53 +1061,60 @@ only grows in backwards-compatible ways within one version:
   such as `stow.adopt` beside `stow.replace`. `fix` is the one proposed
   first. It is empty when there is no other fix.
 
-## Fleetwatch
+## Fleet tools
 
-Fleet doctor works without Fleetwatch. With Fleetwatch installed on a viewer:
+Fleet doctor is one of the Fleet tools, which share one list of machines
+(see The machine list) and one folder layout, and each works without the
+others. Two of them touch what Fleet doctor looks at:
 
-- **Fleetwatch reports, Fleet doctor judges.** Fleetwatch keeps showing git
-  ahead/behind as a plain number, for users without Fleet doctor. Whether that
-  number is drift is Fleet doctor's call, against the config. Fleetwatch never
-  colours or judges it, so the two tools never give conflicting verdicts.
-- Fleetwatch's `bin/fleetwatch` runs `fleetdoctor --json` when the command is
-  on the `PATH` and includes the result in its own JSON. Following
-  Fleetwatch's rule that `bin/fleetwatch` decides and `Fleetwatch.qml` only
-  displays, the QML shows a drift section and runs actions through
-  `bin/fleetwatch`, which calls `fleetdoctor`.
-- The section lists findings per machine with **Fix** and **Leave** actions,
-  unknowns, unreachable machines, and the stale notice. A destructive or
-  interactive fix, or a finding with alternatives, opens in a floating
-  terminal, the way Fleetwatch's uninstall does, so the confirmation, the
-  choice of fix and the diff appear where the user can read them.
-- Drift is not machine health. It does not raise Fleetwatch's health status to
-  warn or bad; it gets its own badge (see Open questions).
-- This lands in Fleetwatch after its v0.1.0 release, which is close, so Fleet
-  doctor does not hold that release up.
+- **Fleetwatch** shows machine health and no git state. It shows nothing of
+  Fleet doctor's either: drift is not machine health.
+- **fleetlog** shows where work was left in every repo on every machine:
+  commits not pushed, uncommitted changes, stashes. It reports and judges
+  nothing as drift.
+- **Fleet doctor** judges drift in the setup, against its config. Its repo
+  check is about the setup repos (see Which repos), so whether a project
+  repo is behind is never judged by two tools. For the dotfiles the two
+  overlap on facts until the merge: fleetlog lists unpushed or uncommitted
+  work there, as Fleet doctor's findings do. They read the same facts, so
+  they can differ only in when they last looked.
+
+Fleet doctor is meant to merge into fleetlog: `fleetlog drift` and `fleetlog
+fix`, one main machine and viewer setup, one set of timers and
+notifications, and its findings as a section in fleetlog's panel (ticket
+022), with Fix and Leave, unknowns, unreachable machines and the stale
+notice. A destructive or interactive fix, or a finding with alternatives,
+would open in a floating terminal, so the confirmation, the choice of fix
+and the diff appear where the user can read them. Whether it merges is
+decided after two weeks of use on real machines, by the test in Who it is
+for: did it show drift before the user found it by accident? Until then it
+is used through `fleetdoctor` and notifications.
 
 ## Notifications
 
-Findings reach the user through a Fleetwatch badge, a desktop notification once
-per new finding, or both, as `notify` says.
+Findings reach the user through a desktop notification once per new
+finding, as `notify` says. A badge, in fleetlog's panel after the merge, is
+the other way; until then nothing shows one.
 
 - The machine the user is sitting at asks the main machine for news. The main
   machine never pushes into another machine's desktop session: it cannot know
   where the user is, notifications would pile up on machines nobody is at,
   and raising one in another machine's session over ssh is fragile and close
   to breaking rule 3.
-- For Fleetwatch users the badge's fetch carries the news too.
-- Without Fleetwatch, a viewer that should show notifications runs a small
-  user timer (every 10 minutes). It is opt-in, offered by `init`, and only
-  for machines the user sits at. Each time, it asks the main machine for the
+- A viewer that should show notifications runs a small user timer (every
+  10 minutes). It is opt-in, offered by `init`, and only for machines the
+  user sits at. Each time, it asks the main machine for the
   news without marking it (`fleetdoctor news --json`), raises the
   notifications with `notify-send`, and only once they went out marks
   exactly those items shown (`fleetdoctor news --mark-shown <key>...`), so
   news is never marked shown on a desktop where nothing appeared: a locked
   or logged-out session, or no notification daemon. A second call, made
   only when there is news.
-- `notify = "auto"` is decided on the viewer, where it matters: the timer
-  takes `notify` from the main machine's answer and looks for Fleetwatch's
-  plugin directory on the viewer itself. A badge only (`badge`, or `auto`
-  with Fleetwatch there) raises no notification and marks nothing.
+- The timer takes `notify` from the main machine's answer. `auto` is
+  notifications on every viewer until a panel shows a badge; it is decided
+  on the viewer, so that after the merge it can be the badge where fleetlog's
+  panel is. A badge only (`badge`) raises no notification and marks nothing,
+  so until the merge it means no news reaches a viewer by itself.
 - When the timer cannot reach the main machine, it says so in one
   notification, "Fleet doctor: cannot reach <main>", once per outage. While
   the main machine is off nothing is checked anywhere, which the user must
@@ -1163,7 +1177,7 @@ per new finding, or both, as `notify` says.
 - The config contains code that runs on every machine, so it must be owned by
   the user and not writable by group or others.
 - Nothing runs as root, and no fix uses sudo.
-- Text from checked machines shown in Fleetwatch is rendered as plain text.
+- Text from checked machines shown in a panel is rendered as plain text.
 
 ## Acceptance scenarios
 
@@ -1221,8 +1235,10 @@ Each of these must hold, and each should have a test.
 - **Rewriting the config to record "leave it" as a domain rule.** The standard
   library cannot write TOML back with the user's comments intact; appending a
   table keeps the user's text untouched.
-- **Both tools judging git ahead/behind.** Two verdicts on the same fact break
-  trust in both.
+- **Two tools judging git ahead/behind.** Two verdicts on the same fact break
+  trust in both. Fleetwatch once showed each machine's counts beside Fleet
+  doctor's verdict; it now shows no git state, and project repos are
+  fleetlog's (see Fleet tools).
 - **The main machine notifying every machine.** See Notifications.
 - **Reading `~/.ssh/config` directly as the machine list.** See The machine
   list.
@@ -1235,5 +1251,6 @@ Each of these must hold, and each should have a test.
 
 ## Open questions
 
-1. **How does the drift badge look in Fleetwatch's bar** next to the health
-   count? To be settled in the Fleetwatch repo when the section is built.
+1. **How do findings look in fleetlog's panel**, and does its bar icon count
+   them with the projects that need attention? To be settled with the
+   merge, if Fleet doctor is kept.

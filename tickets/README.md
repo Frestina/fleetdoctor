@@ -74,12 +74,16 @@ At the end, a new user gets a working config by answering questions.
 | 020 | [First run on the main machine](020-init-main.md) | 007, 009, 010, 017 | done |
 | 021 | [First run on a viewer](021-init-viewer.md) | 018, 019 | done |
 
-### M5 Fleetwatch and release
+### M5 Live use and fleetlog
+
+At the end, it has been used on real machines, and its findings show in
+fleetlog's panel if it is kept.
 
 | # | Ticket | Depends on | Status |
 | --- | --- | --- | --- |
-| 022 | [Fleet doctor section in Fleetwatch](022-fleetwatch-section.md) (in the omarchy-fleetwatch repo) | 019 | blocked: Fleetwatch v0.1.0, badge design |
-| 023 | [README and live acceptance](023-readme-and-live-acceptance.md) | 020, 021, 024 | todo |
+| 022 | [Findings in fleetlog's panel](022-fleetlog-panel.md) (in the fleetlog repo) | 019 | blocked: the merge into fleetlog, panel design |
+| 023 | [README and live acceptance](023-readme-and-live-acceptance.md) | 020, 021, 024, 025 | todo |
+| 025 | [Notifications without Fleetwatch's badge](025-notify-without-fleetwatch.md) | 019, 021 | todo |
 
 ## Dependency graph
 
@@ -97,7 +101,8 @@ graph LR
   007 & 009 & 010 & 017 --> 020
   018 & 019 --> 021
   019 --> 022
-  020 & 021 & 024 --> 023
+  019 & 021 --> 025
+  020 & 021 & 024 & 025 --> 023
 ```
 
 006 to 011 are independent of each other and can be done in any order or in

@@ -9,8 +9,8 @@ Paths already ruled out are not here; they are under
 
 ## Open question
 
-- **How the drift badge looks in Fleetwatch's bar** next to the health count.
-  Blocks 022. To be settled in the omarchy-fleetwatch repo when 022 starts.
+- **How findings look in fleetlog's panel**, and whether its bar icon
+  counts them. Blocks 022. To be settled with the merge into fleetlog.
 
 ## Later
 
@@ -92,7 +92,7 @@ Paths already ruled out are not here; they are under
   author's machines are single-user. Found in 013.
 - **`--json` for `fleetdoctor fix`.** It prints one line per outcome; the
   results, `--json` included, show `fixed` and `failed` afterwards. Worth it
-  if Fleetwatch (022) wants the outcomes themselves. Found in 013.
+  if fleetlog's panel (022) wants the outcomes themselves. Found in 013.
 - **Notifications on the main machine itself.** The notification timer and
   `news --notify` run only on a viewer, as 019's scope says. A user who sits
   at the main machine, too, gets no notifications there. Running the news
@@ -105,9 +105,6 @@ Paths already ruled out are not here; they are under
   drift on a machine that is off goes unnoticed. Found in 019.
 - **An uninstall command**, like `fleetwatch --uninstall`. 023 documents
   removal by hand for now.
-- **Reading results through Fleetwatch's existing ssh call** to the main
-  machine, saving the viewer one connection per refresh. Only worth it if
-  connections become a problem.
 - **Severities on findings.** Out of scope for the first version; all drift is
   reported equally.
 - **macOS and other non-Linux machines.** Out of scope for the first version.
