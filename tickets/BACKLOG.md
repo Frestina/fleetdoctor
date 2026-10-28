@@ -140,3 +140,14 @@ Paths already ruled out are not here; they are under
   process, so a plugin still running from an old place is not caught until
   the user adds `process` by hand. Which name a plugin runs as is not
   something init can tell from its directory. Found in 020.
+- **"said so already" when it was not said.** When the notification timer
+  cannot reach the main machine and `notify-send` fails, `notify.run`
+  prints "cannot reach <main>, said so already" to the journal, though
+  nothing went out and no note was written. What it does is right (it says
+  it next time); only the message misleads. `_say_once` returns False for
+  both cases. Found in 023's rehearsal.
+- **An `uninstall` command.** Fleet's conventions ask every tool for
+  `<tool> uninstall`, listing what it added and asking before removing it.
+  Fleet doctor has none; the README says how to remove it by hand. Waits
+  for the decision on merging into fleetlog, whose uninstall would cover
+  it. Found in 023.

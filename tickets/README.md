@@ -82,7 +82,7 @@ fleetlog's panel if it is kept.
 | # | Ticket | Depends on | Status |
 | --- | --- | --- | --- |
 | 022 | [Findings in fleetlog's panel](022-fleetlog-panel.md) (in the fleetlog repo) | 019 | blocked: the merge into fleetlog, panel design |
-| 023 | [README and live acceptance](023-readme-and-live-acceptance.md) | 020, 021, 024, 025 | todo |
+| 023 | [README and live acceptance](023-readme-and-live-acceptance.md) | 020, 021, 024, 025 | in progress |
 | 025 | [Notifications without Fleetwatch's badge](025-notify-without-fleetwatch.md) | 019, 021 | done |
 
 ## Dependency graph

@@ -439,7 +439,7 @@ class UnknownTest(StowTest):
         self.assertEqual(list(self.fleet.root.rglob("pwned")), [])
 
     def test_link_targets_are_kept_but_never_shown_raw(self):
-        """Summaries reach Fleetwatch and notifications, not only plain()."""
+        """Summaries reach notifications, not only plain()."""
         self.stow_all()
         stale = "dotfiles/gone\n\x1b[31mred\u0085"
         elsewhere = "old\x1b]0;title\x07"

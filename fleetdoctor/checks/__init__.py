@@ -38,8 +38,8 @@ def fields(line: str) -> list[str]:
 def shown(text: str) -> str:
     """Text from a machine, for a summary: control characters written \\xNN.
 
-    Summaries quote what machines report and reach Fleetwatch and
-    notifications as well as the terminal. Facts keep the text as it was.
+    Summaries quote what machines report and reach notifications as well as
+    the terminal. Facts keep the text as it was.
     """
     return CONTROL.sub(lambda m: f"\\x{ord(m[0]):02x}", text)
 
