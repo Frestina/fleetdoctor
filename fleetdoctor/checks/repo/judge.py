@@ -5,7 +5,7 @@ across machines. With `reference = "upstream"`, a machine is also behind any
 machine on the same upstream branch whose HEAD holds its HEAD and more. With
 `reference = "<machine>"`, each other machine is compared with that one's
 HEAD. Commits are placed with the main machine's own clone of the repo
-(Clone), as Fleetwatch does; where it lacks a commit, a machine's own counts
+(Clone); where it lacks a commit, a machine's own counts
 are all there is to go on.
 
 Findings, by subject:

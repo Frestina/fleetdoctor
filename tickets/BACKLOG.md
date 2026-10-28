@@ -103,8 +103,11 @@ Paths already ruled out are not here; they are under
   laptop that sleeps would then raise one at every wake, often about the
   machine the user is at, before the retry checks it again. Revisit if
   drift on a machine that is off goes unnoticed. Found in 019.
-- **An uninstall command**, like `fleetwatch --uninstall`. 023 documents
-  removal by hand for now.
+- **An `uninstall` command.** Fleet's conventions ask every tool for
+  `<tool> uninstall`, listing what it added and asking before removing it.
+  Fleet doctor has none; the README says how to remove it by hand. Waits
+  for the decision on merging into fleetlog, whose uninstall would cover
+  it. Found in 019; the conventions since 023.
 - **Severities on findings.** Out of scope for the first version; all drift is
   reported equally.
 - **macOS and other non-Linux machines.** Out of scope for the first version.
@@ -146,8 +149,3 @@ Paths already ruled out are not here; they are under
   nothing went out and no note was written. What it does is right (it says
   it next time); only the message misleads. `_say_once` returns False for
   both cases. Found in 023's rehearsal.
-- **An `uninstall` command.** Fleet's conventions ask every tool for
-  `<tool> uninstall`, listing what it added and asking before removing it.
-  Fleet doctor has none; the README says how to remove it by hand. Waits
-  for the decision on merging into fleetlog, whose uninstall would cover
-  it. Found in 023.

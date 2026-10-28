@@ -145,7 +145,7 @@ tried is logged on the main machine.
 | Check | Reports | Fix |
 | --- | --- | --- |
 | Stow links (`[stow]`) | a package not stowed, or partly; stowed where a rule says it should not be; a stale link into the stow dir; a plain file or other link where a stow link should be | `stow.link`, `stow.unlink`, `stow.remove-stale-link`; `stow.replace` or `stow.adopt` (destructive) |
-| Setup repos (`[[repo]]`) | uncommitted changes; unpushed commits; behind its upstream or another machine; diverged, detached or no upstream | `git.push` (needs key); `git.pull-ff`; none for the rest |
+| Setup repos (`[[repo]]`) | uncommitted changes; unpushed commits; behind its upstream or another machine; diverged, detached or no upstream | `git.push` (needs key); `git.pull-ff` (needs key when the remote is ssh); none for the rest |
 | Config files (`[[file]]`) | missing where it should be; content that differs; a plain file on one machine and a link on another | `file.copy` (destructive over an existing file) |
 | Tools and plugins (`[[tool]]`) | a command, plugin directory or running process that resolves somewhere else than it should, or than on the other machines; versions that differ | none: updating is installing, and restarting would disturb what runs |
 | Your own (`[[check]]`) | whatever your snippet prints | your snippet, if you give one |
@@ -159,14 +159,14 @@ nothing, and a missing `git` or `stow` read "unknown", never clean.
 
 Every fix has a class:
 
-- **normal**: links, unlinks, copies a missing file, pulls fast-forward. May
-  be approved to run without asking.
+- **normal**: links, unlinks, copies a missing file, pulls fast-forward from
+  an https or local remote. May be approved to run without asking.
 - **destructive**: deletes or overwrites a file, which a diff shows first.
   Always asks, default no, whatever is approved; with no terminal to ask on it
   refuses.
-- **needs key**: needs your ssh key, such as a push. It always waits for you,
-  and runs in a terminal on the machine you sit at (`ssh -t` through your own
-  ssh config), so your key prompt appears in front of you.
+- **needs key**: needs your ssh key: a push, or a pull over ssh. It always
+  waits for you, and runs in a terminal on the machine you sit at (`ssh -t`
+  through your own ssh config), so your key prompt appears in front of you.
 
 And the config has a mode:
 
@@ -268,17 +268,19 @@ The timers run as systemd user services, which do not see your login
 session's ssh agent unless the session hands it to systemd. On the main
 machine the hourly run needs to reach every machine; on a viewer the
 notification timer needs to reach the main machine. Try it the way the
-services will, before relying on them:
+services will, before relying on them, with each machine's ssh target from the
+hosts file (its second field) and any `ssh_options` the config will have:
 
 ```
 systemd-run --user --wait --pipe -- \
-  ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o ForwardAgent=no crate true
+  ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o ForwardAgent=no <target> true
 ```
 
-If that fails, or an agent that asks before each use of a key would ask
-every hour, give the calls a key that works without your agent, and keep the
-agent out with `ssh_options = "-o IdentityAgent=none"` in the config of the
-machine that makes the call.
+If that fails, or an agent that asks before each use of a key asks now (and
+would every hour), give the calls a key that works without your agent, try
+again with `-o IdentityAgent=none` added, and when that works put
+`ssh_options = "-o IdentityAgent=none"` in the config of the machine that
+makes the call.
 
 Fleet doctor's own calls never forward your agent (`ForwardAgent=no`), so an
 hourly run cannot repoint the agent socket of a session you have open on a

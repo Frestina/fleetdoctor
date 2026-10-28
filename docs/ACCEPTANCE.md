@@ -59,18 +59,21 @@ ls ~/.config/systemd/user/ | grep fleetdoctor
 each machine. Staged findings then stand out.
 
 0.4. The calls work the way the timers will make them, without your session's
-agent. `[anvil]`, for bench and crate:
+agent, as the README's "The timers and your ssh agent" says. `<target>` is
+the machine's ssh target, the second field of its line in the hosts file,
+not its label. `[anvil]`, for bench's target and crate's:
 
 ```
 systemd-run --user --wait --pipe -- \
-  ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o ForwardAgent=no -o IdentityAgent=none bench true
+  ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o ForwardAgent=no <target> true
 ```
 
-`[bench]` and `[crate]`, the same for `anvil`. Each should exit 0 without a
-prompt. If they need `-o IdentityAgent=none` (or any other option) to work, or
-to keep a password manager's agent from asking, that goes into
-`ssh_options` in that machine's config in part 1. If one fails, stop here: the
-timers would read every machine as unreachable.
+`[bench]` and `[crate]`, the same for anvil's target. Each should exit 0
+without a prompt. If one fails, or a password manager's agent asks for
+approval, try it again with `-o IdentityAgent=none` added after
+`ForwardAgent=no`. Whichever options work go into `ssh_options` in that
+machine's config in part 1. If it still fails, stop here: the timers would
+read every machine as unreachable.
 
 ## 1. Install and first run (the README, followed)
 
@@ -89,7 +92,8 @@ only. Write the config. Say no to the timers for now.
 
 1.4. `[anvil]` `fleetdoctor check`. Read every finding. For each one, decide:
 fix it, leave it (`fleetdoctor leave`), or widen a rule. **Note any that
-showed drift you did not know about**: that is the test task 15 decides by.
+showed drift you did not know about**: that is the test in the spec's
+[Who it is for](../SPEC.md#who-it-is-for).
 Go on when every machine reads `clean`.
 
 1.5. `[anvil]` `fleetdoctor timers install`, and yes to lingering. Then
@@ -370,8 +374,9 @@ Do, `[bench]`: `fleetdoctor check` (it takes 20 seconds longer).
 
 Expect: crate `unknown`, never `clean`, with `unknown user.fd-accept fails:
 exit 3`, `unknown user.fd-accept silent: printed nothing`, and `unknown
-user.fd-accept slow: timed out after 20s`. Exit 1. A notification on each
-viewer within 10 minutes.
+user.fd-accept slow: timed out after 20s`. Exit 1. Within 10 minutes a
+notification of them on one viewer, bench or crate, whichever timer asks
+first, and not again on the other: news is shown once across all viewers.
 
 Then `fleetdoctor edit`: remove the three checks, so the slow one does not
 hold up every hourly call.
@@ -478,7 +483,7 @@ nothing, and anvil's timers are stopped as if it were off.
 
 Stage, on `[bench]` and `[crate]`: in `~/.config/fleet/doctor/config.toml`
 (the viewer's own, so edit it with your editor, not `fleetdoctor edit`), add
-`-o HostName=192.0.2.1` to `ssh_options`:
+`-o HostName=192.0.2.1` to `ssh_options`, after any options it has, such as:
 
 ```toml
 ssh_options = "-o IdentityAgent=none -o HostName=192.0.2.1"
@@ -491,8 +496,9 @@ Do, `[bench]` and `[crate]`: `fleetdoctor`
 
 Expect: `fleetdoctor: cannot reach the main machine, anvil: ssh: connect to
 host 192.0.2.1 port 22: Connection timed out`, exit 2, nothing on stdout.
-Within 10 minutes one notification, "Fleet doctor: cannot reach anvil", and no
-second one 10 minutes later.
+Within 10 minutes one notification on each viewer, "Fleet doctor: cannot
+reach anvil" (each viewer keeps its own note of having said it), and no second
+one 10 minutes later.
 
 Wait three hours. (Faster: before stopping the timers, set `stale_after =
 "10m"` with `fleetdoctor edit` and wait 15 minutes. Record which.) Then
@@ -500,7 +506,7 @@ remove the `HostName` option on both viewers.
 
 Expect, `[bench]` and `[crate]` `fleetdoctor`: it starts with "Fleet doctor
 hasn't run since <the time of the last run>", exit 1, and a notification of it
-on each viewer.
+on one viewer, whichever timer asks first, and not again on the other.
 
 Then `[anvil]` `systemctl --user start fleetdoctor-check.timer
 fleetdoctor-retry.timer` and `fleetdoctor check`; on the viewers the notice is
@@ -511,7 +517,8 @@ gone. Remove `stale_after` if you set it.
 Only live. Fleet doctor's calls use `ForwardAgent=no`, so they must leave a
 forwarded session's agent alone.
 
-Do, a few minutes before the hour, `[bench]`: `ssh -A crate`, and in that
+Do, a few minutes before the hour, `[bench]`: `ssh -A <crate's target>`
+(its hosts file target, or an alias in your ssh config), and in that
 session:
 
 ```
