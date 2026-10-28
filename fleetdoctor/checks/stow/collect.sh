@@ -205,7 +205,7 @@ for pkgdir in "$dir"/*/; do
       elif [[ -d $t ]]; then
         state=dir
       elif [[ -f $t ]]; then
-        state=file
+        state="file"
       elif [[ -e $t ]]; then
         state=other
       else

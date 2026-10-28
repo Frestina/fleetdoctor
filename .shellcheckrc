@@ -1,0 +1,4 @@
+# Config values and messages hold a literal "~/" on purpose: the scripts
+# match it ("~/"*) to expand it against the far side's $HOME, and print
+# paths in that form. Tilde expansion is never what is wanted there.
+disable=SC2088

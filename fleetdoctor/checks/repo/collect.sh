@@ -51,7 +51,7 @@ esac
 
 # Whatever points git at another repo, such as GIT_DIR, goes.
 # shellcheck disable=SC2046
-unset $(git rev-parse --local-env-vars)
+unset $(command git rev-parse --local-env-vars)
 export GIT_OPTIONAL_LOCKS=0
 git() { command git -c core.fsmonitor=false "$@"; }
 
