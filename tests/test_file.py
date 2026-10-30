@@ -351,6 +351,21 @@ class StowOwnedTest(FileTest):
             self.fleet.link(name, REL, "../../old/hosts")
         self.assertEqual(self.files(self.run_()), {})
 
+    def test_an_own_link_to_a_package_links_target_does_not_count(self):
+        for name in self.names:
+            theme = self.fleet.write(name, "themes/hosts", "old\n" if name == "crate" else HOSTS)
+            entry = self.fleet.path(name, f"dotfiles/fleetdrop/{REL}")
+            entry.unlink()
+            entry.symlink_to(theme)
+        self.stow("anvil")
+        self.fleet.link("bench", ".config/fleetdrop", "../dotfiles/fleetdrop/.config/fleetdrop")
+        self.fleet.link("crate", REL, self.fleet.path("crate", "themes/hosts"))
+        r = self.run_()
+        self.assertEqual(self.files(r), {})
+        self.assertIn(f"stow:crate:~/{REL}", self.found(r))
+        for name, state in (("anvil", "linked"), ("bench", "linked"), ("crate", "not-linked")):
+            self.assertIn(f"package\tfleetdrop\t{state}", r.machines[name].facts[ID])
+
     def test_stowed_content_is_the_reference(self):
         self.stow("anvil")
         self.fleet.link("bench", ".config/fleetdrop", "../dotfiles/fleetdrop/.config/fleetdrop")

@@ -4,9 +4,9 @@
 # to $HOME, which it has checked) before it.
 #
 # It removes the path only while it is still what the stow check reported: a
-# link, in $HOME once links are followed and not inside the stow dir, that
-# points into the stow dir at nothing. Anything else at the path is left
-# alone and the fix fails. A link already gone is nothing to do.
+# link, in $HOME once links are followed and not inside the stow dir, whose
+# first step into the stow dir finds nothing. Anything else at the path is
+# left alone and the fix fails. A link already gone is nothing to do.
 set -u
 
 home=${HOME:-}
@@ -70,12 +70,24 @@ owned() {
   return 1
 }
 
-if ! owned "$(readlink -m -- "$link")"; then
+if owned "$parent"; then
+  echo "$shown is inside $FD_DIR; left alone" >&2
+  exit 1
+fi
+fd_chain "$link"
+into=
+for hop in "${fd_hops[@]}"; do
+  if owned "$hop"; then
+    into=$hop
+    break
+  fi
+done
+if [[ -z $into ]]; then
   echo "$shown no longer points into $FD_DIR; left alone" >&2
   exit 1
 fi
-if owned "$parent"; then
-  echo "$shown is inside $FD_DIR; left alone" >&2
+if [[ -L $into ]]; then
+  echo "$shown leads to a link in $FD_DIR, so it is not stale; left alone" >&2
   exit 1
 fi
 

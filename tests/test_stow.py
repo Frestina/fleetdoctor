@@ -214,6 +214,115 @@ class OnlyTest(StowTest):
         self.assertEqual(r.findings[0].summary, "nvim is not in ~/dotfiles here")
 
 
+class PackageLinkTest(StowTest):
+    """A package file that is a link to an absolute path outside the stow dir."""
+
+    REL = ".config/nvim/lua/theme.lua"
+
+    def setUp(self):
+        super().setUp()
+        self.stow_all()
+        for name in self.names:
+            self.fleet.write(name, "themes/current.lua", "dark\n")
+            self.dotfiles(name, {"nvim": {".config/nvim/init.lua": "-- init\n"}})
+            self.fleet.link(name, f"dotfiles/nvim/{self.REL}", self.theme(name))
+
+    def theme(self, machine):
+        return self.fleet.path(machine, "themes/current.lua")
+
+    def test_a_stow_link_to_it_is_stowed(self):
+        for name in self.names:
+            self.stow(name, "nvim")
+        self.assertEqual(self.found(self.run_()), {})
+
+    def test_inside_a_folded_directory_it_is_stowed(self):
+        for name in self.names:
+            self.fleet.link(name, ".config/nvim", "../dotfiles/nvim/.config/nvim")
+        self.assertEqual(self.found(self.run_()), {})
+        self.assertEqual(self.found(self.run_(only={"nvim": ("anvil", "bench")})),
+                         {"stow:crate:nvim": ["stow.unlink"]})
+
+    def test_an_own_link_to_the_same_target_is_not_stowed(self):
+        self.stow("anvil", "nvim")
+        self.stow("bench", "nvim")
+        self.fleet.link("crate", self.REL, self.theme("crate"))
+        r = self.run_()
+        self.assertEqual(self.found(r), {
+            "stow:crate:nvim": ["stow.link"],
+            f"stow:crate:~/{self.REL}": ["stow.replace"],
+        })
+        by_id = {f.id: f for f in r.findings}
+        self.assertEqual(by_id["stow:crate:nvim"].facts["linked"], [])
+        self.assertIn("is a link to", by_id[f"stow:crate:~/{self.REL}"].summary)
+
+    def test_an_own_link_where_the_package_does_not_belong_is_nothing(self):
+        """The case 023's live run found: stowed, it said, and stow.unlink could not."""
+        self.stow("anvil", "nvim")
+        self.fleet.link("crate", self.REL, self.theme("crate"))
+        self.fleet.write("crate", ".config/nvim/init.lua", "-- my own\n")
+        self.assertEqual(self.found(self.run_(only={"nvim": ("anvil",)})), {})
+
+    def test_a_stow_link_where_the_package_does_not_belong_is_reported(self):
+        self.stow("anvil", "nvim")
+        self.stow("crate", "nvim", self.REL)
+        r = self.run_(only={"nvim": ("anvil",)})
+        self.assertEqual(self.found(r), {"stow:crate:nvim": ["stow.unlink"]})
+        self.assertEqual(r.findings[0].facts["linked"], [self.REL])
+
+    def test_a_link_to_a_stow_link_leads_to_the_entry(self):
+        self.stow("anvil", "nvim")
+        self.stow("bench", "nvim")
+        self.stow("crate", "nvim", ".config/nvim/init.lua")
+        self.fleet.link("crate", ".config/nvim/hop.lua",
+                        f"../../dotfiles/nvim/{self.REL}")
+        self.fleet.link("crate", self.REL, "../hop.lua")
+        self.assertEqual(self.found(self.run_()), {})
+
+    def test_another_packages_link_to_the_same_target(self):
+        self.stow("anvil", "nvim")
+        self.stow("bench", "nvim")
+        self.stow("crate", "nvim", ".config/nvim/init.lua")
+        self.fleet.link("crate", f"dotfiles/mine/{self.REL}", self.theme("crate"))
+        self.fleet.link("crate", self.REL, f"../../../dotfiles/mine/{self.REL}")
+        r = self.run_(packages=("nvim", "mine"), only={"mine": ("crate",)})
+        self.assertEqual(self.found(r), {f"stow:crate:~/{self.REL}": []})
+        self.assertIn("another package's file", r.findings[0].summary)
+
+    def test_another_packages_link_to_a_directory_is_not_in_the_way(self):
+        self.fleet.mkdir("crate", "themes/shared")
+        self.fleet.link("crate", "dotfiles/mine/.config/shared",
+                        self.fleet.path("crate", "themes/shared"))
+        self.fleet.link("crate", ".config/shared", "../dotfiles/mine/.config/shared")
+        self.dotfiles("crate", {"extra": {".config/shared/extra.conf": "x\n"}})
+        r = self.run_(packages=("mine", "extra"), only={"mine": ("crate",),
+                                                        "extra": ("crate",)})
+        self.assertEqual(self.found(r), {"stow:crate:extra": ["stow.link"]})
+
+    def test_a_dangling_link_in_a_package_leaves_no_stale_link(self):
+        self.fleet.link("crate", "dotfiles/mine/.old", "../gone/.old")
+        self.fleet.link("crate", ".old", "dotfiles/mine/.old")
+        self.fleet.link("crate", ".gone", "dotfiles/gone/.gone")
+        r = self.run_(packages=("mine",), only={"mine": ("crate",)})
+        self.assertEqual(self.found(r), {"stow:crate:~/.gone": ["stow.remove-stale-link"]})
+
+    def test_with_the_real_stow(self):
+        """Relative, since stow refuses an absolute link it would have to link."""
+        if shutil.which("stow") is None:
+            self.skipTest("stow not installed")
+        home = self.fleet.home("anvil")
+        stow = ["stow", "-d", home / "dotfiles", "-t", home]
+        self.fleet.link("anvil", "dotfiles/rel/.config/rel.lua", "../../../themes/current.lua")
+        subprocess.run([*stow, "rel"], check=True, capture_output=True)
+        self.assertEqual(self.found(self.run_(packages=("rel",), only={"rel": ("anvil",)})), {})
+        self.assertEqual(self.found(self.run_(packages=("rel",), only={"rel": ()})),
+                         {"stow:anvil:rel": ["stow.unlink"]})
+        subprocess.run([*stow, "-D", "rel"], check=True, capture_output=True)
+        self.assertFalse(self.fleet.path("anvil", ".config/rel.lua").is_symlink())
+
+        self.fleet.link("anvil", ".config/rel.lua", self.theme("anvil"))
+        self.assertEqual(self.found(self.run_(packages=("rel",), only={"rel": ()})), {})
+
+
 class StaleTest(StowTest):
     def test_a_removed_package_leaves_one_finding_per_link(self):
         """Scenario 2, detection."""

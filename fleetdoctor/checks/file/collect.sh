@@ -22,9 +22,10 @@
 #   global-ignore-line <line>
 #   package <name> <linked|not-linked>          a package in the stow dir
 #                                               holding the path, and whether
-#                                               the path is that package's
-#                                               file (a stowed link, or inside
-#                                               a folded directory)
+#                                               the path leads to that
+#                                               package's own entry (a stowed
+#                                               link, or inside a folded
+#                                               directory)
 #   local-ignore <package>                      its .stow-local-ignore exists
 #   local-ignore-line <package> <line>
 #
@@ -147,6 +148,7 @@ if [[ -e $home/.stow-global-ignore ]]; then
   fd_put global-ignore
   lines "$home/.stow-global-ignore" global-ignore-line
 fi
+fd_chain "$path"
 for pkgdir in "$dir"/*/; do
   pkgdir=${pkgdir%/}
   [[ -d $pkgdir ]] || continue
@@ -163,8 +165,10 @@ for pkgdir in "$dir"/*/; do
   done
   f=$pkgdir/$rel
   if [[ $held == yes ]] && { [[ -L $f ]] || [[ -e $f && ! -d $f ]]; }; then
-    # -ef follows links on both sides: the same file, so stow's own.
-    if [[ $path -ef $f ]]; then
+    # Reaching the package's entry, not ending at the same file: when the
+    # entry is a link, a machine's own link can end there too.
+    cpkg=$(readlink -f -- "$pkgdir") || exit 1
+    if fd_reaches "$cpkg/$rel"; then
       fd_put package "$pkg" linked
     else
       fd_put package "$pkg" not-linked

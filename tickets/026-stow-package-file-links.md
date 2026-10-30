@@ -40,8 +40,8 @@ package as stowed (partly) where an `only` rule says it should not be. The
 
 ## Done when
 
-- [ ] A machine's own link to the same target as a package's link reads as
+- [x] A machine's own link to the same target as a package's link reads as
       not stowed, and a real stow link to that package file still reads as
       stowed.
-- [ ] The spec says what counts as stowed for a package file that is a link.
-- [ ] `./tests/run` passes.
+- [x] The spec says what counts as stowed for a package file that is a link.
+- [x] `./tests/run` passes.

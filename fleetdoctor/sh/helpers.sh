@@ -25,3 +25,36 @@ fd_put() {
   done
   printf '%s\n' "${fields[*]}"
 }
+
+# fd_chain <path>: where the path leads, one link at a time, into the array
+# fd_hops: the path, then each link's target. Each has its parent directories
+# resolved and its last name kept, so a link on the way shows as itself and not
+# as where it ends. It stops at what is not a link, or after 40 links, as the
+# kernel does.
+fd_chain() {
+  local at=$1 parent target n
+  fd_hops=()
+  for ((n = 0; n <= 40; n++)); do
+    case ${at##*/} in
+      "" | . | ..) at=$(readlink -m -- "$at") ;;
+      *)
+        parent=$(readlink -m -- "${at%/*}/")
+        at=${parent%/}/${at##*/}
+        ;;
+    esac
+    fd_hops+=("$at")
+    [[ -L $at ]] || return 0
+    target=$(readlink -- "$at") || return 0
+    [[ $target == /* ]] || target=${at%/*}/$target
+    at=$target
+  done
+}
+
+# fd_reaches <entry>: whether fd_hops holds the entry.
+fd_reaches() {
+  local hop
+  for hop in "${fd_hops[@]}"; do
+    [[ $hop == "$1" ]] && return 0
+  done
+  return 1
+}

@@ -269,6 +269,18 @@ class PathTest(FixTest):
         self.assertIn("is outside $HOME once links are followed", out)
         self.assertTrue((outside / "link").is_symlink())
 
+    def test_a_link_reaching_a_link_in_the_stow_dir_is_not_stale_and_stays(self):
+        self.fleet.link("bench", "dotfiles/extra/.old", "../gone/.old")
+        link = self.fleet.link("bench", ".config/old", "../dotfiles/extra/.old")
+        self.main("check")
+        self.add_finding(Finding(
+            "stow", "bench", "~/.config/old", "stale", {},
+            fix=Fix("stow.remove-stale-link", "normal", "remove the link")))
+        code, out, _ = self.fix("stow:bench:~/.config/old")
+        self.assertEqual(code, 1)
+        self.assertIn("leads to a link in ~/dotfiles, so it is not stale", out)
+        self.assertTrue(link.is_symlink())
+
     def test_a_link_named_like_a_command_is_removed_and_runs_nothing(self):
         self.fleet.link("bench", ".config/$(touch pwned)", "../dotfiles/gone/x")
         self.fleet.link("bench", ".config/`touch pwned`", "../dotfiles/gone/y")

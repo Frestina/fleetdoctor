@@ -84,7 +84,7 @@ fleetlog's panel if it is kept.
 | 022 | [Findings in fleetlog's panel](022-fleetlog-panel.md) (in the fleetlog repo) | 019 | blocked: the merge into fleetlog, panel design |
 | 023 | [README and live acceptance](023-readme-and-live-acceptance.md) | 020, 021, 024, 025 | done |
 | 025 | [Notifications without Fleetwatch's badge](025-notify-without-fleetwatch.md) | 019, 021 | done |
-| 026 | [A package file that is a link counts as stowed elsewhere](026-stow-package-file-links.md) | 006 | todo |
+| 026 | [A package file that is a link counts as stowed elsewhere](026-stow-package-file-links.md) | 006 | done |
 | 027 | [Stow fixes and folding](027-stow-fixes-no-folding.md) | 013 | todo |
 
 ## Dependency graph

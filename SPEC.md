@@ -346,12 +346,22 @@ Notes on the table:
   `~/.local` to a depth set in the config (default 4), stays on one
   filesystem, and also covers every directory holding a path a stow package
   would manage. Links inside the stow dir itself, such as those seen through
-  a folded directory, are never stale links. When the stow dir is missing on
-  a machine, that is the one finding: its links are not reported as stale.
+  a folded directory, are never stale links, and neither is a link in `$HOME`
+  that reaches one: its first step into the stow dir finds something there,
+  and what that link points at is the dotfiles' business. When the stow dir
+  is missing on a machine, that is the one finding: its links are not
+  reported as stale.
 - **Stow links, in detail.** Each machine is judged on its own stow dir. A
-  file counts as stowed when its path in `$HOME` resolves to the package's
-  file, so folded directories count. A package directory may be a link, and
-  where it points counts as part of the stow dir. Files stow would ignore are
+  file counts as stowed when its path in `$HOME` leads to the package's own
+  entry: followed one link at a time, with parent directories resolved so
+  folded directories count, it reaches that entry. Ending at the same file is
+  not enough. A package file may itself be a link, and a machine's own link
+  to that link's target is not stowed: it is another link in the way, or
+  nothing at all where the package does not belong. A path whose first thing
+  in the stow dir is not the package's entry is another package's file, even
+  when that thing is a link leading out of the stow dir. A package directory
+  may be a link, and where it points counts as part of the stow dir. Files
+  stow would ignore are
   skipped, with stow's own rules: the package's `.stow-local-ignore`, else
   `~/.stow-global-ignore`, else stow's built-in list. Not stowed and partly
   stowed are one finding per package, and so is a package the config expects
@@ -371,8 +381,9 @@ Notes on the table:
   in the reference group: the main machine when it is in the group, otherwise
   the first in the config's machine list. A path that belongs to a stow
   package on a machine is the stow check's there, whatever state it is in, so
-  it is never reported twice. Where the path is the package's own file there
-  (a stow link, or inside a folded directory), its content still counts in
+  it is never reported twice. Where the path leads to the package's own entry
+  there, as the stow check reads it (a stow link, or inside a folded
+  directory), its content still counts in
   the comparison, so a stale copy on a machine whose stow dir lacks the file
   is not compared with nothing. A plain file or another link in stow's way
   does not count, so stray copies cannot outvote the right file. Whether the

@@ -24,23 +24,26 @@
 # since that list always ignores it. A package directory may be a link.
 # <state> says what is at <where>, which is <path>
 # or the first of its parent directories that is in the way:
-#   linked         <path> resolves to the package's file (a folded directory
-#                  counts)
+#   linked         <path> leads to the package's own entry, one link at a time
+#                  (a folded directory counts). Ending at the same file is not
+#                  enough when the entry is itself a link
 #   missing        nothing there, or only directories stow can make or unfold
 #   file, dir, other  a plain file, a directory, or something else. A plain
 #                  file's content is hashed, so a "leave it" rule notices an
 #                  edit; one that cannot be read ends the collector
 #   link           a link that does not resolve into the stow dir; <target>
 #                  is what it points at
-#   other-package  resolves to another file in the stow dir, <target>
+#   other-package  leads to something else in the stow dir, <target>: the first
+#                  thing there on the way
 #
 # "In the stow dir" here means in it once links are resolved, or in a
 # directory one of its packages links to.
 #
-# stale: a link pointing into the stow dir at something that no longer
-# exists. Looked for in $HOME itself, in ~/.config and ~/.local to FD_DEPTH,
-# on one filesystem, and in every directory holding a path a package would
-# manage. Links inside the stow dir itself are never reported.
+# stale: a link whose first step into the stow dir finds nothing there.
+# Looked for in $HOME itself, in ~/.config and ~/.local to FD_DEPTH, on one
+# filesystem, and in every directory holding a path a package would manage.
+# Links inside the stow dir itself are never reported, and neither is a link
+# that reaches one.
 set -u
 fd_need sha256sum
 
@@ -86,6 +89,14 @@ owned() {
   local r
   for r in "${roots[@]}"; do
     [[ $1 == "$r" || $1 == "$r"/* ]] && return 0
+  done
+  return 1
+}
+
+# stow_hop: the first of fd_hops in the stow dir, into hop. False with none.
+stow_hop() {
+  for hop in "${fd_hops[@]}"; do
+    owned "$hop" && return 0
   done
   return 1
 }
@@ -160,18 +171,20 @@ for pkgdir in "$dir"/*/; do
     rel=${f#"$pkgdir"/}
     t=$home/$rel
     parents[${t%/*}]=1
-    if [[ -L $f ]]; then
-      want=$(readlink -m -- "$f")
-    else
-      want=$cpkg/$rel
-    fi
+    want=$cpkg/$rel
     got=${gots[i]-$(readlink -m -- "$t")}
-    if [[ $got == "$want" ]]; then
+    # A path that is no link leads only to itself, and one that ends at a
+    # plain entry went through it: neither needs walking, link by link.
+    fd_hops=("$got")
+    if [[ -L $t && (-L $f || $got != "$want") ]]; then
+      fd_chain "$t"
+    fi
+    if fd_reaches "$want"; then
       fd_put file "$pkg" "$rel" linked "$rel" ""
       continue
     fi
-    if [[ -e $t ]] && owned "$got"; then
-      fd_put file "$pkg" "$rel" other-package "$rel" "$got"
+    if stow_hop && [[ -e $hop || -L $hop ]]; then
+      fd_put file "$pkg" "$rel" other-package "$rel" "$hop"
       continue
     fi
 
@@ -184,7 +197,8 @@ for pkgdir in "$dir"/*/; do
       if [[ -L $p ]]; then
         watch[$p]=1
         # Another package's folded directory: stow unfolds it itself.
-        owned "$(readlink -m -- "$p")" && continue
+        fd_chain "$p"
+        stow_hop && continue
         state=link at=$pre target=$(readlink -- "$p")
         break
       fi
@@ -246,9 +260,10 @@ for l in "${links[@]}" "${!watch[@]}"; do
   [[ -z ${seen[$l]:-} ]] || continue
   seen[$l]=1
   [[ -L $l && ! -e $l ]] || continue
-  owned "$(readlink -m -- "$l")" || continue
-  # A link inside the stow dir, seen through a folded directory, is the
-  # dotfiles' own, not a stale link in $HOME.
-  owned "$(readlink -f -- "${l%/*}")" && continue
+  fd_chain "$l"
+  stow_hop || continue
+  # A link inside the stow dir, seen through a folded directory or reached
+  # from $HOME, is the dotfiles' own, not a stale link in $HOME.
+  [[ -L $hop ]] && continue
   fd_put stale "${l#"$home"/}" "$(readlink -- "$l")"
 done
