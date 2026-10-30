@@ -384,6 +384,50 @@ class StowOwnedTest(FileTest):
         self.assertEqual(self.files(r), {})
         self.assertIn(f"stow:bench:~/{REL}", self.found(r))
 
+    ONLY = {"only": {"fleetdrop": ("anvil", "bench")}}
+
+    def test_other_content_where_only_leaves_the_package_out(self):
+        self.stow("anvil", "bench")
+        self.write("crate", text="old\n")
+        r = self.run_(stow=self.ONLY)
+        self.assertEqual(self.found(r), {f"file:crate:{PATH}": [("file.copy", "destructive")]})
+        self.assertIn("package\tfleetdrop\tnot-linked", r.machines["crate"].facts[ID])
+
+    def test_an_own_link_to_other_content_where_only_leaves_the_package_out(self):
+        self.stow("anvil", "bench")
+        self.fleet.write("crate", "old/hosts", "old\n")
+        self.fleet.link("crate", REL, "../../old/hosts")
+        r = self.run_(stow=self.ONLY)
+        self.assertEqual(self.found(r), {f"file:crate:{PATH}": []})
+
+    def test_no_file_where_only_leaves_the_package_out(self):
+        self.stow("anvil", "bench")
+        r = self.run_(stow=self.ONLY)
+        self.assertEqual(self.found(r), {f"file:crate:{PATH}": [("file.copy", "normal")]})
+
+    def test_a_machine_the_rule_leaves_out_too_gets_no_finding(self):
+        self.stow("anvil", "bench")
+        r = self.run_(stow=self.ONLY, machines=("anvil", "bench"))
+        self.assertEqual(self.found(r), {})
+
+    def test_the_same_content_where_only_leaves_the_package_out_is_clean(self):
+        self.stow("anvil", "bench")
+        self.write("crate")
+        self.assertEqual(self.found(self.run_(stow=self.ONLY)), {})
+
+    def test_stowed_where_only_leaves_the_package_out_is_one_stow_finding(self):
+        self.stow("anvil", "bench", "crate")
+        r = self.run_(stow=self.ONLY)
+        self.assertEqual(self.found(r), {"stow:crate:fleetdrop": [("stow.unlink", "normal")]})
+
+    def test_another_package_still_holds_the_path_where_only_leaves_one_out(self):
+        self.stow("anvil", "bench")
+        self.fleet.write("crate", f"dotfiles/extra/{REL}", HOSTS)
+        self.write("crate", text="old\n")
+        r = self.run_(stow=self.ONLY)
+        self.assertEqual(self.files(r), {})
+        self.assertIn(f"stow:crate:~/{REL}", self.found(r))
+
     def test_without_a_stow_section_nothing_is_owned(self):
         self.stow("anvil", "crate")
         self.write("bench")

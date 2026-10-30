@@ -47,9 +47,9 @@ Reproduced on the code before and after 026:
 
 ## Done when
 
-- [ ] A file with other content on a machine `only` leaves out is reported.
-- [ ] A machine `only` leaves out, without the file, gets the missing finding
+- [x] A file with other content on a machine `only` leaves out is reported.
+- [x] A machine `only` leaves out, without the file, gets the missing finding
       when the rule's `machines` includes it.
-- [ ] A package stowed where `only` says it should not be is still reported
+- [x] A package stowed where `only` says it should not be is still reported
       once, by the stow check.
-- [ ] `./tests/run` passes.
+- [x] `./tests/run` passes.

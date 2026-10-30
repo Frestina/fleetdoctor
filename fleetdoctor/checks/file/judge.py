@@ -14,7 +14,9 @@ directory), its content still counts in the comparison, so a stale copy on a
 machine whose stow dir lacks the file is not compared with nothing. A plain
 file or another link in stow's way does not count: stray copies must not
 outvote the right file. Whether a link or a plain file is compared only among
-the machines stow does not own.
+the machines stow does not own. On a machine an `only` rule leaves a package
+off, the package holds the path only where the path is its own file, which
+the stow check reports; anything else there is judged as on any other machine.
 
 Findings, all with the rule's path as subject:
 - missing: file.copy (normal) from the source, or no fix when no machine has
@@ -75,7 +77,7 @@ def judge(rule: File, stow: Stow | None, main: str | None,
         except ValueError as e:
             verdict.unknown[machine] = f"unreadable facts: {e}"
             continue
-        owners = _owners(stow, f)
+        owners = _owners(stow, machine, f)
         if owners:
             stows.add(machine)
             if f.linked & owners and f.resolves == "file" and f.content is not None:
@@ -191,13 +193,18 @@ def _kinds(path: str, agree: Mapping[str, _Facts]) -> list[Finding]:
     ]
 
 
-def _owners(stow: Stow | None, f: _Facts) -> set[str]:
-    """The packages the stow check judges on this machine that hold the path."""
+def _owners(stow: Stow | None, machine: str, f: _Facts) -> set[str]:
+    """The packages the stow check judges on this machine that hold the path.
+
+    A package `only` keeps off the machine holds it only where the path leads
+    to the package's own entry: the stow check reports nothing else there.
+    """
     if stow is None:
         return set()
     return {
         name for name, local in f.packages.items()
         if (stow.packages == "all" or name in stow.packages)
+        and (name not in stow.only or machine in stow.only[name] or name in f.linked)
         and not stow_judge.ignorer(local, f.global_ignore)(f.stow)
     }
 

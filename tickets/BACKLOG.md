@@ -49,6 +49,16 @@ Paths already ruled out are not here; they are under
   for stow's own link alone would cost a call per linked file, where a
   plain entry now costs none. No real layout does this, so it waits. Found
   in 026.
+- **Plain copies that agree can hide a stowed file that does not.** With
+  anvil stowed and bench and crate holding the same other content, the two
+  plain copies are the reference group. anvil is outside it, and the file
+  check reports nothing on a machine stow owns, so every machine reads clean
+  though the file differs. Before 028 this took a stow dir that lacks the
+  file; since 028 it also happens where `only` leaves the package off bench
+  and crate, which is the one way a file with other content there still goes
+  unreported. Reporting the difference on bench and crate, or across
+  machines, would close it; which of the two is a call for the spec. Found
+  in 028.
 - **Two more link shapes the stow check reads loosely.** A package's link to
   another package's file (`q/.x -> ../p/.x`) makes a path stowed from `p`
   read as linked for both, as it did before 026. A hand-made link with a
