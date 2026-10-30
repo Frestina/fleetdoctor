@@ -49,12 +49,6 @@ Paths already ruled out are not here; they are under
   for stow's own link alone would cost a call per linked file, where a
   plain entry now costs none. No real layout does this, so it waits. Found
   in 026.
-- **Stowed machines with no majority read clean.** With no reference group,
-  the "differs with no majority" finding is raised only when a machine stow
-  does not own has the file. So two stowed machines that differ, or three
-  that all differ, report nothing and read clean. Dropping
-  `and set(have) - stows` from that condition in `file/judge.py` reports
-  them, with no fix. Found in 028's review follow-ups.
 - **Two more link shapes the stow check reads loosely.** A package's link to
   another package's file (`q/.x -> ../p/.x`) makes a path stowed from `p`
   read as linked for both, as it did before 026. A hand-made link with a

@@ -26,7 +26,8 @@ Findings, all with the rule's path as subject:
 - a link to nothing: no fix
 - content differs from the reference group: file.copy over it (destructive)
   where it is a plain file stow does not own, else no fix
-- no reference group: one finding across machines listing the groups
+- no reference group: one finding across machines listing the groups, stowed
+  ones too, with no fix
 - a plain file where the others have a link, or the other way: no fix
 
 The source of a copy is the main machine when it is in the reference group,
@@ -115,7 +116,7 @@ def judge(rule: File, stow: Stow | None, main: str | None,
         source = main if main in ref.machines else ref.machines[0]
     for machine in missing:
         verdict.findings.append(_missing(rule.path, machine, have, ref, source))
-    if c.split and set(have) - stows:
+    if c.split:
         listed = "; ".join(f"{', '.join(g.machines)}: {_content(g.value)}"
                            for g in c.groups)
         verdict.findings.append(_finding(

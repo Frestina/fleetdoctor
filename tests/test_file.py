@@ -462,6 +462,21 @@ class StowOwnedTest(FileTest):
         self.assert_stowed_differs(r, "crate", "anvil", "bench")
         self.assertFalse(self.fleet.path("crate", REL).is_symlink())
 
+    def test_two_stowed_copies_that_differ_are_one_finding(self):
+        self.stow("anvil", "bench")
+        self.fleet.write("bench", f"dotfiles/fleetdrop/{REL}", "old\n")
+        r = self.run_(machines=("anvil", "bench"))
+        self.assertEqual(self.files(r), {f"file:*:{PATH}": []})
+        self.assertEqual(self.finding(r, f"file:*:{PATH}").machines, ("anvil", "bench"))
+
+    def test_three_stowed_copies_that_all_differ_are_one_finding(self):
+        self.stow("anvil", "bench", "crate")
+        self.fleet.write("bench", f"dotfiles/fleetdrop/{REL}", "old\n")
+        self.fleet.write("crate", f"dotfiles/fleetdrop/{REL}", "older\n")
+        r = self.run_()
+        self.assertEqual(self.found(r), {f"file:*:{PATH}": []})
+        self.assertEqual(len(self.finding(r, f"file:*:{PATH}").facts["groups"]), 3)
+
     def test_without_a_stow_section_nothing_is_owned(self):
         self.stow("anvil", "crate")
         self.write("bench")

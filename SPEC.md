@@ -390,7 +390,9 @@ Notes on the table:
   has no fix, since a copy would write into the dotfiles. The reference is
   still the largest group, so plain copies that agree can outnumber the
   stowed file: the finding then lands on the stowed machine, and which side
-  is right is the user's call. A plain file or another link in stow's way
+  is right is the user's call. With no largest group, the one finding across
+  machines covers stowed machines too, even when every machine with the file
+  is stowed, and has no fix. A plain file or another link in stow's way
   does not count, so stray copies cannot outvote the right file. Whether the
   path is a link or a plain file is compared only among machines stow does
   not own. `file.copy` over a file with other content is offered only where

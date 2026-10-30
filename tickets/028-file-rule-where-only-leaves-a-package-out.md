@@ -51,6 +51,9 @@ Reproduced on the code before and after 026:
   clean: plain copies that agree against a stowed file, and one machine's
   stowed copy against the others'. The user decided (2026-10-30), and the
   spec records it.
+- Review follow-ups, second round: with no largest group, the finding across
+  machines is raised when every machine with the file is stowed too. The
+  same gap, through `set(have) - stows`, and the same decision.
 
 ## Done when
 
@@ -66,3 +69,5 @@ Reproduced on the code before and after 026:
 - [x] With every machine stowed and one's dotfiles holding other content,
       that machine gets the finding, with no fix, also inside a folded
       directory, where the path is not itself a link.
+- [x] Two stowed machines that differ, and three stowed machines that all
+      differ, get the one finding across machines, with no fix.
