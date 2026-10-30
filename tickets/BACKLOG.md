@@ -129,11 +129,15 @@ Paths already ruled out are not here; they are under
   They write nothing to the repo's index, but they are the user's programs
   running on every hourly call. `-c filter.<driver>.clean=` per driver could
   turn them off; it would also change what the hash covers. Found in 012.
-- **init and `ssh_options`.** First run on the main machine has no
-  `ssh_options` to give its check, so a machine reached only with extra
-  options (`-o IdentityAgent=none`) reads unreachable there and is not
-  asked about. 021 lets a viewer's init take options; the main machine's
-  could do the same. Found in 020.
+- **init on the main machine and `ssh_options`, and `skip`.** It never
+  asks for `ssh_options`, so its one-off check calls every machine without
+  them: a machine reached only with extra options (`-o IdentityAgent=none`)
+  reads unreachable and is not asked about, and an agent that waits for
+  approval stalls each call (a locked password manager, about 45 seconds a
+  call in 023's live run). It also checks every machine in the hosts file
+  before `skip` can leave any out. A question for each, before the check,
+  as the viewer's init already asks for options. 023 declined the check and
+  added both by hand. Found in 020 and 023.
 - **init on a viewer asks no `main_command`.** It checks the main machine
   at the default `~/.local/bin/fleetdoctor`, so a main machine with Fleet
   doctor elsewhere reads as not installed, and the user writes the viewer's
@@ -149,10 +153,3 @@ Paths already ruled out are not here; they are under
   nothing went out and no note was written. What it does is right (it says
   it next time); only the message misleads. `_say_once` returns False for
   both cases. Found in 023's rehearsal.
-- **`init` on the main machine and `ssh_options`.** It never asks for
-  `ssh_options`, so its one-off check calls every machine with the user's
-  agent, which may wait for approval (a locked password manager stalled each
-  call about 45 seconds in 023's live run), and it checks every machine in the
-  hosts file before `skip` can leave any out. 023 declined the check and added
-  both by hand. A question for each, before the check, as the viewer's `init`
-  already does for its call. Found in 023.
