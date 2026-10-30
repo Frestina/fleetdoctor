@@ -394,7 +394,12 @@ Notes on the table:
   with other content is reported with no fix. With `same = false` there is
   no reference, so a missing file has no copy to offer either. A stow package
   holds the path only where the stow check judges it: a package in `packages`,
-  and a file stow's ignore lists keep. A file on a machine outside `machines`
+  and a file stow's ignore lists keep. On a machine an `only` rule leaves the
+  package off, it holds the path only when the path leads to its own entry
+  there, which the stow check reports; anything else at the path, or nothing
+  there, is judged as on any other machine, so a machine without the file
+  gets a finding unless the rule's `machines` leaves it out. A file on a
+  machine outside `machines`
   is not reported: listing machines says where a file is expected, not where
   it is forbidden.
 - **Why the location check looks in three places.** "A plugin is still
@@ -699,6 +704,11 @@ In detail:
   there into the dotfiles, which no approval of a re-link covers. There is
   no setting for it. A directory the user folded by hand still counts as
   stowed (see Built-in checks), and a fix leaves it as it is.
+- stow refuses a package file that is an absolute link, and the whole package
+  with it, unless a directory already folded by hand holds the file. So a
+  package with such a file not yet linked is offered no `stow.link`,
+  `stow.replace` or `stow.adopt`, and its finding names the file. A file
+  stow's ignore lists keep does not count.
 - `file.copy` over a file renames the copy over it, so it is replaced whole
   or not at all, and only while it is a plain file. It keeps its own
   permission bits, less any read or write bit the source lacks.

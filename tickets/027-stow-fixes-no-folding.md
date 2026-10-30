@@ -33,6 +33,13 @@ both say to stow such packages with `--no-folding`.
   out a fix: always `--no-folding` for `stow.link`, `stow.replace` and
   `stow.adopt`, with no setting.
 - `fix-stow.sh` (when it links) and `fix-replace.sh` pass the option.
+- stow refuses an absolute link in a package unless a fold already holds it,
+  so `--no-folding` would leave such a package with a fix that always fails.
+  The user decided (2026-10-30), and the spec records it: no `stow.link`,
+  `stow.replace` or `stow.adopt` for a package with such a file not yet
+  linked, and the finding names the file. Files stow's ignore lists keep do
+  not count. The stow collector reports the entries that are absolute links;
+  the judge decides.
 - The check keeps counting folded directories as stowed, since a user may
   have folded them by hand.
 - Tests: `stow.link` for a package whose directory is missing makes a real
@@ -45,4 +52,8 @@ both say to stow such packages with `--no-folding`.
 - [ ] `stow.link` of a partly stowed package whose one directory is already
       folded by hand leaves that fold in place, makes its other missing
       directory real, and the re-check reads the package stowed.
+- [ ] A package with an absolute link not yet linked is offered no stow fix
+      that links, and its finding names the file.
+- [ ] A package whose absolute link sits inside a directory already folded
+      is still offered `stow.link`, and that fix works with the real stow.
 - [ ] `./tests/run` passes.

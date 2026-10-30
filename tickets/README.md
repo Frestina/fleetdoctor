@@ -86,6 +86,7 @@ fleetlog's panel if it is kept.
 | 025 | [Notifications without Fleetwatch's badge](025-notify-without-fleetwatch.md) | 019, 021 | done |
 | 026 | [A package file that is a link counts as stowed elsewhere](026-stow-package-file-links.md) | 006 | done |
 | 027 | [Stow fixes and folding](027-stow-fixes-no-folding.md) | 013 | todo |
+| 028 | [A config file on a machine an only rule leaves out](028-file-rule-where-only-leaves-a-package-out.md) | 008 | todo |
 
 ## Dependency graph
 
@@ -107,6 +108,7 @@ graph LR
   020 & 021 & 024 & 025 --> 023
   006 --> 026
   013 --> 027
+  008 --> 028
 ```
 
 006 to 011 are independent of each other and can be done in any order or in
