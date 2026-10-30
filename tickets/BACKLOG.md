@@ -149,3 +149,10 @@ Paths already ruled out are not here; they are under
   nothing went out and no note was written. What it does is right (it says
   it next time); only the message misleads. `_say_once` returns False for
   both cases. Found in 023's rehearsal.
+- **`init` on the main machine and `ssh_options`.** It never asks for
+  `ssh_options`, so its one-off check calls every machine with the user's
+  agent, which may wait for approval (a locked password manager stalled each
+  call about 45 seconds in 023's live run), and it checks every machine in the
+  hosts file before `skip` can leave any out. 023 declined the check and added
+  both by hand. A question for each, before the check, as the viewer's `init`
+  already does for its call. Found in 023.

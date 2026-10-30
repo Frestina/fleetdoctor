@@ -576,22 +576,46 @@ start here.
 
 ## Results
 
+Run on 2026-10-30, everything from bench over ssh; the user went to crate only
+to take it off the network. Scenarios ran in the runbook's order, except 3,
+which ran while 1 waited for the hourly run, and 8 before 10, so that 9 and
+11 could share one hourly run.
+
 | Scenario | Date | Result | Notes |
 | --- | --- | --- | --- |
-| README followed (part 1) | | | |
-| 1. Dotfiles behind, pull waits | | | |
-| 2. Stale links removed | | | |
-| 3. Tool from the wrong place, three ways | | | |
-| 4. Missing, and a plain copy | | | Stand-in package, not the fleetdrop hosts file |
-| 5. Only one machine; as-is re-reports | | | |
-| 6. Failing, silent or slow check is unknown | | | |
-| 7. Unreachable, checked again when back | | | |
-| 8. Main machine unreachable, then stale | | | anvil stayed on; HostName blocked, timers stopped |
-| 9. Defaults change nothing hourly | | | |
-| 10. Auto: destructive asks, needs key waits | | | |
-| 11. Forwarded agent survives (live) | | | |
-| 12. Fix from a viewer, fixed only if clean | | | |
+| README followed (part 1) | 2026-10-30 | pass | A working setup, with two gaps: `init` on the main machine never asks for `ssh_options` and cannot skip a machine before its check (see the backlog), so its check was declined and both were added by hand. anvil's agent was locked, which stalled each call about 45 s until `-o IdentityAgent=none`. |
+| 1. Dotfiles behind, pull waits | 2026-10-30 | pass | crate "2 commits behind anvil, bench", `git.pull-ff` needs key (ssh remote); still open after the hourly run, crate's HEAD unchanged; the fix ran as `ssh -t` from bench, `fixed`. |
+| 2. Stale links removed | 2026-10-30 | pass | Reported right after crate's pull; `stow.remove-stale-link` `fixed`. |
+| 3. Tool from the wrong place, three ways | 2026-10-30 | pass | `path`, `command` and `process` findings on crate, both paths each, no fix. |
+| 4. Missing, and a plain copy | 2026-10-30 | pass | Stand-in package, not the fleetdrop hosts file. Diff first, Enter changed nothing, `1` replaced it, `fixed`. |
+| 5. Only one machine; as-is re-reports | 2026-10-30 | pass | Not reported with `only`; as-is rule re-reported "partly stowed" after the change, the always rule stayed left. |
+| 6. Failing, silent or slow check is unknown | 2026-10-30 | pass | crate `unknown` with "exit 3", "printed nothing", "timed out after 20s"; news raised once, on bench only. |
+| 7. Unreachable, checked again when back | 2026-10-30 | pass | crate suspended rather than powered off. Unreachable with ssh's error; checked by the retry 14 s before it answered our own ssh. |
+| 8. Main machine unreachable, then stale | 2026-10-30 | pass | anvil stayed on; HostName blocked, timers stopped, `stale_after = "10m"`. "cannot reach" once on each viewer, "said so already" 10 minutes later; the stale notice on bench only. |
+| 9. Defaults change nothing hourly | 2026-10-30 | pass | Fix log, crate's listings (timestamps included), every HEAD and status identical across the hourly run; both findings still open. |
+| 10. Auto: destructive asks, needs key waits | 2026-10-30 | pass | Both warnings in the hourly run's journal; only the approved normal `stow.link` ran, logged as asked from anvil. |
+| 11. Forwarded agent survives (live) | 2026-10-30 | pass | Across an hourly run that reached crate: 2 keys listed, the forwarded socket link unchanged, `ssh-keygen -Y sign` worked. |
+| 12. Fix from a viewer, fixed only if clean | 2026-10-30 | pass | `stow.link` approved on bench `fixed`, logged with bench's host name; a fix that exits 0 and changes nothing `failed: the re-check still finds it`. |
 
 Drift found in 1.4 that you did not know about:
 
--
+- None. Every stow difference matched the dotfiles' own table of which
+  package goes where, now `only` rules in the config.
+
+Found along the way:
+
+- **Bug, ticket 026:** a package file that is itself a link to an absolute
+  path outside the package (an nvim theme file linking into the desktop
+  environment's theme state) makes a machine's own link to the same place
+  read as that package stowed. Left on purpose until fixed.
+- **Bug, ticket 027:** the stow fixes run `stow` without `--no-folding`, so
+  `stow.link` on bench folded a whole directory into the stow dir. For a
+  package like the Fleet hosts file that would put every tool's own files
+  into the dotfiles repo.
+- **ssh rate limits bit three times**, as the ground rules warn: a viewer's
+  `news --mark-shown` was refused once after a burst (the news came again
+  on the other viewer, as designed), and twice our own commands met
+  "cannot reach the main machine". Space your own ssh calls to the main
+  machine during a run like this one.
+- **An agent that remembers approvals** (until the vault locks) never asked
+  for the key during needs-key fixes; they ran without a prompt.

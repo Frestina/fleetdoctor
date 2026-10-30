@@ -41,9 +41,9 @@ acceptance scenario has been seen to hold on a real fleet.
 
 ## Done when
 
-- [ ] README followed on a fresh machine by someone else (or an agent) gets a
+- [x] README followed on a fresh machine by someone else (or an agent) gets a
       working setup.
-- [ ] All 12 scenarios recorded as passing, scenario 11 live.
+- [x] All 12 scenarios recorded as passing, scenario 11 live.
 - [x] The runbook expects news (scenario 6's unknowns, scenario 8's stale
       notice) on one viewer, not on each; "cannot reach anvil" stays on each.
 - [x] The runbook's 0.4 tries the call as the README does, without

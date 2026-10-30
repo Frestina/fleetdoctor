@@ -82,8 +82,10 @@ fleetlog's panel if it is kept.
 | # | Ticket | Depends on | Status |
 | --- | --- | --- | --- |
 | 022 | [Findings in fleetlog's panel](022-fleetlog-panel.md) (in the fleetlog repo) | 019 | blocked: the merge into fleetlog, panel design |
-| 023 | [README and live acceptance](023-readme-and-live-acceptance.md) | 020, 021, 024, 025 | in progress |
+| 023 | [README and live acceptance](023-readme-and-live-acceptance.md) | 020, 021, 024, 025 | done |
 | 025 | [Notifications without Fleetwatch's badge](025-notify-without-fleetwatch.md) | 019, 021 | done |
+| 026 | [A package file that is a link counts as stowed elsewhere](026-stow-package-file-links.md) | 006 | todo |
+| 027 | [Stow fixes and folding](027-stow-fixes-no-folding.md) | 013 | todo |
 
 ## Dependency graph
 
@@ -103,6 +105,8 @@ graph LR
   019 --> 022
   019 & 021 --> 025
   020 & 021 & 024 & 025 --> 023
+  006 --> 026
+  013 --> 027
 ```
 
 006 to 011 are independent of each other and can be done in any order or in
