@@ -428,6 +428,40 @@ class StowOwnedTest(FileTest):
         self.assertEqual(self.files(r), {})
         self.assertIn(f"stow:crate:~/{REL}", self.found(r))
 
+    def lacks(self, *machines):
+        for machine in machines:
+            self.fleet.path(machine, f"dotfiles/fleetdrop/{REL}").unlink()
+
+    def assert_stowed_differs(self, r, machine, *others):
+        self.assertEqual(self.found(r), {f"file:{machine}:{PATH}": []})
+        summary = self.finding(r, f"file:{machine}:{PATH}").summary
+        self.assertIn(f"from {', '.join(others)} (", summary)
+
+    def test_plain_copies_that_agree_where_only_leaves_the_package_out(self):
+        self.stow("anvil")
+        self.write("bench", "crate", text="old\n")
+        r = self.run_(stow={"only": {"fleetdrop": ("anvil",)}})
+        self.assert_stowed_differs(r, "anvil", "bench", "crate")
+
+    def test_plain_copies_that_agree_where_the_stow_dir_lacks_the_file(self):
+        self.stow("anvil")
+        self.lacks("bench", "crate")
+        self.write("bench", "crate", text="old\n")
+        self.assert_stowed_differs(self.run_(), "anvil", "bench", "crate")
+
+    def test_one_stowed_copy_with_other_content(self):
+        self.stow("anvil", "bench", "crate")
+        self.fleet.write("crate", f"dotfiles/fleetdrop/{REL}", "old\n")
+        self.assert_stowed_differs(self.run_(), "crate", "anvil", "bench")
+
+    def test_a_folded_copy_with_other_content_gets_no_fix(self):
+        self.stow("anvil", "bench")
+        self.fleet.link("crate", ".config/fleetdrop", "../dotfiles/fleetdrop/.config/fleetdrop")
+        self.fleet.write("crate", f"dotfiles/fleetdrop/{REL}", "old\n")
+        r = self.run_()
+        self.assert_stowed_differs(r, "crate", "anvil", "bench")
+        self.assertFalse(self.fleet.path("crate", REL).is_symlink())
+
     def test_without_a_stow_section_nothing_is_owned(self):
         self.stow("anvil", "crate")
         self.write("bench")

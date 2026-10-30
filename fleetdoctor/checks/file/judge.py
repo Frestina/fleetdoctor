@@ -8,12 +8,14 @@ and a plain file with the same bytes agree on content; that they are not the
 same kind of file is a finding of its own, with no fix.
 
 A path that belongs to a stow package on a machine is the stow check's there,
-whatever state it is in: this judge reports nothing for it on that machine.
-Where the path is that package's own file (stowed, or in a folded
-directory), its content still counts in the comparison, so a stale copy on a
-machine whose stow dir lacks the file is not compared with nothing. A plain
-file or another link in stow's way does not count: stray copies must not
-outvote the right file. Whether a link or a plain file is compared only among
+whatever state it is in: this judge reports no state for it on that machine.
+The stow check does not compare content, though. Where the path is that
+package's own file (stowed, or in a folded directory), its content counts in
+the comparison, so a stale copy on a machine whose stow dir lacks the file is
+not compared with nothing, and such a machine outside the reference gets the
+finding, with no fix: a copy would write into the dotfiles. A plain file or
+another link in stow's way does not count: stray copies must not outvote the
+right file. Whether a link or a plain file is compared only among
 the machines stow does not own. On a machine an `only` rule leaves a package
 off, the package holds the path only where the path is its own file, which
 the stow check reports; anything else there is judged as on any other machine.
@@ -23,7 +25,7 @@ Findings, all with the rule's path as subject:
   the file, the machines that have it do not agree, or `same = false`
 - a link to nothing: no fix
 - content differs from the reference group: file.copy over it (destructive)
-  where it is a plain file, else no fix
+  where it is a plain file stow does not own, else no fix
 - no reference group: one finding across machines listing the groups
 - a plain file where the others have a link, or the other way: no fix
 
@@ -127,18 +129,17 @@ def judge(rule: File, stow: Stow | None, main: str | None,
         return verdict
 
     for machine, content in c.outside:
-        if machine in stows:
-            continue
         verdict.findings.append(_finding(
             machine, rule.path,
             f"{rule.path} differs here ({_content(content)}) from "
             f"{', '.join(ref.machines)} ({_content(ref.value)})",
             {**content, "reference": ref.value["sha256"], "source": source},
             # Over a plain file only: through a link it would change a file
-            # elsewhere, and in place of one the path's kind would change.
+            # elsewhere, and in place of one the path's kind would change. Inside
+            # a folded directory the path is no link, but it is in the dotfiles.
             fix=Fix("file.copy", "destructive",
                     f"copy {rule.path} from {source} over the one here")
-            if have[machine].kind == "file" else None,
+            if have[machine].kind == "file" and machine not in stows else None,
         ))
     verdict.findings.extend(_kinds(
         rule.path, {m: have[m] for m in ref.machines if m not in stows}))

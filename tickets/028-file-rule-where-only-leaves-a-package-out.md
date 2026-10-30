@@ -45,6 +45,13 @@ Reproduced on the code before and after 026:
   missing finding, and the package stowed there gives the stow finding once
   and no file finding.
 
+- Review follow-ups: a stowed machine outside the reference gets the
+  "differs here" finding, with no fix. `judge` skipped it, leaving such a
+  difference to a stow check that does not compare content, so these read
+  clean: plain copies that agree against a stowed file, and one machine's
+  stowed copy against the others'. The user decided (2026-10-30), and the
+  spec records it.
+
 ## Done when
 
 - [x] A file with other content on a machine `only` leaves out is reported.
@@ -53,3 +60,9 @@ Reproduced on the code before and after 026:
 - [x] A package stowed where `only` says it should not be is still reported
       once, by the stow check.
 - [x] `./tests/run` passes.
+- [x] With anvil stowed and bench and crate holding the same other content,
+      with `only` and with a stow dir that lacks the file, anvil gets the
+      finding, naming bench and crate, with no fix.
+- [x] With every machine stowed and one's dotfiles holding other content,
+      that machine gets the finding, with no fix, also inside a folded
+      directory, where the path is not itself a link.
