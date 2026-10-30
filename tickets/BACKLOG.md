@@ -55,13 +55,6 @@ Paths already ruled out are not here; they are under
   trailing slash to a package entry that is a link
   (`~/d -> <stow dir>/pkg/d/`) skips that entry in `fd_chain` and reads as a
   link in the way: drift, never clean. stow writes neither. Found in 026.
-- **`stow.unlink` can fold.** `stow -D` refolds a directory left holding
-  links into one package: with `a` and `b` both linked in `~/.config/x`,
-  unlinking `b` turned `~/.config/x`, and `~/.config` above it, into one link
-  into `a`, so later writes land in the dotfiles. 027's goal says a stow fix
-  never folds, but its scope and the spec cover only the fixes that link, so
-  `fix-stow.sh` still runs `-D` plain. stow's `--no-folding` stops the
-  refold; checked with stow 2.4.1. Found in 027.
 - **Three link shapes where `stow.link` still fails.** The spec's rule goes by
   whether an absolute link is linked yet, and stow is stricter. It refuses a
   package whose absolute link has its own hand-made link in `$HOME`, not a

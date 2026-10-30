@@ -42,6 +42,9 @@ both say to stow such packages with `--no-folding`.
   the judge decides.
 - The check keeps counting folded directories as stowed, since a user may
   have folded them by hand.
+- Review follow-ups: `stow.unlink` passes `--no-folding` too. Plain `stow -D`
+  refolds what is left, up to `~/.config` itself. The user decided
+  (2026-10-30), and the spec records it.
 - Tests: `stow.link` for a package whose directory is missing makes a real
   directory with links in it.
 
@@ -57,3 +60,6 @@ both say to stow such packages with `--no-folding`.
 - [x] A package whose absolute link sits inside a directory already folded
       is still offered `stow.link`, and that fix works with the real stow.
 - [x] `./tests/run` passes.
+- [x] `stow.unlink` of one of two packages sharing a directory leaves that
+      directory and its parents real, with the other package's links in it,
+      and the re-check finds nothing.

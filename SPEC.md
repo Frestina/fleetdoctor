@@ -698,12 +698,14 @@ In detail:
   reports the change it made in the dotfiles as a diff. It adopts that one
   file itself rather than running `stow --adopt`, which would take every
   plain file in the package's way. A `~/.stowrc` stops both, as below.
-- Every stow fix that links runs `stow --no-folding`: a directory the package
-  needs is made as a real directory with links in it, never one link into
-  the stow dir. A folded directory would put whatever programs later write
-  there into the dotfiles, which no approval of a re-link covers. There is
-  no setting for it. A directory the user folded by hand still counts as
-  stowed (see Built-in checks), and a fix leaves it as it is.
+- Every stow fix runs `stow --no-folding`: a directory the package needs is
+  made as a real directory with links in it, never one link into the stow
+  dir, and `stow.unlink` does not fold what its links leave behind. A folded
+  directory would put whatever programs later write there into the dotfiles,
+  which no approval of a re-link covers. There is no setting for it. A
+  directory `stow.unlink` empties stays, empty. A directory the user folded
+  by hand still counts as stowed (see Built-in checks), and a fix leaves it
+  as it is.
 - stow refuses a package file that is an absolute link, and the whole package
   with it, unless a directory already folded by hand holds the file. So a
   package with such a file not yet linked is offered no `stow.link`,

@@ -506,6 +506,25 @@ class StowFixTest(FixTest):
         self.assertEqual(len(self.fleet.calls("bench")), calls)
         self.assertFalse(os.path.lexists(self.fleet.path("bench", ".config/app")))
 
+    def test_unlink_folds_nothing_it_leaves_behind(self):
+        # keep and drop share ~/.local/share/x; only drop is in ~/.local/share/emptied.
+        for package, rel in (("keep", ".local/share/x/one"),
+                             ("drop", ".local/share/x/two"),
+                             ("drop", ".local/share/emptied/three")):
+            self.fleet.write("bench", f"dotfiles/{package}/{rel}", "x\n")
+            self.link("bench", package, rel)
+        self.use(self.config_text + 'only.drop = ["anvil"]\n')
+        self.main("check")
+        code, out, err = self.fix("stow:bench:drop", "stow:bench:starship")
+        self.assertEqual(code, 0, out + err)
+        for rel in (".local", ".local/share", ".local/share/x", ".local/share/emptied"):
+            self.assertFalse(self.fleet.path("bench", rel).is_symlink(), rel)
+        self.assertTrue(self.fleet.path("bench", ".local/share/x/one").is_symlink())
+        self.assertFalse(os.path.lexists(self.fleet.path("bench", ".local/share/x/two")))
+        self.assertEqual(os.listdir(self.fleet.path("bench", ".local/share/emptied")), [])
+        self.main("check")
+        self.assertEqual(self.states()[1]["bench"], "clean")
+
     def test_a_conflict_fails_and_changes_nothing(self):
         self.fleet.path("bench", ".bashrc").unlink()
         self.fleet.path("bench", ".profile").unlink()
