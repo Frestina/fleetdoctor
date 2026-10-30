@@ -29,10 +29,10 @@ both say to stow such packages with `--no-folding`.
 
 ## Scope
 
-- Decide, and record in the spec: always `--no-folding` for `stow.link`,
-  `stow.replace` and `stow.adopt`, or a `[stow]` setting (`folding = false`
-  by default), or follow what the machine already does. Ask the user.
-- `fix-stow.sh` and `fix-replace.sh` pass the option.
+- The user decided (2026-10-30), and the spec records it under Carrying
+  out a fix: always `--no-folding` for `stow.link`, `stow.replace` and
+  `stow.adopt`, with no setting.
+- `fix-stow.sh` (when it links) and `fix-replace.sh` pass the option.
 - The check keeps counting folded directories as stowed, since a user may
   have folded them by hand.
 - Tests: `stow.link` for a package whose directory is missing makes a real
@@ -40,7 +40,9 @@ both say to stow such packages with `--no-folding`.
 
 ## Done when
 
-- [ ] The decision is in the spec.
 - [ ] A stow fix on a package whose directory is missing leaves a real
-      directory (under the default), and the re-check reads it stowed.
+      directory, and the re-check reads it stowed.
+- [ ] `stow.link` of a partly stowed package whose one directory is already
+      folded by hand leaves that fold in place, makes its other missing
+      directory real, and the re-check reads the package stowed.
 - [ ] `./tests/run` passes.
