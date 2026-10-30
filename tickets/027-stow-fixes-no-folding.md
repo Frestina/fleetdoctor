@@ -47,13 +47,13 @@ both say to stow such packages with `--no-folding`.
 
 ## Done when
 
-- [ ] A stow fix on a package whose directory is missing leaves a real
+- [x] A stow fix on a package whose directory is missing leaves a real
       directory, and the re-check reads it stowed.
-- [ ] `stow.link` of a partly stowed package whose one directory is already
+- [x] `stow.link` of a partly stowed package whose one directory is already
       folded by hand leaves that fold in place, makes its other missing
       directory real, and the re-check reads the package stowed.
-- [ ] A package with an absolute link not yet linked is offered no stow fix
+- [x] A package with an absolute link not yet linked is offered no stow fix
       that links, and its finding names the file.
-- [ ] A package whose absolute link sits inside a directory already folded
+- [x] A package whose absolute link sits inside a directory already folded
       is still offered `stow.link`, and that fix works with the real stow.
-- [ ] `./tests/run` passes.
+- [x] `./tests/run` passes.

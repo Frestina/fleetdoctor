@@ -9,8 +9,9 @@
 #
 # Nothing is destroyed until stow has linked. The thing in the way is moved
 # aside, into a new directory beside it, and is checked there against what
-# the user was shown. Then stow links the packages. When stow fails, or what
-# was moved aside is not what was shown, it goes back and nothing changed.
+# the user was shown. Then stow links the packages, with --no-folding (see
+# fix-stow.sh). When stow fails, or what was moved aside is not what was
+# shown, it goes back and nothing changed.
 #   replace: what was moved aside is deleted.
 #   adopt: the plain file moved aside replaces the package's own file, which
 #     must also still be what was shown, so the link now leads to it. Only
@@ -141,7 +142,7 @@ if [[ $FD_ACTION == adopt ]]; then
   fi
 fi
 
-if ! out=$(stow --dir="$dir" --target="$home" -S "${FD_PACKAGES[@]}" 2>&1); then
+if ! out=$(stow --dir="$dir" --target="$home" --no-folding -S "${FD_PACKAGES[@]}" 2>&1); then
   # stow ends with "All operations aborted."; its first conflict says why.
   why=$(grep -m 1 -- '^ *\* ' <<<"$out")
   why=${why#*\* }

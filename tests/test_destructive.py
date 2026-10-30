@@ -107,6 +107,26 @@ class PlainCopyTest(DestructiveTest):
                                              "fixed"])
         self.assertEqual(self.main("check")[0], 0)
 
+    def test_a_fix_makes_a_missing_directory_real(self):
+        for kind in ("stow.replace", "stow.adopt"):
+            with self.subTest(kind=kind):
+                self.fleet.write("bench", "dotfiles/fleetdrop/.local/share/fleetdrop/queue",
+                                 "x\n")
+                self.main("check")
+                code, out, err = self.ask(self.id, "--use", kind, answers="y\n")
+                self.assertEqual(self.outcomes(out)[0], f"fixed {self.id}", out + err)
+                self.assertEqual(code, 0)
+                for rel in (".local", ".local/share", ".local/share/fleetdrop"):
+                    self.assertFalse(self.fleet.path("bench", rel).is_symlink(), rel)
+                self.assertTrue(self.fleet.path("bench", ".local/share/fleetdrop/queue")
+                                .is_symlink())
+                self.assertTrue(self.plain.is_symlink())
+                # Back to a plain copy and nothing under ~/.local for the next kind.
+                self.plain.unlink()
+                self.plain.write_text(OLD)
+                self.package.write_text(HOSTS)
+                shutil.rmtree(self.fleet.path("bench", ".local"))
+
     def test_an_empty_answer_leaves_it(self):
         calls = len(self.fleet.calls("bench"))
         for answers in ("\n", "", "y\n", "yes\n", "3\n", "n\n"):

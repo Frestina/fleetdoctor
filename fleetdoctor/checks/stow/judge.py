@@ -14,6 +14,10 @@ Findings, by subject:
   the facts, so its fingerprint changes when it is edited.
 - the stow dir itself, when it is missing on the machine
 
+The fixes run stow --no-folding, which refuses a whole package over one
+absolute link it would have to link. So a package with such a file not yet
+linked gets no fix that links, and its findings name the file.
+
 Facts come from the checked machine and are not trusted. Facts that do not
 read as collect.sh writes them make that machine unknown, never clean.
 """
@@ -78,6 +82,7 @@ class _File:
 class _Package:
     files: list[_File] = field(default_factory=list)
     ignore: list[str] | None = None  # its .stow-local-ignore, when it has one
+    absolute: set[str] = field(default_factory=set)  # files that are absolute links
 
 
 @dataclass
@@ -129,8 +134,11 @@ def _machine(stow: Stow, machine: str, facts: _Facts) -> list[Finding]:
             if linked:
                 findings.append(_unlink(stow, machine, name, linked))
             continue
+        refused = sorted(f.path for f in files
+                         if f.path in package.absolute and f.state != "linked")
         if missing:
-            findings.append(_link(machine, name, linked, sorted(missing), len(files)))
+            findings.append(_link(machine, name, linked, sorted(missing), len(files),
+                                  refused))
         for f in files:
             if f.state in _IN_THE_WAY and f.path not in missing:
                 way = in_the_way.setdefault(
@@ -142,6 +150,8 @@ def _machine(stow: Stow, machine: str, facts: _Facts) -> list[Finding]:
                     way["packages"].append(name)
                 # The package's own file is there, not a directory of it.
                 way["own"] = way.get("own", False) or f.path == f.at
+                if refused:
+                    way["absolute"] = sorted({*way.get("absolute", ()), *refused})
 
     for at, way in sorted(in_the_way.items()):
         findings.append(_in_the_way(stow, machine, at, way))
@@ -156,15 +166,18 @@ def _machine(stow: Stow, machine: str, facts: _Facts) -> list[Finding]:
 
 
 def _link(machine: str, name: str, linked: list[str], missing: list[str],
-          total: int) -> Finding:
+          total: int, absolute: list[str]) -> Finding:
     if linked:
         summary = (f"{name} is partly stowed here: {len(missing)} of {total} "
                    "files not linked")
     else:
         summary = f"{name} is not stowed here"
+    facts = {"package": name, "linked": linked, "missing": missing}
+    if absolute:
+        return _finding(machine, name, summary + _refused(absolute),
+                        {**facts, "absolute": absolute})
     return _finding(
-        machine, name, summary,
-        {"package": name, "linked": linked, "missing": missing},
+        machine, name, summary, facts,
         fix=Fix("stow.link", "normal", f"link {name}'s files"),
     )
 
@@ -182,7 +195,8 @@ def _unlink(stow: Stow, machine: str, name: str, linked: list[str]) -> Finding:
 def _in_the_way(stow: Stow, machine: str, at: str, way: dict) -> Finding:
     packages = ", ".join(way["packages"])
     state, target = way["state"], way["target"]
-    facts = {k: way[k] for k in ("packages", "state", "target", "sha256") if k in way}
+    facts = {k: way[k] for k in ("packages", "state", "target", "sha256", "absolute")
+             if k in way}
     if state == "other-package":
         # Two packages want the same path; which one should have it is the
         # user's call.
@@ -192,18 +206,26 @@ def _in_the_way(stow: Stow, machine: str, at: str, way: dict) -> Finding:
             "stow link should be", facts,
         )
     what = f"a link to {target}" if state == "link" else _WHAT[state]
+    summary = f"~/{at} is {what} where {packages}'s stow link should be"
+    if "absolute" in way:
+        return _finding(machine, f"~/{at}", summary + _refused(way["absolute"]), facts)
     replace = Fix("stow.replace", "destructive",
                   f"delete ~/{at} and link {packages} in its place")
     adopt = Fix("stow.adopt", "destructive",
                 f"move ~/{at} into {packages} in {stow.dir}, over the copy there, "
                 "and link it")
     return _finding(
-        machine, f"~/{at}",
-        f"~/{at} is {what} where {packages}'s stow link should be", facts,
+        machine, f"~/{at}", summary, facts,
         fix=replace,
         alternatives=(adopt,) if state == "file" and len(way["packages"]) == 1
         and way["own"] else (),
     )
+
+
+def _refused(absolute: list[str]) -> str:
+    """Why a finding has no fix that links, for the end of its summary."""
+    what = "is an absolute link" if len(absolute) == 1 else "are absolute links"
+    return f", and stow will not link it: {', '.join(absolute)} {what}"
 
 
 def _finding(machine: str, subject: str, summary: str, facts, **fix) -> Finding:
@@ -232,6 +254,8 @@ def _parse(lines: Sequence[str]) -> _Facts:
         elif kind == "local-ignore-line" and len(values) == 2:
             package = _package(facts, values[0])
             _known(package.ignore, f"{values[0]}/.stow-local-ignore").append(values[1])
+        elif kind == "absolute" and len(values) == 2:
+            _package(facts, values[0]).absolute.add(_path(values[1]))
         elif kind == "file" and len(values) == 5:
             name, path, state, at, target = values
             if state not in _STATES:

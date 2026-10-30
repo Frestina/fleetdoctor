@@ -7,6 +7,8 @@
 # stow itself does the work, so it links what stow would link and, with -D,
 # removes only links into the package. Anything in the way makes stow change
 # nothing for the package and fail, with the first conflict as the reason.
+# Linking runs with --no-folding: a directory the package needs is made real,
+# and one already folded stays as it is.
 #
 # stow adds the options in ./.stowrc and ~/.stowrc to its own, and one such
 # as --adopt would make it do more than the fix that was approved. It runs
@@ -40,7 +42,11 @@ if [[ -e .stowrc || -L .stowrc ]]; then
   exit 1
 fi
 
-if ! out=$(stow --dir="$dir" --target="$home" "$FD_ACTION" "$FD_PACKAGE" 2>&1); then
+options=()
+if [[ $FD_ACTION == -S ]]; then
+  options=(--no-folding)
+fi
+if ! out=$(stow --dir="$dir" --target="$home" "${options[@]}" "$FD_ACTION" "$FD_PACKAGE" 2>&1); then
   # stow ends with "All operations aborted."; its first conflict says why.
   why=$(grep -m 1 -- '^ *\* ' <<<"$out")
   why=${why#*\* }

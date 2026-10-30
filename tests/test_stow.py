@@ -248,12 +248,88 @@ class PackageLinkTest(StowTest):
         self.fleet.link("crate", self.REL, self.theme("crate"))
         r = self.run_()
         self.assertEqual(self.found(r), {
-            "stow:crate:nvim": ["stow.link"],
-            f"stow:crate:~/{self.REL}": ["stow.replace"],
+            "stow:crate:nvim": [],
+            f"stow:crate:~/{self.REL}": [],
         })
         by_id = {f.id: f for f in r.findings}
         self.assertEqual(by_id["stow:crate:nvim"].facts["linked"], [])
         self.assertIn("is a link to", by_id[f"stow:crate:~/{self.REL}"].summary)
+
+    def test_not_linked_it_gets_no_fix_that_links(self):
+        self.stow("anvil", "nvim")
+        self.stow("bench", "nvim")
+        r = self.run_()
+        self.assertEqual(self.found(r), {"stow:crate:nvim": []})
+        self.assertEqual(r.findings[0].summary,
+                         "nvim is not stowed here, and stow will not link it: "
+                         f"{self.REL} is an absolute link")
+        self.assertEqual(r.findings[0].facts["absolute"], [self.REL])
+
+    def test_partly_stowed_around_it_gets_no_fix_that_links(self):
+        self.stow("anvil", "nvim")
+        self.stow("bench", "nvim")
+        self.stow("crate", "nvim", ".config/nvim/init.lua")
+        r = self.run_()
+        self.assertEqual(self.found(r), {"stow:crate:nvim": []})
+        self.assertEqual(r.findings[0].summary,
+                         "nvim is partly stowed here: 1 of 2 files not linked, and stow "
+                         f"will not link it: {self.REL} is an absolute link")
+
+    def test_something_in_the_way_of_it_gets_no_fix_that_links(self):
+        self.stow("anvil", "nvim")
+        self.stow("bench", "nvim")
+        self.stow("crate", "nvim", ".config/nvim/init.lua")
+        self.fleet.write("crate", self.REL, "mine\n")
+        r = self.run_()
+        self.assertEqual(self.found(r), {f"stow:crate:~/{self.REL}": []})
+        self.assertIn(f"stow will not link it: {self.REL} is an absolute link",
+                      r.findings[0].summary)
+
+    def test_something_in_the_way_of_a_plain_file_beside_it(self):
+        self.stow("anvil", "nvim")
+        self.stow("bench", "nvim")
+        self.fleet.write("crate", ".config/nvim/init.lua", "-- my own\n")
+        r = self.run_()
+        here = "stow:crate:~/.config/nvim/init.lua"
+        self.assertEqual(self.found(r), {"stow:crate:nvim": [], here: []})
+        by_id = {f.id: f for f in r.findings}
+        self.assertIn(f"stow will not link it: {self.REL} is an absolute link",
+                      by_id[here].summary)
+        self.assertEqual(by_id[here].facts["absolute"], [self.REL])
+
+    def test_one_of_two_packages_in_the_way_stops_stow_replace(self):
+        self.fleet.link("crate", "dotfiles/mine/.config/shared/a", self.theme("crate"))
+        self.dotfiles("crate", {"extra": {".config/shared/b": "x\n"}})
+        self.fleet.write("crate", ".config/shared", "in the way\n")
+        packages = {"only": {"mine": ("crate",), "extra": ("crate",)}}
+        r = self.run_(packages=("mine", "extra"), **packages)
+        self.assertEqual(self.found(r), {"stow:crate:~/.config/shared": []})
+        self.assertEqual(r.findings[0].facts["absolute"], [".config/shared/a"])
+        r = self.run_(packages=("extra",), **packages)
+        self.assertEqual(self.found(r), {"stow:crate:~/.config/shared": ["stow.replace"]})
+
+    def test_one_stow_ignores_does_not_count(self):
+        self.stow("anvil", "nvim")
+        self.stow("bench", "nvim")
+        self.fleet.write("crate", "dotfiles/nvim/.stow-local-ignore", r"theme\.lua" + "\n")
+        r = self.run_()
+        self.assertEqual(self.found(r), {"stow:crate:nvim": ["stow.link"]})
+        self.assertNotIn("absolute", r.findings[0].facts)
+
+    def test_a_relative_link_keeps_its_fix(self):
+        self.fleet.link("crate", "dotfiles/rel/.config/rel.lua", "../../../themes/current.lua")
+        r = self.run_(packages=("rel",), only={"rel": ("crate",)})
+        self.assertEqual(self.found(r), {"stow:crate:rel": ["stow.link"]})
+
+    def test_the_real_stow_refuses_it(self):
+        if shutil.which("stow") is None:
+            self.skipTest("stow not installed")
+        home = self.fleet.home("crate")
+        done = subprocess.run(["stow", "--no-folding", "-d", home / "dotfiles", "-t", home,
+                               "nvim"], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("absolute symlink", done.stderr)
+        self.assertFalse(os.path.lexists(self.fleet.path("crate", ".config/nvim")))
 
     def test_an_own_link_where_the_package_does_not_belong_is_nothing(self):
         """The case 023's live run found: stowed, it said, and stow.unlink could not."""
@@ -526,6 +602,8 @@ class UnknownTest(StowTest):
                               f"content\t.x\t{'a' * 64}"],
             "sha256": [*good, "content\t.x\tnot-a-hash", "file\tbash\t.x\tfile\t.x\t"],
             "content path": [*good, f"content\t../x\t{'a' * 64}"],
+            "absolute before its package": ["dir\tok\t/d", "absolute\tbash\t.x"],
+            "absolute dot dot": [*good, "absolute\tbash\t../x"],
             "pattern": ["dir\tok\t/d", "global-ignore", "global-ignore-line\t(",
                         "package\tbash", "file\tbash\t.bashrc\tlinked\t.bashrc\t"],
         }

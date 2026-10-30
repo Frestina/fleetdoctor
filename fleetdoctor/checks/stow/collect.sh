@@ -13,6 +13,7 @@
 #   package <name>                    a directory in the stow dir
 #   local-ignore <package>            its .stow-local-ignore exists
 #   local-ignore-line <package> <line>
+#   absolute <package> <path>         a file in it that is an absolute link
 #   file <package> <path> <state> <where> <target>
 #   content <where> <sha256>          before the first file line whose state
 #                                     is file at <where>
@@ -171,6 +172,10 @@ for pkgdir in "$dir"/*/; do
     rel=${f#"$pkgdir"/}
     t=$home/$rel
     parents[${t%/*}]=1
+    if [[ -L $f ]]; then
+      link=$(readlink -- "$f") || exit 1
+      [[ $link == /* ]] && fd_put absolute "$pkg" "$rel"
+    fi
     want=$cpkg/$rel
     got=${gots[i]-$(readlink -m -- "$t")}
     # A path that is no link leads only to itself, and one that ends at a

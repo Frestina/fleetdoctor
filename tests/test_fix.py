@@ -435,6 +435,77 @@ class StowFixTest(FixTest):
         self.assertEqual(self.states()[1],
                          {"anvil": "clean", "bench": "clean", "crate": "clean"})
 
+    def test_a_missing_directory_is_made_real(self):
+        self.fleet.write("bench", "dotfiles/app/.config/fleet/hosts", HOSTS)
+        self.fleet.write("bench", "dotfiles/app/.local/share/app/data", "x\n")
+        self.main("check")
+        code, out, err = self.fix("stow:bench:app")
+        self.assertEqual(code, 0, out + err)
+        for rel in (".config/fleet", ".local", ".local/share", ".local/share/app"):
+            self.assertFalse(self.fleet.path("bench", rel).is_symlink(), rel)
+        for rel in (".config/fleet/hosts", ".local/share/app/data"):
+            self.assertTrue(self.fleet.path("bench", rel).is_symlink(), rel)
+        self.assertEqual(self.states()[0]["stow:bench:app"], "fixed")
+
+    def fold_app(self):
+        """app on bench: .config/app folded by hand, .local/share/app missing."""
+        self.fleet.write("bench", "dotfiles/app/.config/app/a.conf", "a\n")
+        self.fleet.write("bench", "dotfiles/app/.local/share/app/data", "x\n")
+        self.fleet.link("bench", ".config/app", "../dotfiles/app/.config/app")
+
+    def assert_fold_stayed(self):
+        self.assertEqual(os.readlink(self.fleet.path("bench", ".config/app")),
+                         "../dotfiles/app/.config/app")
+        for rel in (".local", ".local/share", ".local/share/app"):
+            self.assertFalse(self.fleet.path("bench", rel).is_symlink(), rel)
+        self.assertTrue(self.fleet.path("bench", ".local/share/app/data").is_symlink())
+
+    def test_a_folded_directory_stays_and_a_missing_one_is_made_real(self):
+        self.fold_app()
+        self.main("check")
+        code, out, err = self.fix("stow:bench:app")
+        self.assertEqual(code, 0, out + err)
+        self.assert_fold_stayed()
+        self.assertEqual(self.states()[0]["stow:bench:app"], "fixed")
+
+    def test_an_absolute_link_inside_a_folded_directory_keeps_the_fix(self):
+        self.fold_app()
+        self.fleet.write("bench", "themes/current", "dark\n")
+        self.fleet.link("bench", "dotfiles/app/.config/app/theme",
+                        self.fleet.path("bench", "themes/current"))
+        self.main("check")
+        code, out, err = self.fix("stow:bench:app")
+        self.assertEqual(code, 0, out + err)
+        self.assert_fold_stayed()
+        self.assertEqual(self.states()[0]["stow:bench:app"], "fixed")
+
+    def test_an_absolute_link_stow_ignores_keeps_the_fix(self):
+        self.fleet.write("bench", "dotfiles/app/.config/app/a.conf", "a\n")
+        self.fleet.write("bench", "themes/current", "dark\n")
+        self.fleet.link("bench", "dotfiles/app/.config/app/theme",
+                        self.fleet.path("bench", "themes/current"))
+        self.fleet.write("bench", "dotfiles/app/.stow-local-ignore", "theme\n")
+        self.main("check")
+        code, out, err = self.fix("stow:bench:app")
+        self.assertEqual(code, 0, out + err)
+        self.assertFalse(self.fleet.path("bench", ".config/app").is_symlink())
+        self.assertTrue(self.fleet.path("bench", ".config/app/a.conf").is_symlink())
+        self.assertFalse(os.path.lexists(self.fleet.path("bench", ".config/app/theme")))
+        self.assertEqual(self.states()[0]["stow:bench:app"], "fixed")
+
+    def test_an_absolute_link_not_yet_linked_offers_no_fix(self):
+        self.fleet.write("bench", "dotfiles/app/.config/app/a.conf", "a\n")
+        self.fleet.write("bench", "themes/current", "dark\n")
+        self.fleet.link("bench", "dotfiles/app/.config/app/theme",
+                        self.fleet.path("bench", "themes/current"))
+        self.main("check")
+        calls = len(self.fleet.calls("bench"))
+        code, out, err = self.fix("stow:bench:app")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("stow:bench:app has no fix", err)
+        self.assertEqual(len(self.fleet.calls("bench")), calls)
+        self.assertFalse(os.path.lexists(self.fleet.path("bench", ".config/app")))
+
     def test_a_conflict_fails_and_changes_nothing(self):
         self.fleet.path("bench", ".bashrc").unlink()
         self.fleet.path("bench", ".profile").unlink()

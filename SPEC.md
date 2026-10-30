@@ -708,7 +708,7 @@ In detail:
   with it, unless a directory already folded by hand holds the file. So a
   package with such a file not yet linked is offered no `stow.link`,
   `stow.replace` or `stow.adopt`, and its finding names the file. A file
-  stow's ignore lists keep does not count.
+  stow's ignore lists skip does not count.
 - `file.copy` over a file renames the copy over it, so it is replaced whole
   or not at all, and only while it is a plain file. It keeps its own
   permission bits, less any read or write bit the source lacks.
