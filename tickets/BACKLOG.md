@@ -43,19 +43,18 @@ Paths already ruled out are not here; they are under
   directory such as `~/Projects` makes any broken link into it a stale stow
   link. The guard: a package link resolving to `$HOME` or above makes the
   machine unknown. No real layout does this, so it waits.
-- **An absolute link in a stow package.** stow refuses to link one ("source
-  is an absolute symlink") and aborts the whole package. Only a folded
-  directory gets such a file into `$HOME`, so `stow.link` fails on a package
-  that holds one wherever the directory cannot fold, and with 027's
-  `--no-folding` that is everywhere. The check reads the file as not stowed,
-  and the fix fails with stow's message. Saying so in the finding, or
-  offering no fix, would point the user the right way. Found in 026.
 - **A link to a stow link reads as stowed.** The check follows links, so
   `~/a -> ~/b -> <stow dir>/pkg/a` leads to the package's entry and counts,
   though stow would not call `~/a` its own and `stow.unlink` leaves it. Asking
   for stow's own link alone would cost a call per linked file, where a
   plain entry now costs none. No real layout does this, so it waits. Found
   in 026.
+- **Two more link shapes the stow check reads loosely.** A package's link to
+  another package's file (`q/.x -> ../p/.x`) makes a path stowed from `p`
+  read as linked for both, as it did before 026. A hand-made link with a
+  trailing slash to a package entry that is a link
+  (`~/d -> <stow dir>/pkg/d/`) skips that entry in `fd_chain` and reads as a
+  link in the way: drift, never clean. stow writes neither. Found in 026.
 - **Which machines share an upstream.** The repo check compares machines
   whose branches follow the same upstream branch by name (`refs/heads/main`),
   not by remote URL, so an ssh clone and an https clone of one repo are
