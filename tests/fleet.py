@@ -97,6 +97,13 @@ class FakeFleet:
         """The machine answers again, its home as unreachable() left it."""
         (self.root / "off" / name).rename(self.home(name))
 
+    def offline(self, error: str) -> None:
+        """Every ssh call from here fails with this error, until online()."""
+        (self.root / "offline").write_text(error + "\n")
+
+    def online(self) -> None:
+        (self.root / "offline").unlink()
+
     def path(self, name: str, rel: str) -> Path:
         """A path in a machine's home. rel is relative, as "~/" would be."""
         if os.path.isabs(rel) or ".." in Path(rel).parts:

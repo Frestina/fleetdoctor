@@ -1162,6 +1162,12 @@ the other way; until then nothing shows one.
   says so once, "Fleet doctor: no news from <main>", with the error. The
   viewer keeps a note of what it has said (`no-news-said`): the other of
   the two is said once too, and the note goes when news reads again.
+- When the viewer itself is offline, the timer says nothing and tries again
+  at its next run: a timer that passed in sleep runs at once on a resume,
+  before the network is back, and the main machine is not what went away.
+  Offline is ssh failing with "Network is unreachable" or "Temporary failure
+  in name resolution". The note stays as it was, and `fleetdoctor` itself
+  still says it cannot reach the main machine, exit 2.
 - The main machine records what has been shown in `shown.json`, keyed by
   finding id and fingerprint, so a finding seen on xps does not pop up again on
   desktop, and a finding that changes is news again.

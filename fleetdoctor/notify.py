@@ -21,6 +21,10 @@ state dir (SAID) holds which of the two it has said, so the other is said
 once too, and goes when news reads again. The main machine never raises a
 notification itself.
 
+When this machine is the one offline, as just after a resume before the
+network is back, it says nothing and tries again at the next run: a timer
+that passed in sleep runs at once on a resume.
+
 Text from the main machine goes into notifications through news.line and
 with markup escaped, since notification daemons may read the body as markup.
 """
@@ -39,6 +43,7 @@ from fleetdoctor.show import EXIT_ATTENTION, EXIT_CLEAN, SCHEMA
 
 SAID = "no-news-said"
 UNREACHABLE, NO_NEWS = "unreachable", "no news"  # what the note says was said
+OFFLINE = ("Network is unreachable", "Temporary failure in name resolution")  # ssh's words
 APP = "Fleet doctor"
 GROUP = 3  # more news than this goes in one notification
 _GROUP_LINES = 10  # items a grouped notification spells out
@@ -68,6 +73,10 @@ def run(cfg: Config) -> int:
     try:
         rc, out, err = viewer.ask(cfg, ["news", "--json"])
         if rc == collect.SSH_ERROR_RC:
+            if err and any(o in err for o in OFFLINE):
+                print(f"cannot reach {cfg.main}, this machine is offline: {err}; trying "
+                      "again at the next run", file=sys.stderr)
+                return EXIT_ATTENTION
             if not _say_once(note, UNREACHABLE, f"Fleet doctor: cannot reach {cfg.main}",
                              err or "ssh exited 255"):
                 print(f"cannot reach {cfg.main}, said so already: {err}", file=sys.stderr)

@@ -87,6 +87,9 @@ fleetlog's panel if it is kept.
 | 026 | [A package file that is a link counts as stowed elsewhere](026-stow-package-file-links.md) | 006 | done |
 | 027 | [Stow fixes and folding](027-stow-fixes-no-folding.md) | 013 | done |
 | 028 | [A config file on a machine an only rule leaves out](028-file-rule-where-only-leaves-a-package-out.md) | 008 | done |
+| 029 | [No "cannot reach" notification when the viewer is offline](029-notify-offline-viewer.md) | 019 | done |
+| 030 | [Behind another machine, when the main machine's clone lacks the commit](030-behind-without-the-main-clone.md) | 007 | todo |
+| 031 | [News on every viewer](031-news-on-every-viewer.md) | 019 | todo |
 
 ## Dependency graph
 
@@ -109,6 +112,8 @@ graph LR
   006 --> 026
   013 --> 027
   008 --> 028
+  019 --> 029 & 031
+  007 --> 030
 ```
 
 006 to 011 are independent of each other and can be done in any order or in

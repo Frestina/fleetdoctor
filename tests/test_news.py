@@ -504,6 +504,37 @@ class UnreachableTest(ViewerTest):
         self.assertTrue(self.said().exists())
         self.assertEqual(len(self.cannot_reach()), 2)
 
+    def test_nothing_is_said_while_this_machine_is_offline(self):
+        self.check()
+        for error in ("ssh: connect to host anvil port 22: Network is unreachable",
+                      "ssh: Could not resolve hostname anvil: Temporary failure in name "
+                      "resolution"):
+            self.fleet.offline(error)
+            code, _, err = self.timer()
+            self.assertEqual(code, 1, err)
+            self.assertIn("cannot reach anvil, this machine is offline", err)
+        self.assertEqual(self.notifier.calls(), [])
+        self.assertFalse(self.said().exists())
+
+        # The command itself still never reads as clean.
+        code, out, err = self.view()
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("cannot reach the main machine, anvil", err)
+
+        self.fleet.online()
+        self.assertEqual(self.timer()[0], 0)
+
+    def test_an_outage_said_before_going_offline_is_not_said_again(self):
+        self.check()
+        self.fleet.unreachable("anvil")
+        self.assertEqual(self.timer()[0], 1)
+        self.fleet.offline("ssh: connect to host anvil port 22: Network is unreachable")
+        self.assertEqual(self.timer()[0], 1)
+        self.assertTrue(self.said().exists())
+        self.fleet.online()
+        self.assertEqual(self.timer()[0], 1)
+        self.assertEqual(len(self.cannot_reach()), 1)
+
     def test_unreachable_then_no_news_is_said_once_each(self):
         self.check()
         self.fleet.unreachable("anvil")

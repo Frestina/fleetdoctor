@@ -21,6 +21,10 @@ fi
 alias=$2
 shift 2
 
+if [[ -f $fleet/offline ]]; then
+  cat "$fleet/offline" >&2
+  exit 255
+fi
 home=$fleet/homes/$alias
 if [[ ! -d $home ]]; then
   echo "ssh: connect to host $alias port 22: No route to host" >&2
