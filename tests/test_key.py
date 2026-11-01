@@ -377,14 +377,13 @@ class MainCloneTest(KeyTest):
         [line] = self.log()
         self.assertEqual(line[1:4] + line[5:], ["bench", "git.push", "~/dotfiles", "fixed"])
 
-    def test_without_the_fetch_it_would_read_failed(self):
-        # What 024 fixes: anvil's clone cannot place bench's new HEAD.
+    def test_without_the_fetch_the_recent_commits_place_it(self):
+        # anvil's clone cannot place bench's new HEAD (024); the lists can (030).
         self.git("anvil", "branch", "--unset-upstream")
         code, out, _, _ = self.fix(self.PUSH, stdin=Terminal("y\n"))
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 0, out)
         self.assertNotIn("then the fetch", out)
-        self.assertIn(f"failed {self.PUSH}: the re-check is unknown: cannot compare with",
-                      out)
+        self.assertTrue(out.endswith(f"fixed {self.PUSH}\n"), out)
         self.assertFalse(self.fetched())
         self.assertEqual(git(self.remote, "rev-parse", "main"), self.head("bench"))
 

@@ -123,9 +123,14 @@ class StatesTest(RepoTest):
                                           "crate": "clean"})
 
     def test_behind(self):
-        """Against its upstream as it last fetched it. The main machine's
-        clone has not fetched bench's commits, so it cannot name bench."""
-        self.commit("bench", 2, push=True)
+        """Against its upstream as it last fetched it. The commits came from
+        no machine in the fleet, so there is none to name."""
+        seed = self.fleet.root / "seed"
+        for n in range(2):
+            (seed / "log").write_text(f"{n}\n")
+            git(seed, "add", "log")
+            git(seed, "commit", "-q", "-m", "elsewhere")
+        git(seed, "push", "-q", "origin", "main")
         self.git("crate", "fetch", "-q")
         r = self.run_()
         self.assertEqual(self.found(r), {"repo:crate:~/dotfiles": ["git.pull-ff"]})
@@ -291,26 +296,62 @@ class AcrossMachinesTest(RepoTest):
         """Scenario 1 with the main machine's clone behind: bench (xps) pushes
         two commits, and neither crate (desktop) nor anvil has fetched."""
         self.commit("bench", 2, push=True)
+        r = self.run_()
+        self.assertEqual(self.found(r), {"repo:anvil:~/dotfiles": ["git.pull-ff"],
+                                         "repo:crate:~/dotfiles": ["git.pull-ff"]})
+        self.assertEqual(self.states(r), {"anvil": "drift", "bench": "clean",
+                                          "crate": "drift"})
+        for name in ("anvil", "crate"):
+            self.assertEqual(self.by_id(r)[f"repo:{name}:~/dotfiles"].summary,
+                             "~/dotfiles is 2 commits behind bench here")
+            self.assertEqual(r.machines[name].unknown, {})
+
+    def test_what_the_main_clone_lacks_and_is_not_pushed_is_not_counted(self):
+        self.commit("bench", 2, push=True)
+        self.commit("bench", 1)
+        r = self.run_()
+        self.assertEqual(self.found(r), {"repo:anvil:~/dotfiles": ["git.pull-ff"],
+                                         "repo:bench:~/dotfiles": ["git.push"],
+                                         "repo:crate:~/dotfiles": ["git.pull-ff"]})
+        self.assertEqual(self.by_id(r)["repo:crate:~/dotfiles"].summary,
+                         "~/dotfiles is 2 commits behind bench here")
+
+    def test_diverged_with_the_main_clone_lacking_both_stays_unknown(self):
+        self.commit("bench", 1, push=True)
+        self.git("crate", "pull", "-q", "--ff-only")
+        self.commit("bench", 1, push=True)
+        self.commit("crate", 1)
+        r = self.run_()
+        self.assertIn("cannot compare with bench: anvil's ~/dotfiles lacks ",
+                      r.machines["crate"].unknown["repo:~/dotfiles"])
+        self.assertEqual(self.states(r)["crate"], "drift")  # its unpushed commit
+
+    def test_further_apart_than_the_list_stays_unknown(self):
+        self.commit("bench", 200, push=True)
         new = self.git("bench", "rev-parse", "--short=7", "HEAD")
+        lacks = f"anvil's ~/dotfiles lacks {new}; pull there or set fetch = true"
         r = self.run_()
         self.assertEqual(self.found(r), {})
+        self.assertEqual(r.machines["crate"].unknown["repo:~/dotfiles"],
+                         f"cannot compare with bench: {lacks}")
         self.assertEqual(set(self.states(r).values()), {"unknown"})
-        lacks = f"anvil's ~/dotfiles lacks {new}; pull there or set fetch = true"
-        unknown = {n: m.unknown["repo:~/dotfiles"] for n, m in r.machines.items()}
-        self.assertEqual(unknown, {
-            "anvil": f"cannot compare with bench: {lacks}",
-            "bench": f"cannot compare with anvil: {lacks}; cannot compare with crate: {lacks}",
-            "crate": f"cannot compare with bench: {lacks}",
-        })
-        # Each machine's own counts still report.
-        self.git("crate", "fetch", "-q")
+
+    def test_a_commit_merged_in_is_not_placed_by_the_list(self):
+        """Off the first-parent line, it may have diverged: unknown, not behind."""
+        (self.repo("crate") / "other").write_text("crate\n")
+        self.git("crate", "add", "other")
+        self.git("crate", "commit", "-q", "-m", "on crate")
+        self.git("crate", "push", "-q")
+        self.commit("bench", 1)
+        self.git("bench", "pull", "-q", "--no-rebase", "--no-edit")
+        self.git("bench", "push", "-q")
         r = self.run_()
-        self.assertEqual(self.found(r), {"repo:crate:~/dotfiles": ["git.pull-ff"]})
-        self.assertEqual(self.states(r)["crate"], "drift")
-        self.assertIn(lacks, r.machines["crate"].unknown["repo:~/dotfiles"])
+        self.assertNotIn("repo:crate:~/dotfiles", self.found(r))
+        self.assertIn("cannot compare with bench", r.machines["crate"].unknown["repo:~/dotfiles"])
 
     def test_no_main_clone_at_all(self):
         self.commit("bench", 1, push=True)
+        self.commit("crate", 1)
         shutil.rmtree(self.repo("anvil"))
         r = self.run_()
         self.assertEqual(r.machines["crate"].unknown["repo:~/dotfiles"],
@@ -325,11 +366,20 @@ class AcrossMachinesTest(RepoTest):
             self.assertEqual(r.machines[name].unknown, {}, name)
 
     def test_against_a_reference_the_main_clone_cannot_place(self):
-        """A HEAD that differs from the reference is drift all the same."""
+        """The lists place it, as the clone would."""
         self.commit("bench", 2, push=True)
         r = self.run_(reference="bench")
-        self.assertEqual(self.found(r), {"repo:anvil:~/dotfiles": [],
-                                         "repo:crate:~/dotfiles": []})
+        self.assertEqual(self.found(r), {"repo:anvil:~/dotfiles": ["git.pull-ff"],
+                                         "repo:crate:~/dotfiles": ["git.pull-ff"]})
+        self.assertEqual(self.by_id(r)["repo:crate:~/dotfiles"].summary,
+                         "~/dotfiles is 2 commits behind bench (the reference) here")
+
+    def test_against_a_reference_nothing_can_place(self):
+        """A HEAD that differs from the reference is drift all the same."""
+        self.commit("crate", 1, push=True)
+        self.commit("bench", 1)
+        r = self.run_(reference="bench")
+        self.assertEqual(self.found(r)["repo:crate:~/dotfiles"], [])
         self.assertIn("the main machine's clone cannot place them",
                       self.by_id(r)["repo:crate:~/dotfiles"].summary)
 
@@ -397,7 +447,8 @@ class UnknownTest(RepoTest):
         sha = "a" * 40
         good = ["repo\tok\t/home/x/dotfiles", "branch\tmain", f"head\t{sha}",
                 "upstream\torigin\trefs/heads/main\t/srv/x.git",
-                f"counts\t0\t0\t{sha}", "changed\t0", "untracked\t0"]
+                f"counts\t0\t0\t{sha}", f"recent\t{sha}", "changed\t0", "untracked\t0"]
+        other = "b" * 40
         bad = {
             "empty": [],
             "first line": good[1:],
@@ -408,6 +459,12 @@ class UnknownTest(RepoTest):
             "sha": [*good[:2], "head\tHEAD~1", *good[3:]],
             "count": [*good[:4], f"counts\t-1\t0\t{sha}", *good[5:]],
             "no counts": [*good[:4], *good[5:]],
+            "no recent": [*good[:5], *good[6:]],
+            "empty recent": [*good[:5], "recent", *good[6:]],
+            "recent sha": [*good[:5], f"recent\t{sha}\tHEAD~1", *good[6:]],
+            "recent start": [*good[:5], f"recent\t{other}\t{sha}", *good[6:]],
+            "recent twice": [*good[:5], f"recent\t{sha}\t{other}\t{other}", *good[6:]],
+            "recent long": [*good[:5], "recent\t" + "\t".join([sha] * 201), *good[6:]],
             "unknown line": [*good, "nonsense"],
             "control": [good[0], "branch\tma\x1bin", *good[2:]],
             "path": [*good[:-1], "untracked\t1", "untracked-file\t../out"],
@@ -417,7 +474,11 @@ class UnknownTest(RepoTest):
             "diff unchanged": [*good[:-1], f"diff\t{'a' * 64}", good[-1]],
             "diff sha": [*good[:-2], "changed\t1", "diff\tnot-a-hash", good[-1]],
             "detached upstream": ["repo\tok\t/x", "detached", f"head\t{sha}",
-                                  "no-upstream", "changed\t0", "untracked\t0"],
+                                  "no-upstream", f"recent\t{sha}", "changed\t0",
+                                  "untracked\t0"],
+            "recent with no commits": ["repo\tok\t/x", "branch\tmain", "no-commits",
+                                       "no-upstream", f"recent\t{sha}", "changed\t0",
+                                       "untracked\t0"],
         }
         verdict = judge.judge(Repo("~/dotfiles"), judge.Clone("/nonexistent"),
                               {"good": good, **bad})
@@ -458,6 +519,7 @@ class CollectTest(RepoTest):
         self.assertEqual(facts.unknown, {})
         self.assertEqual(facts.facts["repo:~/dotfiles"], (
             f"repo\tok\t{self.repo('anvil')}", "branch\tmain", f"head\t{head}",
+            f"recent\t{head}",
             f"upstream\torigin\trefs/heads/main\t{self.remote}",
             f"counts\t0\t0\t{head}", "changed\t1", "changed-file\t M\t.bashrc",
             f"diff\t{self.diff('anvil').removeprefix('sha256:')}", "untracked\t0",

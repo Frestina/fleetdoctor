@@ -14,6 +14,8 @@
 #   repo <ok|missing|not a repo> <path>   always the first line
 #   branch <name> | detached
 #   head <sha> | no-commits
+#   recent <sha>...                       with a head: its last 200 commits
+#                                         by first parent, the head first
 #   upstream <remote> <merge ref> <url> | no-upstream   with a branch
 #   fetch ok | fetch failed <reason>      when FD_FETCH=yes and the upstream
 #                                         is on a remote
@@ -85,6 +87,9 @@ esac
 head=$(git rev-parse -q --verify 'HEAD^{commit}')
 if [[ -n $head ]]; then
   fd_put head "$head"
+  recent=$(git rev-list --first-parent -n 200 "$head") || exit 1
+  mapfile -t recent <<<"$recent"
+  fd_put recent "${recent[@]}"
 else
   fd_put no-commits
 fi

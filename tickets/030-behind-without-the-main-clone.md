@@ -25,22 +25,24 @@ fetch runs with no agent, on every machine.
 
 ## Scope
 
-- The repo collector prints the HEAD's recent commit ids (a fixed number, say
-  200, first parent or not to be decided here), as facts, with no fetch and no
-  key.
+- The repo collector prints the HEAD's last 200 commits by first parent, as
+  facts, with no fetch and no key. First parent, because any two commits in
+  such a list are in one line: a plain list holds commits from either side of
+  a merge, which may have diverged.
 - When the clone cannot place two HEADs, the judge looks for each in the
   other machine's list. A HEAD found there is behind by its place in the list,
-  and the finding names the machine ahead, as the clone's answer would.
-- Found in neither list stays unknown, as today (rule 1).
-- The spec says so, and what the reason says when it stays unknown.
-- Whether a finding that came from a list offers `git.pull-ff`, and what its
-  diff can show, to be decided here.
+  and the finding names the machine ahead, as the clone's answer would. The
+  same with `reference = "<machine>"`.
+- Found in neither list stays unknown, with the reason it has today (rule 1).
+- The spec says so.
+- A finding that came from a list offers `git.pull-ff`, whose diff already says
+  the pull fetches first.
 
 ## Done when
 
-- [ ] A commit pushed from one machine reads "1 commit behind <machine>" on
+- [x] A commit pushed from one machine reads "1 commit behind <machine>" on
       the others, with the main machine's clone lacking it, on the main
       machine too.
-- [ ] Two machines that diverged, or apart by more than the list holds, read
+- [x] Two machines that diverged, or apart by more than the list holds, read
       unknown, never clean.
-- [ ] A far side that prints a malformed list reads unknown.
+- [x] A far side that prints a malformed list reads unknown.

@@ -5,8 +5,9 @@ across machines. With `reference = "upstream"`, a machine is also behind any
 machine on the same upstream branch whose HEAD holds its HEAD and more. With
 `reference = "<machine>"`, each other machine is compared with that one's
 HEAD. Commits are placed with the main machine's own clone of the repo
-(Clone); where it lacks a commit, a machine's own counts
-are all there is to go on.
+(Clone); where it lacks a commit, each machine's list of recent commits
+places them (_listed), and where that fails too, a machine's own counts are
+all there is to go on.
 
 Findings, by subject:
 - the repo path, ~/dotfiles: where its branch stands. Missing, not a repo, no
@@ -44,6 +45,7 @@ _WHAT = {"missing": "missing", "not a repo": "not a git repo"}
 # may need it.
 _KEYLESS = re.compile(r"(https?|git|file)://", re.IGNORECASE)
 _GIT_TIMEOUT = 10  # seconds, for one git command in the main machine's clone
+_RECENT = 200  # commits in a machine's list, as collect.sh prints it
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,7 @@ class _Facts:
     ahead: int | None = None     # against the upstream; None when it is gone
     behind: int | None = None
     upstream_head: str | None = None
+    recent: list[str] = field(default_factory=list)  # by first parent, from the HEAD
     changed: list[list[str]] = field(default_factory=list)  # [XY, path]
     changed_count: int = 0
     diff: str | None = None  # sha256 of the changes, with changed files
@@ -235,7 +238,8 @@ def _branch(repo: Repo, clone: Clone, machine: str, f: _Facts,
             verdict.add(Judgement(unknown={
                 machine: f"{path} has no commits on reference machine {named}"}))
         else:
-            others[named] = clone.counts(f.head, g.head)
+            counts = clone.counts(f.head, g.head)
+            others[named] = _listed(f, g, g.head) if counts is None else counts
     ref = f"{named} (the reference)" if named else None
 
     base = {"head": f.head, "branch": f.branch, "upstream": up.name}
@@ -290,13 +294,31 @@ def _against(clone: Clone, f: _Facts, g: _Facts) -> tuple[tuple[int, int] | None
     counts = clone.counts(f.head, theirs)
     if counts is not None:
         return counts, ""
+    pushed = None
     if f.ahead and f.upstream_head is not None:
         pushed = clone.counts(f.upstream_head, theirs)
         if pushed is not None and not pushed[1]:
             return (pushed[0] + f.ahead, 0), ""
-        if pushed is None:
-            return None, clone.why(f.upstream_head, theirs)
+    listed = _listed(f, g, theirs)
+    if listed is not None:
+        return listed, ""
+    if f.ahead and f.upstream_head is not None and pushed is None:
+        return None, clone.why(f.upstream_head, theirs)
     return None, clone.why(f.head, theirs)
+
+
+def _listed(f: _Facts, g: _Facts, theirs: str) -> tuple[int, int] | None:
+    """How f's HEAD stands to theirs, a commit of g's, by their lists of
+    recent commits, as Clone.counts would say, or None: neither list holds
+    both. A list follows first parents, so any two commits in one are in one
+    line, never diverged, and how far apart they are is the count.
+    """
+    if f.head in g.recent and theirs in g.recent:
+        apart = g.recent.index(f.head) - g.recent.index(theirs)
+        return (0, apart) if apart >= 0 else (-apart, 0)
+    if theirs in f.recent:
+        return (f.recent.index(theirs), 0)
+    return None
 
 
 def _same_upstream(f: _Facts, g: _Facts) -> bool:
@@ -326,8 +348,8 @@ def _finding(machine: str, subject: str, summary: str, facts, **fix) -> Finding:
 _ARITY = {
     "branch": 1, "detached": 0, "head": 1, "no-commits": 0,
     "upstream": 3, "no-upstream": 0, "fetch": None, "counts": 3,
-    "upstream-gone": 0, "changed": 1, "changed-file": 2, "untracked": 1,
-    "untracked-file": 1, "diff": 1,
+    "upstream-gone": 0, "recent": None, "changed": 1, "changed-file": 2,
+    "untracked": 1, "untracked-file": 1, "diff": 1,
 }
 _LISTS = ("changed-file", "untracked-file")
 
@@ -350,6 +372,8 @@ def _parse(lines: Sequence[str]) -> _Facts:
         arity = _ARITY.get(kind, -1)
         if kind == "fetch":
             ok = values == ["ok"] or len(values) == 2 and values[0] == "failed"
+        elif kind == "recent":
+            ok = 0 < len(values) <= _RECENT
         else:
             ok = len(values) == arity
         if not ok:
@@ -388,11 +412,15 @@ def _parse(lines: Sequence[str]) -> _Facts:
             ahead, behind, sha = seen["counts"]
             f.ahead, f.behind = _number(ahead), _number(behind)
             f.upstream_head = _sha(sha)
+    if f.head is not None:
+        f.recent = [_sha(sha) for sha in seen[one_of("recent")]]
+        if f.recent[0] != f.head or len(set(f.recent)) != len(f.recent):
+            raise ValueError("a recent list that does not start at the head, or repeats")
     unexpected = {"upstream", "no-upstream"} if f.branch is None else set()
     if not upstream:
         unexpected |= {"fetch", "counts", "upstream-gone"}
     if f.head is None:
-        unexpected |= {"counts", "upstream-gone"}
+        unexpected |= {"counts", "upstream-gone", "recent"}
     if unexpected & seen.keys():
         raise ValueError(f"{', '.join(sorted(unexpected & seen.keys()))} out of place")
 

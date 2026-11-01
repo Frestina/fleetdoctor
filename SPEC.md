@@ -280,7 +280,7 @@ complete and its judge found nothing.
 | | | Package stowed where the config says it should not be | `stow.unlink` (normal, removes links only) |
 | | | Stale link into the stow dir pointing at nothing | `stow.remove-stale-link` (normal) |
 | | | A plain file or other link where a stow link should be | `stow.replace` or `stow.adopt` (destructive) |
-| Setup repos (dotfiles) | Exists, branch, HEAD, upstream, ahead/behind against the last fetch, uncommitted and untracked files (names, capped). | Uncommitted changes | none: a commit needs a message from the user |
+| Setup repos (dotfiles) | Exists, branch, HEAD, its recent commits, upstream, ahead/behind against the last fetch, uncommitted and untracked files (names, capped). | Uncommitted changes | none: a commit needs a message from the user |
 | | | Unpushed commits | `git.push` (needs key) |
 | | | Behind its upstream, or behind the reference machine | `git.pull-ff` (needs key when the remote is ssh) |
 | | | Diverged, detached, or no upstream | none: rebasing rewrites history, report only |
@@ -300,8 +300,9 @@ Notes on the table:
 - **Git without fetching.** Checks read the last fetch and do not fetch by
   default, because a fetch may need the user's key. A repo rule can set
   `fetch = true` (useful for https remotes). Across machines, HEADs are
-  compared using the main machine's own copy of the repo. Fleet doctor says
-  "clean", so HEADs that copy cannot place are unknown, never taken as clean.
+  compared using the main machine's own copy of the repo, and where it lacks
+  a commit, each machine's list of its recent commits. Fleet doctor says
+  "clean", so HEADs neither can place are unknown, never taken as clean.
 - **Which repos.** The repo check is for the repos that hold the setup, the
   dotfiles above all, where a machine at another commit has drifted. Project
   repos, and where work was left in them, are fleetlog's to show (see Fleet
@@ -314,12 +315,20 @@ Notes on the table:
   HEAD holds its HEAD and more; commits another machine has not pushed yet
   do not count, since a pull cannot bring them. With `reference =
   "<machine>"`, each other machine is compared with that machine's HEAD:
-  behind, ahead, diverged, or at a commit the main machine's copy cannot
-  place, which is drift too. With `reference = "upstream"`, two machines
+  behind, ahead, diverged, or at a commit neither the main machine's copy
+  nor the lists can place, which is drift too. With `reference = "upstream"`, two machines
   whose branches follow the same upstream branch, at HEADs the main
   machine's copy cannot place, are unknown on both, and the reason names the
   commit it lacks and what to do: "cannot compare with xps: old-laptop's
-  ~/dotfiles lacks a1b2c3d; pull there or set fetch = true". A machine's
+  ~/dotfiles lacks a1b2c3d; pull there or set fetch = true". Before that,
+  each machine's last 200 commits by first parent, which it reports with no
+  fetch and no key, are looked in. A list follows one line, so two commits
+  in one list are never diverged, and how far apart they are is the count,
+  where a merge counts as one. A plain push from one machine then reads as
+  the others behind it, the main machine included, with `git.pull-ff`, and
+  the diff says the pull fetches first. Two HEADs that diverged are in
+  neither list, as are two more than 200 commits apart or a commit that came
+  in by a merge's second parent, and those read unknown. A machine's
   own unpushed commits do not count here either: when the copy lacks only
   those, the machine is placed by what it has pushed. Their own counts
   against their upstreams still report. Two findings per repo
@@ -739,8 +748,9 @@ In detail:
   no agent, as the check's fetch. After a `git.push` that exited 0 on a
   machine other than the main one, the main machine's clone fetches its
   upstream's remote, in front of the user like the push and holding the main
-  machine's lock, before the re-check: without it the re-check cannot place
-  the commits just pushed, and a push that worked would read `failed`. It
+  machine's lock, before the re-check, so the clone holds the commits just
+  pushed. Without it the machines' lists of recent commits still place them
+  (see Built-in checks), or a push that worked would read `failed`. It
   runs without ssh, in the push's terminal or in the window the push opened,
   so the main machine's lock is taken before the push. It only fetches: no
   tags, no `FETCH_HEAD`, no maintenance, and the branch, work tree and index
