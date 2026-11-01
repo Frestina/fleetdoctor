@@ -199,9 +199,9 @@ On the main machine:
   temp file, then a rename), so a run that dies mid-write leaves the previous
   results readable.
 - `~/.local/state/fleet/doctor/shown.json`: which findings, unknowns and
-  stale notices have been shown to the user, so a notification seen on xps
-  does not pop up again on desktop (see Notifications). It is replaced whole
-  under its own lock.
+  stale notices have been shown on each viewer, so a notification does not
+  pop up there twice (see Notifications). It is replaced whole under its own
+  lock.
 - `~/.local/state/fleet/doctor/log`: one line per fix attempted: when, which
   machine, which fix kind, which subject, from which machine the user asked
   (a viewer's host name, or the main machine's name), and the outcome
@@ -1032,7 +1032,7 @@ Omarchy or `gum`.
 | `fleetdoctor fix --approved` | Apply every open finding covered by an approval, without asking (see Permission modes). Exits as `fix` does. |
 | `fleetdoctor leave <finding-id> [--always] [--note TEXT]` | Write a "leave it" rule. |
 | `fleetdoctor diff <finding-id>` | Fetch and show what a fix would change. |
-| `fleetdoctor news [--mark-shown [KEY...]] [--notify]` | Findings, unknowns and the stale notice not yet shown to the user, each with a `key` in `--json`, which also carries the config's `notify`. `--mark-shown` records them as shown: those keys only when given, else everything it lists; it lists what it marked, and a key that is not news now is not marked, with a warning. `--notify`, on a viewer only, does what the notification timer does (see Notifications). Exits 0, or 2 on an error; `--notify` as below. |
+| `fleetdoctor news [--mark-shown [KEY...]] [--notify]` | Findings, unknowns and the stale notice not yet shown on this machine, each with a `key` in `--json`, which also carries the config's `notify`. `--mark-shown` records them as shown: those keys only when given, else everything it lists; it lists what it marked, and a key that is not news now is not marked, with a warning. `--notify`, on a viewer only, does what the notification timer does (see Notifications). Exits 0, or 2 on an error; `--notify` as below. |
 | `fleetdoctor edit` | Open the config in `$EDITOR`. |
 | `fleetdoctor init` | First run, as above. |
 | `fleetdoctor timers [install\|remove\|status] [--notify]` | Manage the systemd user timers: the hourly run and the 5-minute retry on the main machine, the notification timer on a viewer (`--notify`, which runs on the viewer itself and needs no lingering; `install --notify` needs a viewer's config). `init` offers this; it can also be run later. `status` is the default, and exits 0 when both timers run and lingering is on, 1 when not, 2 when systemd cannot tell. `install` needs the main machine's config to load; `remove` and `status` need none, so a broken config never keeps the timers in place. |
@@ -1144,7 +1144,7 @@ is used through `fleetdoctor` and notifications.
 ## Notifications
 
 Findings reach the user through a desktop notification once per new
-finding, as `notify` says. A badge, in fleetlog's panel after the merge, is
+finding on each viewer, as `notify` says. A badge, in fleetlog's panel after the merge, is
 the other way; until then nothing shows one.
 
 - The machine the user is sitting at asks the main machine for news. The main
@@ -1183,9 +1183,14 @@ the other way; until then nothing shows one.
   Offline is ssh failing with "Network is unreachable" or "Temporary failure
   in name resolution". The note stays as it was, and `fleetdoctor` itself
   still says it cannot reach the main machine, exit 2.
-- The main machine records what has been shown in `shown.json`, keyed by
-  finding id and fingerprint, so a finding seen on xps does not pop up again on
-  desktop, and a finding that changes is news again.
+- The main machine records what has been shown in `shown.json`, for each
+  viewer by its host name, keyed by finding id and fingerprint, so a finding
+  goes out once on each viewer, and a finding that changes is news again.
+  Each viewer hears it because a notification lasts seconds and the user may
+  be at either: shown once overall, it went to whichever viewer asked first,
+  and a machine nobody sat at took it for good. A viewer that was off gets
+  what is still current when it next asks. To hear news on fewer machines,
+  leave the timer off them; there is no setting for it.
 - New unknowns and the stale notice are news too: going quiet is a result
   the user must hear about (rule 1).
 - In detail, each item has a key, which is what `shown.json` records: an
@@ -1195,8 +1200,9 @@ the other way; until then nothing shows one.
   each time the results go stale. "not checked yet" is not news: no run has
   had its say, and when none comes the stale notice is. Left and fixed
   findings are not news. Each time news is read, keys of things no longer
-  current leave `shown.json`, so a finding or an unknown that goes away and
-  comes back is news again, once a read saw it gone. A checked machine that
+  current leave every viewer's record in `shown.json`, so a finding or an
+  unknown that goes away and comes back is news again on each, once a read
+  saw it gone. A checked machine that
   is unreachable is not news itself: it keeps its findings, and nothing
   reads clean.
 - The timer runs `fleetdoctor news --notify` at 3 minutes past and every 10

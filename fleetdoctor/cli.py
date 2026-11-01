@@ -9,6 +9,7 @@ import json
 import os
 import secrets
 import shlex
+import socket
 import subprocess
 import sys
 import time
@@ -95,7 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
     news_ = commands.add_parser(
         "news", help="what has not been shown to you yet",
         description="Open findings, unknowns and the stale notice not shown to you "
-        "yet, on any machine. A finding that changes is news again. Exit codes: 0, "
+        "yet on this machine. A finding that changes is news again. Exit codes: 0, "
         "or 2 on an error.")
     news_.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
                        help="machine-readable output, each item with its key")
@@ -657,7 +658,7 @@ def _news(args) -> int:
     stored = results.load(results.state_dir() / results.FILE)
     now = datetime.datetime.now(datetime.timezone.utc)
     rep = show.report(cfg, stored, checks.for_config(cfg), now)
-    items, gone = news.read(rep, args.mark_shown)
+    items, gone = news.read(rep, args.from_viewer or socket.gethostname(), args.mark_shown)
     for k in gone:
         print(f"fleetdoctor: not news now, so not marked: {show.plain(k)}", file=sys.stderr)
     if args.json:

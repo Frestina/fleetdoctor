@@ -1,8 +1,10 @@
 """News (ticket 019): what the user has not been shown yet, on the main machine.
 
 News is the open findings (failed ones too: they are still drift), the
-unknowns and the stale notice, less what shown.json says went out already.
-Each item has a key, which is what shown.json records:
+unknowns and the stale notice, less what shown.json says already went out on
+the machine asking. Each viewer has its own record, so each item goes out once
+on each, under the name --from-viewer gives (the main machine goes by its
+own). Each item has a key, which is what shown.json records:
 
     finding <fingerprint> <finding id>   so a finding that changes is news again
     unknown <machine> <check id>         whatever its reason says this time
@@ -10,8 +12,8 @@ Each item has a key, which is what shown.json records:
 
 "not checked yet" is not news: no run has had its say yet, and when none
 comes the stale notice is the news. Keys of things no longer current are
-dropped from shown.json each time news is read, so a finding or an unknown
-that goes away and comes back is news again.
+dropped from every viewer's record each time news is read, so a finding or
+an unknown that goes away and comes back is news again on each.
 
 The main machine never raises a notification itself. A viewer asks for news
 (news --json), raises it where the user is, and then marks exactly the keys
@@ -31,7 +33,7 @@ from fleetdoctor.findings import DRIFT
 
 FILE = "shown.json"
 LOCK = "shown.lock"
-VERSION = 1
+VERSION = 2
 
 
 class NewsError(Exception):
@@ -59,9 +61,9 @@ def current(rep: show.Report) -> list[dict]:
     return items
 
 
-def read(rep: show.Report, mark: Sequence[str] | None = None,
+def read(rep: show.Report, viewer: str, mark: Sequence[str] | None = None,
          path: Path | None = None) -> tuple[list[dict], list[str]]:
-    """The news, and with mark, record it shown.
+    """The news for one viewer, and with mark, record it shown there.
 
     mark None marks nothing and returns all the news. An empty mark marks
     all of it. Keys in mark mark only those that are news now, and the news
@@ -73,8 +75,8 @@ def read(rep: show.Report, mark: Sequence[str] | None = None,
     keys = {i["key"] for i in items}
     with locks.held(path.parent / LOCK):
         shown = load(path)
-        kept = {k: t for k, t in shown.items() if k in keys}
-        news = [i for i in items if i["key"] not in kept]
+        kept = {v: {k: t for k, t in seen.items() if k in keys} for v, seen in shown.items()}
+        news = [i for i in items if i["key"] not in kept.get(viewer, {})]
         gone = []
         if mark:
             wanted = set(mark)
@@ -82,14 +84,16 @@ def read(rep: show.Report, mark: Sequence[str] | None = None,
             news = [i for i in news if i["key"] in wanted]
         if mark is not None:
             now = results.stamp(datetime.datetime.now(datetime.timezone.utc))
-            kept.update((i["key"], now) for i in news)
+            kept.setdefault(viewer, {}).update((i["key"], now) for i in news)
+        kept = {v: seen for v, seen in kept.items() if seen}
         if kept != shown:
             save(kept, path)
     return news, gone
 
 
-def load(path: Path) -> dict[str, str]:
-    """Key to when it was marked shown. A missing file is nothing shown yet."""
+def load(path: Path) -> dict[str, dict[str, str]]:
+    """Viewer to key to when it was marked shown. A missing file is nothing
+    shown yet."""
     try:
         text = path.read_text()
     except FileNotFoundError:
@@ -102,16 +106,17 @@ def load(path: Path) -> dict[str, str]:
             raise ValueError(f"version {data.get('version')!r}, this fleetdoctor reads "
                              f"{VERSION}")
         shown = data["shown"]
-        if not all(isinstance(k, str) and isinstance(t, str) for k, t in shown.items()):
+        if not all(isinstance(k, str) and isinstance(t, str)
+                   for seen in shown.values() for k, t in seen.items()):
             raise TypeError("a key or a time that is not a string")
-        return dict(shown)
+        return {v: dict(seen) for v, seen in shown.items()}
     except (ValueError, KeyError, TypeError, AttributeError) as e:
         # Guessing what was shown could keep news back: say so instead.
         raise NewsError(f"{path}: cannot read it ({type(e).__name__}: {e}); remove it "
                         "and every current finding is news again") from None
 
 
-def save(shown: dict[str, str], path: Path) -> None:
+def save(shown: dict[str, dict[str, str]], path: Path) -> None:
     """Replace shown.json in one step. Call with its lock held."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     data = json.dumps({"version": VERSION, "shown": shown}, indent=1) + "\n"

@@ -107,7 +107,7 @@ checkout by its absolute path, so move the checkout only after
    give some for it to answer).
 3. Say yes to the notification timer: every 10 minutes it asks the main
    machine for news and raises a desktop notification for each new finding,
-   once across all your viewers.
+   once on each viewer.
 
 From then on, every command on the viewer runs on the main machine, with its
 config and results, and asks its questions in your terminal.

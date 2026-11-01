@@ -19,6 +19,7 @@ import json
 import os
 import shlex
 import shutil
+import socket
 import subprocess
 import unittest
 from unittest import mock
@@ -144,8 +145,9 @@ class MainTest(NewsTest):
         self.assertEqual(self.news(), [])
         self.assertEqual(self.main("news")[1], "no news\n")
         shown = json.loads((self.state() / news.FILE).read_text())
-        self.assertEqual(list(shown["shown"]), [f"finding {self.fingerprint('a')} "
-                                                "user.news:crate:news-a"])
+        self.assertEqual(list(shown["shown"]), [socket.gethostname()])
+        self.assertEqual(list(shown["shown"][socket.gethostname()]),
+                         [f"finding {self.fingerprint('a')} user.news:crate:news-a"])
 
     def fingerprint(self, name):
         stored = results.load(self.state() / results.FILE)
@@ -257,6 +259,14 @@ class MainTest(NewsTest):
         self.assertEqual((code, out), (2, ""))
         self.assertIn("shown.json: cannot read it", err)
 
+    def test_a_shown_file_of_the_version_before_is_an_error(self):
+        self.check()
+        self.fleet.write("anvil", ".local/state/fleet/doctor/shown.json",
+                         '{"version": 1, "shown": {}}\n')
+        code, _, err = self.main("news")
+        self.assertEqual(code, 2)
+        self.assertIn("version 1, this fleetdoctor reads 2", err)
+
     def test_the_main_machine_raises_no_notification(self):
         notifier = Notifier(self.fleet)
         self.enterContext(mock.patch.dict(os.environ, notifier.env()))
@@ -313,9 +323,16 @@ class ViewerTest(NewsTest):
         """The viewer's command: (exit code, stdout, stderr)."""
         done = subprocess.run(
             [str(COMMAND), *argv], capture_output=True, text=True, stdin=subprocess.DEVNULL,
-            env={**os.environ, "HOME": str(self.fleet.home(home)), **self.notifier.env()},
+            env={**os.environ, "HOME": str(self.fleet.home(home)), **self.notifier.env(),
+                 "FD_FAKE_HOSTNAME": home},
             timeout=60)
         return done.returncode, done.stdout, done.stderr
+
+    def news(self, *argv, viewer="bench"):
+        """The news --json lists for that viewer, on the main machine."""
+        code, out, err = self.main("--from-viewer", viewer, "news", "--json", *argv)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)["news"]
 
     def timer(self, home="bench"):
         """One run of the notification timer on that viewer."""
@@ -343,17 +360,45 @@ class NotifyTest(ViewerTest):
         self.assertEqual(self.timer()[0], 0)
         self.assertEqual(len(self.notifier.calls()), 2)
 
-    def test_a_finding_shown_via_one_viewer_is_not_news_on_another(self):
+    def test_a_finding_goes_out_once_on_each_viewer(self):
         self.viewer_config("crate")
         self.drift("a", "a is here")
         self.check()
         self.assertEqual(self.timer("bench")[0], 0)
         self.assertEqual(len(self.notifier.calls()), 1)
-        code, out, err = self.timer("crate")
-        self.assertEqual((code, out), (0, ""), err)
-        self.assertEqual(len(self.notifier.calls()), 1)
-        code, out, _ = self.view("news", "--json", home="crate")
-        self.assertEqual((code, json.loads(out)["news"]), (0, []))
+        self.assertEqual(self.news(viewer="bench"), [])
+        self.assertEqual(len(self.news(viewer="crate")), 1)
+        self.assertEqual(self.timer("crate")[0], 0)
+        self.assertEqual(len(self.notifier.calls()), 2)
+        self.assertEqual(self.news(viewer="crate"), [])
+        for home in ("bench", "crate"):
+            self.assertEqual(self.timer(home)[0], 0)
+        self.assertEqual(len(self.notifier.calls()), 2)
+
+    def test_a_viewer_that_was_off_gets_what_is_still_current(self):
+        self.viewer_config("crate")
+        self.drift("a", "a is here")
+        self.drift("b", "b is here")
+        self.check()
+        self.assertEqual(self.timer("bench")[0], 0)  # crate is off meanwhile
+        self.fleet.path("crate", "news-b").unlink()
+        self.check()
+        self.assertEqual([i["id"] for i in self.news(viewer="crate")],
+                         ["user.news:crate:news-a"])
+
+    def test_gone_and_back_is_news_again_on_each(self):
+        self.viewer_config("crate")
+        self.drift("a", "a is here")
+        self.check()
+        for home in ("bench", "crate"):
+            self.assertEqual(self.timer(home)[0], 0)
+        self.fleet.path("crate", "news-a").unlink()
+        self.check()
+        self.assertEqual(self.timer("bench")[0], 0)  # one read sees it gone
+        self.drift("a", "a is here")
+        self.check()
+        for home in ("bench", "crate"):
+            self.assertEqual(len(self.news(viewer=home)), 1, home)
 
     def test_more_than_three_are_one_notification(self):
         for name in "abcd":

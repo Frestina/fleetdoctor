@@ -26,19 +26,20 @@ Showing on fewer machines is not installing the timer there.
 ## Scope
 
 - `shown.json` records what went out per viewer, by the name in
-  `--from-viewer`. A new version of the file. The old file reads as nothing
-  shown, or is carried over: to be decided here, and no compatibility code
-  stays afterwards.
+  `--from-viewer`. A new version of the file. An old file is refused as any
+  other that does not read, with no compatibility code, and the rollout
+  removes it in the same call as the pull.
 - `news` and `news --mark-shown` read and write the asking viewer's items. On
   the main machine `news` keeps its own name.
-- A viewer's items are dropped when they stop being current, as today.
+- Items are dropped from every viewer's record when they stop being current
+  (a viewer that is off cannot drop its own).
 - The stale notice goes to every viewer too.
 - The spec, the runbook's scenarios 6 and 8 ("not again on the other"), and
   the README.
 
 ## Done when
 
-- [ ] An item goes out once on each viewer, and not again on either.
-- [ ] A viewer that was off gets the news that is still current when it next
+- [x] An item goes out once on each viewer, and not again on either.
+- [x] A viewer that was off gets the news that is still current when it next
       asks.
-- [ ] A finding that goes away and comes back is news again on each.
+- [x] A finding that goes away and comes back is news again on each.

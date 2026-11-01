@@ -375,8 +375,8 @@ Do, `[bench]`: `fleetdoctor check` (it takes 20 seconds longer).
 Expect: crate `unknown`, never `clean`, with `unknown user.fd-accept fails:
 exit 3`, `unknown user.fd-accept silent: printed nothing`, and `unknown
 user.fd-accept slow: timed out after 20s`. Exit 1. Within 10 minutes a
-notification of them on one viewer, bench or crate, whichever timer asks
-first, and not again on the other: news is shown once across all viewers.
+notification of them on each viewer, bench and crate, and not again on either:
+news is shown once on each viewer.
 
 Then `fleetdoctor edit`: remove the three checks, so the slow one does not
 hold up every hourly call.
@@ -506,7 +506,7 @@ remove the `HostName` option on both viewers.
 
 Expect, `[bench]` and `[crate]` `fleetdoctor`: it starts with "Fleet doctor
 hasn't run since <the time of the last run>", exit 1, and a notification of it
-on one viewer, whichever timer asks first, and not again on the other.
+on each viewer, and not again on either.
 
 Then `[anvil]` `systemctl --user start fleetdoctor-check.timer
 fleetdoctor-retry.timer` and `fleetdoctor check`; on the viewers the notice is

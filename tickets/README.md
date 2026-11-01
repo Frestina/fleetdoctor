@@ -89,7 +89,7 @@ fleetlog's panel if it is kept.
 | 028 | [A config file on a machine an only rule leaves out](028-file-rule-where-only-leaves-a-package-out.md) | 008 | done |
 | 029 | [No "cannot reach" notification when the viewer is offline](029-notify-offline-viewer.md) | 019 | done |
 | 030 | [Behind another machine, when the main machine's clone lacks the commit](030-behind-without-the-main-clone.md) | 007 | done |
-| 031 | [News on every viewer](031-news-on-every-viewer.md) | 019 | todo |
+| 031 | [News on every viewer](031-news-on-every-viewer.md) | 019 | done |
 
 ## Dependency graph
 

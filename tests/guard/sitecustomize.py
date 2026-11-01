@@ -80,3 +80,11 @@ def install() -> None:
 
 if os.environ.get("FD_FAKE_FLEET"):
     install()
+
+
+# Every viewer in the fake fleet runs on this one host, so a test names each
+# in the environment.
+if os.environ.get("FD_FAKE_HOSTNAME"):
+    import socket
+
+    socket.gethostname = lambda: os.environ["FD_FAKE_HOSTNAME"]
