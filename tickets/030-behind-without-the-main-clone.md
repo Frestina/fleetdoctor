@@ -37,6 +37,9 @@ fetch runs with no agent, on every machine.
 - The spec says so.
 - A finding that came from a list offers `git.pull-ff`, whose diff already says
   the pull fetches first.
+- Review follow-ups: a machine whose facts do not read cannot be compared
+  with, so the machines that would be are unknown, never clean; README line
+  rewrapped.
 
 ## Done when
 
@@ -46,3 +49,8 @@ fetch runs with no agent, on every machine.
 - [x] Two machines that diverged, or apart by more than the list holds, read
       unknown, never clean.
 - [x] A far side that prints a malformed list reads unknown.
+- [x] With `reference = "upstream"`, a machine that is off and whose stored
+      facts do not read (no `recent` line) leaves the machines that would be
+      compared with it unknown, "cannot compare with <machine>: its facts do
+      not read", never clean, with a test.
+- [x] The README's paragraph on the clone and the recent commits is rewrapped.

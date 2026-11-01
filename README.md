@@ -153,8 +153,9 @@ tried is logged on the main machine.
 Repo checks read the last fetch and do not fetch, since a fetch may need your
 key; machines are also compared with each other through the main machine's own
 clone and the recent commits each machine reports, so a push from one machine
-shows the others as behind it without a fetch. Something a check cannot read, a check that fails, times out or prints
-nothing, and a missing `git` or `stow` read "unknown", never clean.
+shows the others as behind it without a fetch. Something a check cannot read,
+a check that fails, times out or prints nothing, and a missing `git` or `stow`
+read "unknown", never clean.
 
 ## Fixes and permission modes
 

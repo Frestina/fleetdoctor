@@ -7,6 +7,7 @@ clone is the one that places commits across machines.
 """
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -349,6 +350,25 @@ class AcrossMachinesTest(RepoTest):
         self.assertNotIn("repo:crate:~/dotfiles", self.found(r))
         self.assertIn("cannot compare with bench", r.machines["crate"].unknown["repo:~/dotfiles"])
 
+    def test_off_with_facts_that_do_not_read(self):
+        """Stored from before recent existed, say. crate is behind bench, and
+        with bench's facts unread nothing says so: not known is not clean."""
+        self.commit("bench", 1, push=True)
+        self.git("anvil", "fetch", "-q")
+        self.assertEqual(self.states(self.run_())["crate"], "drift")
+        path = self.state / "results.json"
+        data = json.loads(path.read_text())
+        facts = data["machines"]["bench"]["facts"]
+        for check, lines in facts.items():
+            if check.startswith("repo"):
+                facts[check] = [x for x in lines if not x.startswith("recent")]
+        path.write_text(json.dumps(data))
+        self.fleet.unreachable("bench")
+        r = self.run_()
+        self.assertEqual(self.states(r)["crate"], "unknown")
+        self.assertEqual(r.machines["crate"].unknown["repo:~/dotfiles"],
+                         "cannot compare with bench: its facts do not read")
+
     def test_no_main_clone_at_all(self):
         self.commit("bench", 1, push=True)
         self.commit("crate", 1)
@@ -483,9 +503,11 @@ class UnknownTest(RepoTest):
         verdict = judge.judge(Repo("~/dotfiles"), judge.Clone("/nonexistent"),
                               {"good": good, **bad})
         self.assertEqual(verdict.findings, [])
-        self.assertEqual(set(verdict.unknown), set(bad))
-        for reason in verdict.unknown.values():
-            self.assertTrue(reason.startswith("unreadable facts: "), reason)
+        self.assertEqual(set(verdict.unknown), {"good", *bad})
+        for machine in bad:
+            self.assertTrue(verdict.unknown[machine].startswith("unreadable facts: "), machine)
+        self.assertIn("cannot compare with empty: its facts do not read",
+                      verdict.unknown["good"])
 
 
 class ClassTest(unittest.TestCase):

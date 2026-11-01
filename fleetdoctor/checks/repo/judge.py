@@ -164,6 +164,7 @@ def judge(repo: Repo, clone: Clone, facts: Mapping[str, Sequence[str]]) -> Judge
             machines[machine] = _parse(lines)
         except ValueError as e:
             verdict.unknown[machine] = f"unreadable facts: {e}"
+    unread = [m for m in facts if m not in machines]
     for machine, f in machines.items():
         if f.state != "ok":
             verdict.findings.append(_finding(
@@ -172,7 +173,7 @@ def judge(repo: Repo, clone: Clone, facts: Mapping[str, Sequence[str]]) -> Judge
             continue
         if f.changed_count or f.untracked_count:
             verdict.findings.append(_uncommitted(repo, machine, f))
-        _branch(repo, clone, machine, f, machines, verdict)
+        _branch(repo, clone, machine, f, machines, unread, verdict)
     return verdict
 
 
@@ -190,7 +191,8 @@ def _uncommitted(repo: Repo, machine: str, f: _Facts) -> Finding:
 
 
 def _branch(repo: Repo, clone: Clone, machine: str, f: _Facts,
-            machines: Mapping[str, _Facts], verdict: Judgement) -> None:
+            machines: Mapping[str, _Facts], unread: Sequence[str],
+            verdict: Judgement) -> None:
     """Where the branch stands on one machine: at most one finding."""
     path = repo.path
 
@@ -227,6 +229,10 @@ def _branch(repo: Repo, clone: Clone, machine: str, f: _Facts,
                     verdict.add(Judgement(unknown={
                         machine: f"cannot compare with {other}: {why}"}))
                 others[other] = counts
+        # It may hold commits this machine lacks: not known is not clean (rule 1).
+        for other in unread:
+            verdict.add(Judgement(unknown={
+                machine: f"cannot compare with {other}: its facts do not read"}))
     elif named != machine:
         g = machines.get(named)
         if g is None:

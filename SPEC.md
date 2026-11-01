@@ -316,19 +316,23 @@ Notes on the table:
   do not count, since a pull cannot bring them. With `reference =
   "<machine>"`, each other machine is compared with that machine's HEAD:
   behind, ahead, diverged, or at a commit neither the main machine's copy
-  nor the lists can place, which is drift too. With `reference = "upstream"`, two machines
-  whose branches follow the same upstream branch, at HEADs the main
-  machine's copy cannot place, are unknown on both, and the reason names the
-  commit it lacks and what to do: "cannot compare with xps: old-laptop's
-  ~/dotfiles lacks a1b2c3d; pull there or set fetch = true". Before that,
-  each machine's last 200 commits by first parent, which it reports with no
-  fetch and no key, are looked in. A list follows one line, so two commits
-  in one list are never diverged, and how far apart they are is the count,
-  where a merge counts as one. A plain push from one machine then reads as
-  the others behind it, the main machine included, with `git.pull-ff`, and
-  the diff says the pull fetches first. Two HEADs that diverged are in
-  neither list, as are two more than 200 commits apart or a commit that came
-  in by a merge's second parent, and those read unknown. A machine's
+  nor the lists below can place, which is drift too. Where the copy lacks a
+  commit, each machine's last 200 commits by first parent, which it reports
+  with no fetch and no key, are looked in. A list follows one line, so two
+  commits in one list are never diverged, and how far apart they are is the
+  count, where a merge counts as one. A plain push from one machine then
+  reads as the others behind it, the main machine included, with
+  `git.pull-ff`, and the diff says the pull fetches first. Two HEADs that
+  diverged are in neither list, as are two more than 200 commits apart or a
+  commit that came in by a merge's second parent. With `reference =
+  "upstream"`, two machines whose branches follow the same upstream branch,
+  at HEADs neither can place, are unknown on both, and the reason names the
+  commit the copy lacks and what to do: "cannot compare with xps:
+  old-laptop's ~/dotfiles lacks a1b2c3d; pull there or set fetch = true".
+  A machine whose facts do not read, such as stored facts from before an
+  update while it is off, cannot be compared with: with `reference =
+  "upstream"` the machines that would be are unknown too, "cannot compare
+  with xps: its facts do not read", never clean. A machine's
   own unpushed commits do not count here either: when the copy lacks only
   those, the machine is placed by what it has pushed. Their own counts
   against their upstreams still report. Two findings per repo
@@ -749,8 +753,9 @@ In detail:
   machine other than the main one, the main machine's clone fetches its
   upstream's remote, in front of the user like the push and holding the main
   machine's lock, before the re-check, so the clone holds the commits just
-  pushed. Without it the machines' lists of recent commits still place them
-  (see Built-in checks), or a push that worked would read `failed`. It
+  pushed. Without it the machines' lists of recent commits place them (see
+  Built-in checks), but not a HEAD that came in by a merge's second parent,
+  and there a push that worked would read `failed`. It
   runs without ssh, in the push's terminal or in the window the push opened,
   so the main machine's lock is taken before the push. It only fetches: no
   tags, no `FETCH_HEAD`, no maintenance, and the branch, work tree and index
