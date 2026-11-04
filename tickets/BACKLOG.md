@@ -192,3 +192,11 @@ Paths already ruled out are not here; they are under
   nothing went out and no note was written. What it does is right (it says
   it next time); only the message misleads. `_say_once` returns False for
   both cases. Found in 023's rehearsal.
+- **A dangling link whose name is not UTF-8.** collect.py reads a call's
+  output as UTF-8 with replacement, so such a name is reported with U+FFFD
+  in it, and `bin.remove-dangling-link` then looks for the name with
+  U+FFFD: usually not there, so it changes nothing and reads `failed`, and
+  the link can only be removed by hand. A dangling link really named so
+  would share the finding's id, and the fix would remove that one, which
+  is dangling too. The stow check's stale links have the same limit.
+  Found in 032.

@@ -62,32 +62,32 @@ runs, and the stow check sees only links into the stow dir.
 
 ## Done when
 
-- [ ] A link in `~/.local/bin` to a missing target: a finding on that
+- [x] A link in `~/.local/bin` to a missing target: a finding on that
       machine naming the link and its target, with `bin.remove-dangling-link`
       (normal). The same link on every machine: a finding on each.
-- [ ] A link loop in `~/.local/bin`: a finding.
-- [ ] A link that resolves, a plain file, a directory, and a dangling link
+- [x] A link loop in `~/.local/bin`: a finding.
+- [x] A link that resolves, a plain file, a directory, and a dangling link
       in a subdirectory of `~/.local/bin`: no finding. No `~/.local/bin`:
       clean.
-- [ ] A link whose target cannot be looked at (a directory on the way with
+- [x] A link whose target cannot be looked at (a directory on the way with
       no search permission): unknown on that machine, never clean, with no
       finding.
-- [ ] With no `[stow]`, `[[tool]]` or other rule in the config, the check
+- [x] With no `[stow]`, `[[tool]]` or other rule in the config, the check
       still runs and reports.
-- [ ] A dangling link whose name a tool rule's `command` covers on that
+- [x] A dangling link whose name a tool rule's `command` covers on that
       machine: only the tool check's finding. The same name on a machine
       outside the rule's `machines`: the `bin` finding.
-- [ ] With `[stow]`, a dangling link in `~/.local/bin` into the stow dir:
+- [x] With `[stow]`, a dangling link in `~/.local/bin` into the stow dir:
       only the stow check's stale-link finding.
-- [ ] `~/.local/bin` a link into the stow dir, with a dangling link in it:
+- [x] `~/.local/bin` a link into the stow dir, with a dangling link in it:
       a finding with no fix.
-- [ ] `fleetdoctor fix` removes the link and the result is `fixed`; a link
+- [x] `fleetdoctor fix` removes the link and the result is `fixed`; a link
       that resolves again by the time the fix runs, or was replaced by a
       plain file, is left as it is.
-- [ ] A name with a tab, a newline and a backslash: reported, and the fix
+- [x] A name with a tab, a newline and a backslash: reported, and the fix
       removes that link and nothing else.
-- [ ] An approval of `bin.remove-dangling-link` loads, and auto mode applies
+- [x] An approval of `bin.remove-dangling-link` loads, and auto mode applies
       it after a check.
-- [ ] An `as-is` "leave it" rule re-reports the link when its target changes.
-- [ ] `fleetdoctor diff` on the finding describes the link in words.
-- [ ] The README's checks table has the row.
+- [x] An `as-is` "leave it" rule re-reports the link when its target changes.
+- [x] `fleetdoctor diff` on the finding describes the link in words.
+- [x] The README's checks table has the row.

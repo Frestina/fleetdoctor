@@ -53,6 +53,7 @@ FIX_KINDS = (
     "git.push",
     "git.pull-ff",
     "file.copy",
+    "bin.remove-dangling-link",
 )
 
 # ssh options that take an argument, and those that do not (OpenSSH getopt).

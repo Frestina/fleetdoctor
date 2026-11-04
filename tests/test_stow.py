@@ -675,8 +675,8 @@ class WithoutStowTest(StowTest):
 
 class ForConfigTest(unittest.TestCase):
     def test_the_check_comes_with_a_stow_table(self):
-        self.assertEqual(for_config(Config(path=Path("x"))), [])
-        [check] = for_config(Config(path=Path("x"), stow=Stow("~/dots", scan_depth=2)))
+        self.assertEqual([c.id for c in for_config(Config(path=Path("x")))], ["bin"])
+        [check, _] = for_config(Config(path=Path("x"), stow=Stow("~/dots", scan_depth=2)))
         self.assertEqual(check.id, "stow")
         self.assertEqual(check.variables, {"FD_DIR": "~/dots", "FD_DEPTH": "2"})
         self.assertIsNone(check.machines)

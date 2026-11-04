@@ -470,19 +470,30 @@ Notes on the table:
   machine having one does not make it right. A link leads to nothing when
   following it ends at a missing target or goes round in a loop; a link
   whose target cannot be looked at (a directory on the way that cannot be
-  searched) is unknown on that machine, never clean. A plain file, a
+  searched) is unknown on that machine, never clean. A target behind
+  something that is not a directory leads to nothing too. A plain file, a
   directory, a link that resolves, a missing `~/.local/bin`, and anything
   in its subdirectories read clean. One finding per link, subject
   `~/.local/bin/<name>` (`bin:desktop:~/.local/bin/python3`), naming what it
-  points at, which is its fingerprint. A link is reported once: one whose
-  name is the `command` of a tool rule that runs on that machine is the tool
-  check's, and, with `[stow]`, one pointing into the stow dir is the stow
-  check's stale link. Where `~/.local/bin` resolves into the stow dir, its
-  links are in the dotfiles, and the finding has no fix.
-  `bin.remove-dangling-link` removes the path only while it is still a link
-  directly in `~/.local/bin` that leads to nothing; a link already gone is
-  nothing to do. Whether a link that still works points somewhere that will
-  not last, such as `/tmp`, is not judged (see Rejected).
+  points at, which is its fingerprint. A name may hold any character but
+  `/`: the subject writes a backslash `\\` and a control character `\xNN`,
+  so it stays on one line and two names never share it, and the fix reads
+  the name back from it. A link that cannot be followed makes the machine
+  unknown and gets no finding, while the links there that lead to nothing
+  still report. A link is reported once: one whose name is the `command` of
+  a tool rule that runs on that machine is the tool check's, and, with
+  `[stow]`, one the stow check reports as its stale link is the stow
+  check's. That is left out only where the stow check's scan surely covers
+  `~/.local/bin` (the stow dir there, `scan_depth` 2 or more, and
+  `~/.local/bin` a directory of its own on the filesystem of `~/.local`),
+  so a link is at worst reported twice, never missed. Where `~/.local/bin`
+  resolves into the stow dir, its links are in the dotfiles, and the
+  finding has no fix. `bin.remove-dangling-link` removes the path only
+  while it is still a link directly in `~/.local/bin` that leads to nothing
+  and `~/.local/bin` is not in the stow dir; a link already gone is nothing
+  to do. Its diff says in words which link goes and what it points at.
+  Whether a link that still works points somewhere that will not last, such
+  as `/tmp`, is not judged (see Rejected).
 - **The hosts file on every machine.** There is no check of its own: the
   machines are the hosts file (see The machine list), so there is no second
   list to compare it with. To see that every machine has the same one, a
@@ -767,7 +778,9 @@ In detail:
   stow runs (see the backlog's "Reading `.stowrc`"). `stow.remove-stale-link` removes
   the path only while it is still a link, in `$HOME` once links are followed,
   pointing into the stow dir at nothing; a link already gone is nothing to
-  do.
+  do. `bin.remove-dangling-link` likewise removes the path only while it is
+  still a link directly in `~/.local/bin` that leads to nothing, and leaves
+  a link that resolves again, or a plain file in its place, as it is.
 - `git.push` and `git.pull-ff` run only while the repo is still on the
   branch and at the HEAD the check found; otherwise they change nothing and
   fail, "check again first". `git.push` pushes HEAD to the branch's

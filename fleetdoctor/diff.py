@@ -97,6 +97,7 @@ NOTHING = Side("missing", "missing")
 def plan(finding: Finding, config: Config) -> Plan:
     """The plan for one finding's diff, or Unavailable."""
     # Imported here: each check's module imports from this one.
+    from fleetdoctor.checks import bin as bin_check
     from fleetdoctor.checks import file, repo, stow, user
 
     if not finding.fixes:
@@ -108,6 +109,8 @@ def plan(finding: Finding, config: Config) -> Plan:
             return file.diff(finding, config)
         if finding.check == repo.judge.CHECK:
             return repo.diff(finding, config)
+        if finding.check == bin_check.judge.CHECK:
+            return bin_check.diff(finding, config)
         if finding.check.startswith(user.judge.PREFIX):
             return user.diff(finding, config)
     except fix.Refused as e:

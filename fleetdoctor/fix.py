@@ -158,6 +158,7 @@ def in_home(path: str) -> str:
 def step(finding: Finding, fix: Fix, config: Config) -> Step:
     """The step for one fix, from its finding and the config as it is now."""
     # Imported here: each check's module imports Step from this one.
+    from fleetdoctor.checks import bin as bin_check
     from fleetdoctor.checks import file, repo, stow, user
 
     if finding.machine == ACROSS or finding.machine not in config.machine_names:
@@ -168,6 +169,8 @@ def step(finding: Finding, fix: Fix, config: Config) -> Step:
         return file.fix(finding, fix, config)
     if fix.kind in ("git.push", "git.pull-ff"):
         return repo.fix(finding, fix, config)
+    if fix.kind.startswith("bin."):
+        return bin_check.fix(finding, fix, config)
     if fix.kind.startswith(user.judge.PREFIX):
         return user.fix(finding, fix, config)
     raise Refused(f"{fix.kind} is not supported yet")

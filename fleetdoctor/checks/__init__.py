@@ -87,9 +87,11 @@ class Check:
 def for_config(config: Config) -> list[Check]:
     """Every check the config asks for: the built-in ones, then the user's.
 
-    Each built-in check adds its own here.
+    Each built-in check adds its own here. The bin check needs no rule and
+    is always there.
     """
     # Imported here: each check's module imports Check from this one.
+    from fleetdoctor.checks import bin as bin_check
     from fleetdoctor.checks import file, repo, stow, tool, user
 
     wanted = []
@@ -99,5 +101,6 @@ def for_config(config: Config) -> list[Check]:
     wanted.extend(repo.check(r, main) for r in config.repos)
     wanted.extend(file.check(f, config.stow, main) for f in config.files)
     wanted.extend(tool.check(t) for t in config.tools)
+    wanted.append(bin_check.check(config))
     wanted.extend(user.check(c) for c in config.checks)
     return wanted

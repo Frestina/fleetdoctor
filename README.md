@@ -148,6 +148,7 @@ tried is logged on the main machine.
 | Setup repos (`[[repo]]`) | uncommitted changes; unpushed commits; behind its upstream or another machine; diverged, detached or no upstream | `git.push` (needs key); `git.pull-ff` (needs key when the remote is ssh); none for the rest |
 | Config files (`[[file]]`) | missing where it should be; content that differs; a plain file on one machine and a link on another | `file.copy` (destructive over an existing file) |
 | Tools and plugins (`[[tool]]`) | a command, plugin directory or running process that resolves somewhere else than it should, or than on the other machines; versions that differ | none: updating is installing, and restarting would disturb what runs |
+| Dangling commands (always on) | a link directly in `~/.local/bin` that leads to nothing, unless a `[[tool]]` rule's command or the stow check already reports it | `bin.remove-dangling-link`, which removes the link only |
 | Your own (`[[check]]`) | whatever your snippet prints | your snippet, if you give one |
 
 Repo checks read the last fetch and do not fetch, since a fetch may need your
