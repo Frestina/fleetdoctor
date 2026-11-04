@@ -6,8 +6,10 @@
 # [stow]) before it.
 #
 # It removes the path only while it is still what the check reported: a
-# link directly in ~/.local/bin that leads to nothing, with ~/.local/bin not
-# in the stow dir. Anything else at the path is left alone and the fix fails.
+# link directly in ~/.local/bin that leads to nothing and is not the
+# dotfiles': its first step into the stow dir, if it takes one, finds
+# nothing there. That also refuses a ~/.local/bin in the stow dir, whose
+# links are its first step. Anything else at the path is left alone and the fix fails.
 # A link already gone is nothing to do.
 set -u
 
@@ -54,17 +56,21 @@ if [[ -n $FD_STOW ]]; then
   esac
   dir=${dir%/}
   if [[ -d $dir ]]; then
-    cbin=$(readlink -f -- "$bin") || exit 1
     roots=("$(readlink -f -- "$dir")") || exit 1
     for pkgdir in "$dir"/*/; do
       [[ -d $pkgdir ]] || continue
       roots+=("$(readlink -f -- "$pkgdir")") || exit 1
     done
-    for r in "${roots[@]}"; do
-      if [[ $cbin == "$r" || $cbin == "$r"/* ]]; then
-        echo "~/.local/bin is inside $FD_STOW; left alone" >&2
-        exit 1
-      fi
+    fd_chain "$link"
+    for hop in "${fd_hops[@]}"; do
+      for r in "${roots[@]}"; do
+        [[ $hop == "$r" || $hop == "$r"/* ]] || continue
+        if [[ -L $hop ]]; then
+          echo "$shown is the dotfiles' link; left alone" >&2
+          exit 1
+        fi
+        break 2
+      done
     done
   fi
 fi

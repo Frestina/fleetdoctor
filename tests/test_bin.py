@@ -6,13 +6,14 @@ in ~/.local/bin whose target is gone, such as a link into a /tmp that a
 reboot wiped.
 """
 
+import dataclasses
 import io
 import os
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from fleetdoctor import config
+from fleetdoctor import config, results
 from fleetdoctor.checks import for_config
 from fleetdoctor.checks import bin as bin_check
 from fleetdoctor.checks.bin import judge
@@ -239,6 +240,50 @@ class StowTest(BinTest):
         self.assertNotIn(bin_id("bench", "old"), found)
         self.assertIn("stow:crate:~/dotfiles", found)
         self.assertEqual(found[bin_id("crate", "old")], [(KIND, "normal")])
+
+    def own_dangling_link(self, target):
+        """bench's tools package holds .local/bin/gone, a link to nothing,
+        and every machine has tools stowed."""
+        self.fleet.link("bench", "dotfiles/tools/.local/bin/gone", target)
+        for m in self.names:
+            self.stow_tools(m)
+        return self.fleet.link("bench", ".local/bin/gone",
+                               "../../dotfiles/tools/.local/bin/gone")
+
+    def test_a_stow_link_to_a_packages_own_dangling_link_has_no_fix(self):
+        for depth in ("", "scan_depth = 1\n"):
+            for target in ("../../../../Projects/widget/bin/gone", GONE):
+                with self.subTest(depth=depth, target=target):
+                    self.use(STOW + depth)
+                    link = self.own_dangling_link(target)
+                    found, _ = self.check()
+                    id_ = bin_id("bench", "gone")
+                    self.assertEqual({i: x for i, x in found.items() if ":bench:" in i},
+                                     {id_: []})
+                    self.assertEqual(
+                        self.finding(id_)["summary"],
+                        f"~/.local/bin/gone leads to nothing: it points at "
+                        "../../dotfiles/tools/.local/bin/gone, through a link in "
+                        "~/dotfiles, so it is the dotfiles' to remove")
+                    link.unlink()
+                    self.fleet.path("bench", "dotfiles/tools/.local/bin/gone").unlink()
+                    for m in self.names:
+                        self.fleet.path(m, ".local/bin/tool").unlink()
+
+    def test_the_fix_refuses_the_dotfiles_link(self):
+        link = self.own_dangling_link(GONE)
+        id_ = bin_id("bench", "gone")
+        self.check()
+        # As if a finding with the fix were stored, from before the link was stowed.
+        stored = self.stored()
+        stored.findings = [dataclasses.replace(f, fix=Fix(KIND, "normal", "remove the link"))
+                           if f.id == id_ else f for f in stored.findings]
+        results.save(stored, self.state / results.FILE)
+        code, out, _ = self.fix(id_)
+        self.assertEqual(code, 1)
+        self.assertIn("~/.local/bin/gone is the dotfiles' link; left alone", out)
+        self.assertTrue(link.is_symlink())
+        self.assertNotIn("stow:bench:tools", self.check()[0])
 
     def test_a_local_bin_in_the_stow_dir_has_no_fix(self):
         self.fleet.link("bench", "dotfiles/tools/.local/bin/gone", GONE)

@@ -21,13 +21,19 @@
 #              not a directory where one should be, or goes round in a loop
 #   unseen     it cannot be followed for another reason, such as a directory
 #              on the way that cannot be searched; <why> is stat's error
-# <stow> is "stale" when the stow check reports the link as its stale link,
-# else empty. That is when the stow check's scan covers ~/.local/bin (the stow
-# dir is a directory, scan_depth is 2 or more, ~/.local/bin is a directory of
-# its own and not a link, on the filesystem of ~/.local) and the link's first
-# step into the stow dir finds nothing there. Where the scan reaches it
-# otherwise, it is not marked, so a link is at worst reported twice, never
-# missed.
+# <stow>, for a link that leads to nothing, with the stow dir there:
+#   dotfiles   its first step into the stow dir finds a link there, such as
+#              a package's own file that is a link to nothing: it is stowed,
+#              and removing it would unstow it. Whatever the stow check's
+#              scan covers
+#   stale      the stow check reports it as its stale link: its first step
+#              into the stow dir finds nothing there, and the stow check's
+#              scan covers ~/.local/bin (scan_depth is 2 or more, and
+#              ~/.local/bin is a directory of its own and not a link, on the
+#              filesystem of ~/.local). Where the scan reaches it otherwise,
+#              it is not marked, so a link is at worst reported twice, never
+#              missed
+# else empty.
 #
 # A ~/.local/bin, or a link directly in it, that cannot be listed or read ends
 # the collector with an error, so the check reads unknown and never clean.
@@ -145,11 +151,15 @@ for l in "${links[@]}"; do
   target=${target%$'\n'x}
   follow "$l"
   stow=
-  if [[ $state == nothing && -n $scanned ]]; then
+  if [[ $state == nothing ]] && ((${#roots[@]})); then
     fd_chain "$l"
     for hop in "${fd_hops[@]}"; do
       if owned "$hop"; then
-        [[ -L $hop ]] || stow=stale
+        if [[ -L $hop ]]; then
+          stow=dotfiles
+        elif [[ -n $scanned ]]; then
+          stow=stale
+        fi
         break
       fi
     done

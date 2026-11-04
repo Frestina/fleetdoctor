@@ -488,10 +488,14 @@ Notes on the table:
   `~/.local/bin` a directory of its own on the filesystem of `~/.local`),
   so a link is at worst reported twice, never missed. Where `~/.local/bin`
   resolves into the stow dir, its links are in the dotfiles, and the
-  finding has no fix. `bin.remove-dangling-link` removes the path only
-  while it is still a link directly in `~/.local/bin` that leads to nothing
-  and `~/.local/bin` is not in the stow dir; a link already gone is nothing
-  to do. Its diff says in words which link goes and what it points at.
+  finding has no fix. So is a link whose first step into the stow dir finds
+  something there, such as a stow link to a package's own file that is
+  itself a link to nothing: removing it would unstow that file, and with
+  `stow.link` approved too the two fixes would undo each other every run.
+  `bin.remove-dangling-link` removes the path only while it is still a link
+  directly in `~/.local/bin` that leads to nothing and is not the dotfiles'
+  as above; a link already gone is nothing to do. Its diff says in words
+  which link goes and what it points at.
   Whether a link that still works points somewhere that will not last, such
   as `/tmp`, is not judged (see Rejected).
 - **The hosts file on every machine.** There is no check of its own: the

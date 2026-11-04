@@ -53,6 +53,10 @@ runs, and the stow check sees only links into the stow dir.
 - `fleetdoctor diff` on it says in words which link goes and what it points
   at, as `stow.remove-stale-link` does.
 - The README's checks table gets the row.
+- Review follow-ups: a link whose first step into the stow dir finds
+  something there (a stow link to a package's own entry, which is itself a
+  link to nothing) is the dotfiles' link, and its finding has no fix, as
+  with `~/.local/bin` in the stow dir. The fix template refuses it too.
 
 ## Not in this ticket
 
@@ -91,3 +95,8 @@ runs, and the stow check sees only links into the stow dir.
 - [x] An `as-is` "leave it" rule re-reports the link when its target changes.
 - [x] `fleetdoctor diff` on the finding describes the link in words.
 - [x] The README's checks table has the row.
+- [x] With `[stow]`, a stow link in `~/.local/bin` to a package's own
+      entry that is a link to nothing: a `bin` finding with no fix, and the
+      stow check still reads the package stowed. Whatever `scan_depth` and
+      the filesystem say. The fix template, run on such a link, removes
+      nothing and fails.

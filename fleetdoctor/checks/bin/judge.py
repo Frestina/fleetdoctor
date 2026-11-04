@@ -3,7 +3,10 @@
 Each machine is judged on its own, with no comparison: every machine having
 the same dangling link does not make it right. One finding per link directly
 in ~/.local/bin that leads to nothing, subject ~/.local/bin/<name>, with
-bin.remove-dangling-link, unless ~/.local/bin resolves into the stow dir.
+bin.remove-dangling-link, unless it is the dotfiles': ~/.local/bin resolves
+into the stow dir, or the link's first step into the stow dir finds a link
+there (a stow link to a package's own file that is a link to nothing), so
+removing it would unstow that file.
 Its facts are what the link points at, so its fingerprint is that.
 
 A link is reported once: one whose name is the `command` of a tool rule that
@@ -40,7 +43,7 @@ class _Link:
     name: str
     target: str
     state: str
-    stale: bool  # the stow check's stale link
+    stow: str  # "stale": the stow check's stale link; "dotfiles": stowed
     why: str
 
 
@@ -59,7 +62,8 @@ def judge(tools: Sequence[Tool], stow_dir: str | None,
         for link in links:
             if link.state == "unseen":
                 unseen.append(link)
-            elif link.state == "nothing" and link.name not in commands and not link.stale:
+            elif link.state == "nothing" and link.name not in commands \
+                    and link.stow != "stale":
                 verdict.findings.append(_finding(machine, link, inside, stow_dir))
         if unseen:
             more = f", and {len(unseen) - 1} more" if len(unseen) > 1 else ""
@@ -75,6 +79,11 @@ def _finding(machine: str, link: _Link, inside: bool, stow_dir: str | None) -> F
     if inside:
         return Finding(CHECK, machine, at,
                        shown(f"{summary}, and {DIR} is in {stow_dir}, so it is "
+                             "the dotfiles' to remove"),
+                       {"target": link.target})
+    if link.stow == "dotfiles":
+        return Finding(CHECK, machine, at,
+                       shown(f"{summary}, through a link in {stow_dir}, so it is "
                              "the dotfiles' to remove"),
                        {"target": link.target})
     return Finding(CHECK, machine, at, shown(summary), {"target": link.target},
@@ -118,8 +127,8 @@ def _parse(lines: Sequence[str]) -> tuple[bool, list[_Link]]:
         name_, target, link_state, stow, why = row[1:]
         if not _plain(name_):
             raise ValueError(f"link name {shown(name_)!r}")
-        if link_state not in _STATES or stow not in ("", "stale") \
+        if link_state not in _STATES or stow not in ("", "stale", "dotfiles") \
                 or stow and link_state != "nothing":
             raise ValueError(f"link state {link_state!r} {stow!r}")
-        links.append(_Link(name_, target, link_state, stow == "stale", why))
+        links.append(_Link(name_, target, link_state, stow, why))
     return inside == "stow", links
