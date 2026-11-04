@@ -68,8 +68,20 @@ Paths already ruled out are not here; they are under
   whose branches follow the same upstream branch by name (`refs/heads/main`),
   not by remote URL, so an ssh clone and an https clone of one repo are
   still compared. A clone following a fork's branch of the same name could
-  read as behind the original's. Ancestry in the main machine's copy is
-  still required, so unrelated repos never compare. Revisit if it misleads.
+  read as behind the original's. Ancestry in the main machine's copy or a
+  machine's list of recent commits is still required, so unrelated repos
+  never compare. Revisit if it misleads.
+- **Unreadable facts in the file and tool checks.** A machine whose facts do
+  not read drops out of the comparison, so the others are compared only
+  among themselves and can read clean. 030 closes this for the repo check,
+  where requiring `recent` made it reachable. The file and tool judges have
+  the same gap, and only a far side printing malformed facts, or a future
+  change to their facts, reaches it. Found in 030.
+- **A behind count that changes when the clone catches up.** A list counts a
+  merge as one, the main machine's clone counts every commit it brings. The
+  same drift then gets a new fingerprint once the clone fetches: an as-is
+  rule re-reports it, and it is news once more. Only with merges, so it
+  waits. Found in 030.
 - **A flaky stow test.**
   `test_stow.StowedTest.test_paths_asked_one_by_one_give_the_same_answers`
   fails about one full `./tests/run` in six (found in 009, seen again on
@@ -119,6 +131,12 @@ Paths already ruled out are not here; they are under
   at the main machine, too, gets no notifications there. Running the news
   in the same process would do; worth it when someone's main machine is a
   desktop they use. Found in 019.
+- **Two viewers with one host name.** `shown.json` tells viewers apart by the
+  name in `--from-viewer`, which is `socket.gethostname()`. Two viewers with
+  the same host name share one record, so an item goes out on whichever asks
+  first and never on the other, with nothing saying so. The hosts file's
+  label would tell them apart, but only for a viewer listed there. Found in
+  031.
 - **An unreachable checked machine as news.** 019 makes unknowns and the
   stale notice news, but not a checked machine that stops answering. A
   laptop that sleeps would then raise one at every wake, often about the

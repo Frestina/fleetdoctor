@@ -1144,8 +1144,8 @@ is used through `fleetdoctor` and notifications.
 ## Notifications
 
 Findings reach the user through a desktop notification once per new
-finding on each viewer, as `notify` says. A badge, in fleetlog's panel after the merge, is
-the other way; until then nothing shows one.
+finding on each viewer, as `notify` says. A badge, in fleetlog's panel after
+the merge, is the other way; until then nothing shows one.
 
 - The machine the user is sitting at asks the main machine for news. The main
   machine never pushes into another machine's desktop session: it cannot know
@@ -1202,9 +1202,8 @@ the other way; until then nothing shows one.
   findings are not news. Each time news is read, keys of things no longer
   current leave every viewer's record in `shown.json`, so a finding or an
   unknown that goes away and comes back is news again on each, once a read
-  saw it gone. A checked machine that
-  is unreachable is not news itself: it keeps its findings, and nothing
-  reads clean.
+  saw it gone. A checked machine that is unreachable is not news itself: it
+  keeps its findings, and nothing reads clean.
 - The timer runs `fleetdoctor news --notify` at 3 minutes past and every 10
   minutes after, so the hourly run's news goes out within minutes. It
   raises one notification per item, or one for all of them when there are
