@@ -90,6 +90,7 @@ fleetlog's panel if it is kept.
 | 029 | [No "cannot reach" notification when the viewer is offline](029-notify-offline-viewer.md) | 019 | done |
 | 030 | [Behind another machine, when the main machine's clone lacks the commit](030-behind-without-the-main-clone.md) | 007 | done |
 | 031 | [News on every viewer](031-news-on-every-viewer.md) | 019 | done |
+| 032 | [Dangling links in ~/.local/bin](032-dangling-commands.md) | 009, 013 | todo |
 
 ## Dependency graph
 
@@ -114,6 +115,7 @@ graph LR
   008 --> 028
   019 --> 029 & 031
   007 --> 030
+  009 & 013 --> 032
 ```
 
 006 to 011 are independent of each other and can be done in any order or in

@@ -288,6 +288,7 @@ complete and its judge found nothing.
 | | | Content differs from the reference | `file.copy` over an existing file (destructive) |
 | | | Plain file on one machine, link on another | report, or `stow.replace` when the stow check owns it |
 | Tool and plugin locations | For each listed tool or plugin: where its command on the `PATH` resolves to (following links such as `~/.local/bin/fleetwatch`), where its plugin directory resolves to, its version, and any running process whose executable or command line matches it, with that process's path. | Command, directory or process resolves somewhere other than the configured location, or somewhere different from the other machines; version differs across machines | none: updating is installing, restarting disturbs what is running (rule 3) |
+| Dangling commands | For each link directly in `~/.local/bin`: what it points at, and whether following it reaches anything. | A link there that leads to nothing | `bin.remove-dangling-link` (normal, removes the link only) |
 
 Notes on the table:
 
@@ -457,6 +458,31 @@ Notes on the table:
   `version:<name>` and `process:<name>` (`tool:desktop:path:fleetwatch`),
   none with a fix. `command` and `process` are file names, and
   `version_file` is a path inside `path`.
+- **Dangling commands, in detail.** A tool rule catches a command link that
+  leads nowhere only for the tool it names, and `init` proposes rules only
+  for the links there when it runs, so a link added later and left pointing
+  at nothing (its target deleted, or on a `/tmp` wiped by a reboot) went
+  unseen. This check needs no config and runs on every checked machine. It
+  looks at the entries directly in `~/.local/bin`, the directory the tool
+  check looks in first, and at nothing else on the `PATH`: the `PATH` of
+  Fleet doctor's ssh call is not the user's login shell's. Each machine is
+  judged on its own, with no comparison, like stale stow links: every
+  machine having one does not make it right. A link leads to nothing when
+  following it ends at a missing target or goes round in a loop; a link
+  whose target cannot be looked at (a directory on the way that cannot be
+  searched) is unknown on that machine, never clean. A plain file, a
+  directory, a link that resolves, a missing `~/.local/bin`, and anything
+  in its subdirectories read clean. One finding per link, subject
+  `~/.local/bin/<name>` (`bin:desktop:~/.local/bin/python3`), naming what it
+  points at, which is its fingerprint. A link is reported once: one whose
+  name is the `command` of a tool rule that runs on that machine is the tool
+  check's, and, with `[stow]`, one pointing into the stow dir is the stow
+  check's stale link. Where `~/.local/bin` resolves into the stow dir, its
+  links are in the dotfiles, and the finding has no fix.
+  `bin.remove-dangling-link` removes the path only while it is still a link
+  directly in `~/.local/bin` that leads to nothing; a link already gone is
+  nothing to do. Whether a link that still works points somewhere that will
+  not last, such as `/tmp`, is not judged (see Rejected).
 - **The hosts file on every machine.** There is no check of its own: the
   machines are the hosts file (see The machine list), so there is no second
   list to compare it with. To see that every machine has the same one, a
@@ -1310,6 +1336,14 @@ Each of these must hold, and each should have a test.
   which is outside the line, and restarting breaks rule 3.
 - **Depending on `gum` for prompts.** Fleet doctor is for machines without
   Omarchy too.
+- **Looking for dangling links in every `PATH` directory in `$HOME`.** The
+  `PATH` of a non-interactive ssh call is not the login shell's, so which
+  directories counted would depend on how the check was called.
+  `~/.local/bin` is where commands are linked; another directory can be
+  added when someone's layout needs it.
+- **Reporting links that still work but point into `/tmp`.** Where a link
+  may point is the user's policy, not a fact of drift. Once its target is
+  gone, the dangling-commands check reports it at the next run.
 
 ## Open questions
 
