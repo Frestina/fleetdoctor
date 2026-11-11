@@ -317,10 +317,11 @@ Notes on the table:
   by default, so both report until the user turns them off; removing the
   rule turns off the whole check. With it off, the `uncommitted:<path>`
   finding is gone, and a machine with unpushed commits is judged on the
-  rest as before: what it has pushed places it against the others, and where
-  that cannot be placed it is unknown, never clean. The collector still
-  gathers the same facts, so results stored under either setting read under
-  the other.
+  rest as before: what it has pushed places it against the others, where
+  the main machine's clone holds both sides it may have diverged from
+  another machine (see Git repos, in detail), and where it cannot be placed
+  it is unknown, never clean. The collector still gathers the same facts,
+  so results stored under either setting read under the other.
 - **Git repos, in detail.** Each machine is judged against its own upstream
   as it last fetched it. With `reference = "upstream"`, a machine is also
   behind any machine whose branch follows the same upstream branch and whose
@@ -329,12 +330,11 @@ Notes on the table:
   what another machine has pushed each hold commits the other lacks, such
   as its own unpushed commits on an older upstream, has diverged from that
   machine: a finding with no fix, as diverging from its upstream is. With
-  `reference =
-  "<machine>"`, each other machine is compared with that machine's HEAD:
-  behind, ahead, diverged, or at a commit neither the main machine's copy
-  nor the lists below can place, which is drift too. Where the copy lacks a
-  commit, each machine's last 200 commits by first parent, which it reports
-  with no fetch and no key, are looked in. A list follows one line, so two
+  `reference = "<machine>"`, each other machine is compared with that
+  machine's HEAD: behind, ahead, diverged, or at a commit neither the main
+  machine's copy nor the lists below can place, which is drift too. Where
+  the copy lacks a commit, each machine's last 200 commits by first parent,
+  which it reports with no fetch and no key, are looked in. A list follows one line, so two
   commits in one list are never diverged, and how far apart they are is the
   count, where a merge counts as one. A plain push from one machine then
   reads as the others behind it, the main machine included, with

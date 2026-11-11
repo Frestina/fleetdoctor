@@ -72,6 +72,14 @@ Paths already ruled out are not here; they are under
   where requiring `recent` made it reachable. The file and tool judges have
   the same gap, and only a far side printing malformed facts, or a future
   change to their facts, reaches it. Found in 030.
+- **A pull towards a reference machine's unpushed commits.** With
+  `reference = "<machine>"`, the others are compared with that machine's
+  HEAD, unpushed commits included, and offered `git.pull-ff`, which cannot
+  bring them: the pull fetches nothing new and reads `failed`. With
+  `local_work = true` the reference's own "unpushed" finding says why; with
+  `false` it reads clean and nothing does. Offering the pull only for what
+  the reference has pushed would do. `init` proposes `"upstream"`, so it
+  waits for someone to use a reference machine. Found in 033.
 - **A behind count that changes when the clone catches up.** A list counts a
   merge as one, the main machine's clone counts every commit it brings. The
   same drift then gets a new fingerprint once the clone fetches: an as-is
