@@ -200,3 +200,14 @@ Paths already ruled out are not here; they are under
   would share the finding's id, and the fix would remove that one, which
   is dangling too. The stow check's stale links have the same limit.
   Found in 032.
+- **A run between its locks, as uninstall takes them.** `uninstall` waits
+  for the locks a run, retry or fix takes, but a run holds no lock between
+  its machines' calls and its write of the results, nor a fix while it
+  writes its log after. One caught in that moment writes after the state
+  folder is gone, and every writer makes the folder again. A lock held for
+  a whole run or fix, shared, which `uninstall` takes exclusively, would
+  close it. Found in 034.
+- **A notification timer run during uninstall on a viewer.** `news
+  --notify` takes no lock, so one already running when `uninstall` stops
+  the timer can write `no-news-said` again after the state folder is gone.
+  Found in 034.

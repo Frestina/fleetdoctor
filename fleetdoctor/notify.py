@@ -9,8 +9,8 @@ So news is never marked shown on a desktop where nothing appeared (a locked
 session, no notification daemon), and news that came in between stays news.
 
 notify comes from the main machine's answer and is decided here: auto is
-notifications, since no panel shows a badge yet (fleetlog's, after the
-merge, will). A badge only raises nothing and marks nothing.
+notifications, since nothing shows a badge. A badge only raises nothing and
+marks nothing, leaving the news to a script that reads news --json.
 
 When the main machine cannot be reached, it says so in one notification,
 once for each time it goes away. So it does when the main machine answers

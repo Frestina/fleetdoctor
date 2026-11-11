@@ -83,6 +83,8 @@ def files(which: Sequence[Timer]) -> tuple[str, ...]:
 
 
 FILES = files(TIMERS)
+# Every timer install writes, on the main machine or a viewer: uninstall's.
+ALL = TIMERS + NOTIFY
 
 
 def unit_dir() -> Path:
@@ -249,22 +251,36 @@ def install(which: Sequence[Timer] = TIMERS) -> int:
     return 0
 
 
-def remove(which: Sequence[Timer] = TIMERS) -> int:
-    """Stop and remove the units install wrote, and only those."""
+def found(which: Sequence[Timer] = TIMERS) -> tuple[list[Path], list[Path]]:
+    """The units of those timers install wrote, and the files at their names
+    it did not write."""
     where = unit_dir()
-    mine = [n for n in files(which) if ours(where / n)]
-    others = [n for n in files(which) if n not in mine
+    mine = [where / n for n in files(which) if ours(where / n)]
+    others = [where / n for n in files(which) if where / n not in mine
               and _there(where / n)]
-    timers = [n for n in mine if n.endswith(".timer")]
+    return mine, others
+
+
+def drop(units: Sequence[Path]) -> None:
+    """Stop and disable the timers among units, so no run starts after, then
+    remove every one of units. Or TimersError, or OSError."""
+    timers = [p.name for p in units if p.name.endswith(".timer")]
     if timers:
         _systemctl("disable", "--now", *timers)
-    for name in mine:
-        (where / name).unlink()
-        print(f"removed {where / name}")
-    if mine:
+    for path in units:
+        path.unlink()
+    if units:
         _systemctl("daemon-reload")
-    for name in others:
-        print(f"left {where / name}: fleetdoctor did not write it")
+
+
+def remove(which: Sequence[Timer] = TIMERS) -> int:
+    """Stop and remove the units install wrote, and only those."""
+    mine, others = found(which)
+    drop(mine)
+    for path in mine:
+        print(f"removed {path}")
+    for path in others:
+        print(f"left {path}: fleetdoctor did not write it")
     if not mine:
         print("no fleetdoctor units installed; nothing removed")
     if which != NOTIFY:

@@ -61,21 +61,21 @@ follow, less its plugin.
 
 ## Done when
 
-- [ ] On a throwaway `$HOME` set up as a main machine (config, results,
+- [x] On a throwaway `$HOME` set up as a main machine (config, results,
       timers written by `timers install` with `systemctl` faked): the list
       names every item, and after `yes` none of them is left and the exit
       is 0.
-- [ ] The same on a viewer's `$HOME`, with the notification timer: it
+- [x] The same on a viewer's `$HOME`, with the notification timer: it
       makes no ssh call.
-- [ ] An answer other than `y` or `yes`, an empty answer, and a closed
+- [x] An answer other than `y` or `yes`, an empty answer, and a closed
       stdin remove nothing. No terminal: exit 2, nothing removed.
-- [ ] The hosts file stays while another Fleet tool's folder is in
+- [x] The hosts file stays while another Fleet tool's folder is in
       `~/.config/fleet/`, and is listed and removed when none is.
-- [ ] A config folder that is a link into a dotfiles tree: the link goes
+- [x] A config folder that is a link into a dotfiles tree: the link goes
       and the tree is unchanged.
-- [ ] A unit without the marker line, and a `~/.local/bin/fleetdoctor`
+- [x] A unit without the marker line, and a `~/.local/bin/fleetdoctor`
       linking elsewhere, stay and are named as left.
-- [ ] A broken config does not stop it.
-- [ ] While a fix holds a machine's lock, it waits, and removes the state
+- [x] A broken config does not stop it.
+- [x] While a fix holds a machine's lock, it waits, and removes the state
       folder only after.
-- [ ] The README's "Removing it" shows the command.
+- [x] The README's "Removing it" shows the command.

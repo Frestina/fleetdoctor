@@ -1144,14 +1144,21 @@ conventions ask of every tool:
 - It asks once, `[y/N]`, and only `y` or `yes` removes anything. With no
   terminal to ask on, it refuses, exit 2, and removes nothing; there is no
   flag that answers for the user (rule 2).
-- The timers go first, stopped and disabled, so no run starts after. It
-  then waits for any run, retry or fix in progress, by taking the locks they
-  take, so none writes results again after the state folder is gone. The
-  link goes last.
+- The timers go first, stopped and disabled, so no run starts after; when
+  they cannot be, nothing else is removed (exit 1), and running it again
+  carries on. It then waits for any run, retry or fix in progress, by
+  taking the locks they take, so none writes results again after the state
+  folder is gone. It takes them all at once, and none while another is
+  held, so nothing in progress waits on it, and holds them while the
+  folders and the hosts file go. Only the lock files there are taken, so
+  none is made in a folder that stays. The link goes last. A `fleet` folder
+  left empty by what it removed goes too.
 - A folder or file that is a link, into the dotfiles say, loses only the
-  link, never what it points at. A unit without the first line `timers
-  install` writes, a link to another checkout, and anything else it did not
-  write stay, and the list says so.
+  link, never what it points at. One reached through a link, such as a
+  `~/.config/fleet` stowed whole from the dotfiles, stays, since it lives in
+  that other tree, and the list says where. A unit without the first line
+  `timers install` writes, a link to another checkout, and anything else it
+  did not write stay, and the list says so.
 - It leaves lingering as it is, as `timers remove` does, and says how to
   turn it off if nothing else needs it. It leaves the checkout, for the user
   to delete. On the main machine it says that viewers still name it in

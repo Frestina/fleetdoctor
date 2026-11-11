@@ -18,7 +18,7 @@ from pathlib import Path
 
 from fleetdoctor import (__version__, approve, checks, collect, config, diff, findings,
                          first_run, fix, key, news, notify, results, run, show, timers,
-                         viewer)
+                         uninstall, viewer)
 from fleetdoctor.show import EXIT_ERROR
 
 # In the state dir: needs-key fixes handed back to a viewer, until it says
@@ -132,6 +132,14 @@ def build_parser() -> argparse.ArgumentParser:
     timers_.add_argument("--notify", action="store_true",
                          help="the notification timer on this viewer")
 
+    commands.add_parser(
+        "uninstall", help="remove Fleet doctor from this machine, after asking",
+        description="Lists what Fleet doctor added on this machine (its timers, its "
+        "config and state folders, the hosts file when no other Fleet tool uses it, "
+        "the ~/.local/bin link to this checkout) and, after one yes, removes it. On a "
+        "viewer it acts on the viewer only. It needs no config. Exits 0, 1 when "
+        "something listed could not be removed, 2 on an error.")
+
     # Not listed: a viewer's answer about the needs-key fixes handed back to it.
     handed = commands.add_parser("handed")
     handed.add_argument("token")
@@ -148,6 +156,10 @@ def main(argv: list[str] | None = None) -> int:
             return _notify_timers(args)
         if args.command == "news" and args.notify:
             return _notify(args)
+        # On this machine, viewer or not, and before any config is read: it
+        # needs none, so a broken one never keeps Fleet doctor in place.
+        if args.command == "uninstall":
+            return _uninstall(args)
         # Before any config is read: there is none yet.
         if args.command == "init":
             return _init(args)
@@ -174,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
         return _show(args)
     except (_Error, config.ConfigError, results.ResultsError, fix.FixError,
             diff.Unavailable, timers.TimersError, viewer.ViewerError,
-            news.NewsError, first_run.InitError) as e:
+            news.NewsError, first_run.InitError, uninstall.UninstallError) as e:
         print(f"fleetdoctor: {e}", file=sys.stderr)
         return EXIT_ERROR
     except Exception as e:  # noqa: BLE001: a bug must never read as exit 1, drift
@@ -710,6 +722,15 @@ def _init(args) -> int:
     if args.from_viewer is not None:
         raise _Error("init runs on the main machine itself, not from a viewer")
     return first_run.init()
+
+
+def _uninstall(args) -> int:
+    """Remove Fleet doctor from this machine, after asking."""
+    if args.json:
+        raise _Error("uninstall asks before it removes anything; it has no --json")
+    if args.from_viewer is not None:
+        raise _Error("uninstall runs on the machine it removes, not from a viewer")
+    return uninstall.run()
 
 
 def _edit() -> int:

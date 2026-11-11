@@ -329,18 +329,34 @@ machine that is only checked.
 
 ## Removing it
 
-There is no uninstall command yet. By hand, on the main machine:
+On each machine, the main machine and every viewer:
 
 ```
-fleetdoctor timers remove           # removes only the units it wrote
+fleetdoctor uninstall
+```
+
+It lists what Fleet doctor added there (its timers, `fleet/doctor` in the
+config and state folders, `~/.config/fleet/hosts` when no other Fleet tool's
+folder is left in `~/.config/fleet/`, and the link in `~/.local/bin`), asks
+once, and removes it only after a `y`. It needs no config, and on a viewer it
+never reaches the main machine. A folder that is a link, into your dotfiles
+say, loses only the link; a unit or a link it did not write stays, and it says
+so. It leaves lingering as it is (`loginctl disable-linger` turns it off, if
+nothing else needs it) and the checkout, for you to delete.
+
+When the checkout will not run, by hand, on the main machine:
+
+```
+systemctl --user disable --now fleetdoctor-check.timer fleetdoctor-retry.timer
+rm ~/.config/systemd/user/fleetdoctor-{check,retry}.{service,timer}
 rm ~/.local/bin/fleetdoctor
 rm -r ~/.config/fleet/doctor ~/.local/state/fleet/doctor
 ```
 
-On a viewer, `fleetdoctor timers remove --notify` first, then the same two
-lines. Leave `~/.config/fleet/hosts` while another Fleet tool's folder is in
-`~/.config/fleet/`. `timers remove` leaves lingering as it is; turn it off with
-`loginctl disable-linger` if nothing else needs it. Then delete the checkout.
+On a viewer, the same with `fleetdoctor-notify` for the timers. Check each
+unit starts with the line `# Written by fleetdoctor timers install` before you
+remove it, and leave `~/.config/fleet/hosts` while another Fleet tool's folder
+is in `~/.config/fleet/`. Then delete the checkout.
 
 ## More
 
