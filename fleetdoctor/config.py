@@ -122,6 +122,7 @@ class Repo:
     path: str
     reference: str = "upstream"
     fetch: bool = False
+    local_work: bool = True  # False: no uncommitted or unpushed findings
 
 
 @dataclass(frozen=True)
@@ -650,7 +651,7 @@ def _stow(value, names: tuple[str, ...]) -> Stow:
 
 
 def _repo(table: dict, where: str, names: tuple[str, ...]) -> Repo:
-    _known_keys(table, where, ("path", "reference", "fetch"))
+    _known_keys(table, where, ("path", "reference", "fetch", "local_work"))
     reference = _take(table, where, "reference", str, "upstream")
     if reference != "upstream" and reference not in names:
         raise ConfigError(
@@ -661,6 +662,7 @@ def _repo(table: dict, where: str, names: tuple[str, ...]) -> Repo:
         path=_path(_take(table, where, "path", str), f"{where}.path"),
         reference=reference,
         fetch=_take(table, where, "fetch", bool, False),
+        local_work=_take(table, where, "local_work", bool, True),
     )
 
 

@@ -325,7 +325,11 @@ Notes on the table:
   as it last fetched it. With `reference = "upstream"`, a machine is also
   behind any machine whose branch follows the same upstream branch and whose
   HEAD holds its HEAD and more; commits another machine has not pushed yet
-  do not count, since a pull cannot bring them. With `reference =
+  do not count, since a pull cannot bring them. A machine whose HEAD and
+  what another machine has pushed each hold commits the other lacks, such
+  as its own unpushed commits on an older upstream, has diverged from that
+  machine: a finding with no fix, as diverging from its upstream is. With
+  `reference =
   "<machine>"`, each other machine is compared with that machine's HEAD:
   behind, ahead, diverged, or at a commit neither the main machine's copy
   nor the lists below can place, which is drift too. Where the copy lacks a

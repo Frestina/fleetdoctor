@@ -111,7 +111,9 @@ class ScriptedTest(InitTest):
         self.assertEqual(cfg.stow.dir, "~/dotfiles")
         self.assertEqual(cfg.stow.packages, "all")
         self.assertEqual(cfg.stow.only, {"starship": ("bench",)})
-        self.assertEqual([r.path for r in cfg.repos], ["~/dotfiles"])
+        self.assertEqual([(r.path, r.local_work) for r in cfg.repos], [("~/dotfiles", True)])
+        self.assertIn('local_work = true  # false leaves uncommitted and unpushed work to '
+                      'fleetlog\n', self.config.read_text())
         [tool] = cfg.tools
         self.assertEqual((tool.name, tool.command, tool.path), ("fleetdrop", "fleetdrop", None))
         self.assertEqual(tool.machines, cfg.machine_names)  # shared

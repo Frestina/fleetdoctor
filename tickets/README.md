@@ -98,7 +98,7 @@ removes itself when asked.
 
 | # | Ticket | Depends on | Status |
 | --- | --- | --- | --- |
-| 033 | [Where work was left is a setting](033-local-work-setting.md) | 007, 020 | todo |
+| 033 | [Where work was left is a setting](033-local-work-setting.md) | 007, 020 | done |
 | 034 | [fleetdoctor uninstall](034-uninstall.md) | 017, 019, 023 | todo |
 
 ## Dependency graph

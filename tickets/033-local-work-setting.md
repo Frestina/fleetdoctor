@@ -53,22 +53,22 @@ a setting rather than going: Fleet doctor works without fleetlog too.
 
 ## Done when
 
-- [ ] Without `local_work`, every existing repo test passes unchanged, and
+- [x] Without `local_work`, every existing repo test passes unchanged, and
       uncommitted changes and unpushed commits are reported as before.
-- [ ] With `local_work = false`: a machine with uncommitted or untracked
+- [x] With `local_work = false`: a machine with uncommitted or untracked
       files gets no `uncommitted:` finding, and one with only unpushed
       commits reads clean for that repo.
-- [ ] With `local_work = false`: a machine behind its upstream, behind
+- [x] With `local_work = false`: a machine behind its upstream, behind
       another machine, diverged from its upstream, detached, or with no
       upstream is reported as with it on, `git.pull-ff` included.
-- [ ] With `local_work = false`: a machine with unpushed commits while
+- [x] With `local_work = false`: a machine with unpushed commits while
       another machine has pushed commits it lacks never reads clean (a
       finding or an unknown). (Rule 1.)
-- [ ] With `local_work = false` and `reference = "<machine>"`: a machine
+- [x] With `local_work = false` and `reference = "<machine>"`: a machine
       ahead of the reference is still reported.
-- [ ] `local_work = "no"` is refused when the config loads, naming the key.
-- [ ] Results stored with the setting on read with it off, and the other
+- [x] `local_work = "no"` is refused when the config loads, naming the key.
+- [x] Results stored with the setting on read with it off, and the other
       way round, with no unknown from the change alone.
-- [ ] `init`'s proposed config with a git repo has `local_work = true` and
+- [x] `init`'s proposed config with a git repo has `local_work = true` and
       its comment, and loads.
-- [ ] The README shows the setting.
+- [x] The README shows the setting.

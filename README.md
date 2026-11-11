@@ -145,7 +145,7 @@ tried is logged on the main machine.
 | Check | Reports | Fix |
 | --- | --- | --- |
 | Stow links (`[stow]`) | a package not stowed, or partly; stowed where a rule says it should not be; a stale link into the stow dir; a plain file or other link where a stow link should be | `stow.link`, `stow.unlink`, `stow.remove-stale-link`; `stow.replace` or `stow.adopt` (destructive) |
-| Setup repos (`[[repo]]`) | uncommitted changes; unpushed commits; behind its upstream or another machine; diverged, detached or no upstream | `git.push` (needs key); `git.pull-ff` (needs key when the remote is ssh); none for the rest |
+| Setup repos (`[[repo]]`) | uncommitted changes and unpushed commits, unless `local_work = false`; behind its upstream or another machine; diverged, detached or no upstream | `git.push` (needs key); `git.pull-ff` (needs key when the remote is ssh); none for the rest |
 | Config files (`[[file]]`) | missing where it should be; content that differs; a plain file on one machine and a link on another | `file.copy` (destructive over an existing file) |
 | Tools and plugins (`[[tool]]`) | a command, plugin directory or running process that resolves somewhere else than it should, or than on the other machines; versions that differ | none: updating is installing, and restarting would disturb what runs |
 | Dangling commands (always on) | a link directly in `~/.local/bin` that leads to nothing, unless a `[[tool]]` rule's command or the stow check already reports it | `bin.remove-dangling-link`, which removes the link only |
@@ -207,6 +207,7 @@ scan_depth = 4             # how deep the stale-link scan looks in ~/.config and
 path = "~/dotfiles"
 reference = "upstream"     # upstream | <machine>
 fetch = false              # fetch first (only without a key: https, or a key-less ssh)
+local_work = true          # false: no uncommitted or unpushed findings, left to fleetlog
 
 [[file]]
 path = "~/.config/hypr/monitors.conf"

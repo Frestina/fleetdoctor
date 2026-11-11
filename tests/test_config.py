@@ -38,6 +38,7 @@ scan_depth = 6
 path = "~/dotfiles"
 reference = "anvil"
 fetch = true
+local_work = false
 
 [[file]]
 path = "~/.config/example/hosts"
@@ -237,7 +238,7 @@ class ShapeTest(ConfigTest):
                 scan_depth=6,
             ),
         )
-        self.assertEqual(cfg.repos, (config.Repo("~/dotfiles", "anvil", True),))
+        self.assertEqual(cfg.repos, (config.Repo("~/dotfiles", "anvil", True, local_work=False),))
         self.assertEqual(
             cfg.files[1],
             config.File("~/.config/example/monitors.conf", ("crate",), same=False),
@@ -305,7 +306,7 @@ class DefaultsTest(ConfigTest):
             finding = "stow:*:prompt"
             fingerprint = "sha256:abc"
             """)
-        self.assertEqual(cfg.repos, (config.Repo("~/dotfiles", "upstream", False),))
+        self.assertEqual(cfg.repos, (config.Repo("~/dotfiles", "upstream", False, local_work=True),))
         self.assertEqual(
             cfg.files,
             (config.File("~/.config/example/hosts", ("anvil", "bench", "crate"), True),),
@@ -361,6 +362,8 @@ class TypeTest(ConfigTest):
              "file[1].machines[1]: must be a string, not a whole number"),
             (MACHINES + '[[repo]]\npath = "~/d"\nfetch = "no"\n',
              "repo[1].fetch: must be true or false"),
+            (MACHINES + '[[repo]]\npath = "~/d"\nlocal_work = "no"\n',
+             "repo[1].local_work: must be true or false, not a string"),
             (MACHINES + '[[check]]\nname = "x"\nrun = "true"\ncompare = 1\n',
              "check[1].compare: must be true or false, not a whole number"),
             (MACHINES + '[[leave]]\nfinding = "a:b:c"\nscope = "always"\n'

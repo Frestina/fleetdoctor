@@ -219,7 +219,8 @@ class Proposal:
                     f'packages = "all"  # here: {shown(here)}']
             out += [f"only.{_key(p)} = {_list(ms)}" for p, ms in self.only.items()]
         if self.repo:
-            out += ["", "[[repo]]", f"path = {_str(self.stow_dir)}"]
+            out += ["", "[[repo]]", f"path = {_str(self.stow_dir)}",
+                    "local_work = true  # false leaves uncommitted and unpushed work to fleetlog"]
         for t in self.tools:
             out += ["", "[[tool]]", f"name = {_str(t.name)}"]
             if t.command is not None:

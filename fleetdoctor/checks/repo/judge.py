@@ -11,14 +11,19 @@ all there is to go on.
 
 Findings, by subject:
 - the repo path, ~/dotfiles: where its branch stands. Missing, not a repo, no
-  commits, detached, no upstream or an upstream that is gone, diverged, ahead
-  of the reference machine, or at a commit that cannot be placed against it:
-  no fix. Unpushed commits: git.push. Behind its upstream or another machine:
-  git.pull-ff.
+  commits, detached, no upstream or an upstream that is gone, diverged from
+  its upstream or another machine, ahead of the reference machine, or at a
+  commit that cannot be placed against it: no fix. Unpushed commits:
+  git.push. Behind its upstream or another machine: git.pull-ff.
 - uncommitted:~/dotfiles: changed or untracked files. No fix: a commit needs
   a message from the user. The facts hold a sha256 of the changes to tracked
   files, so the fingerprint changes when one is edited again; untracked
   files count by name only.
+
+With `local_work = false`, where work was left is fleetlog's to show: no
+uncommitted finding and no unpushed one. A machine with unpushed commits is
+judged on the rest, placed against the others by what it has pushed. The
+facts are the same either way.
 
 Facts come from the checked machine and are not trusted. Facts that do not
 read as collect.sh writes them make that machine unknown, never clean.
@@ -171,7 +176,7 @@ def judge(repo: Repo, clone: Clone, facts: Mapping[str, Sequence[str]]) -> Judge
                 machine, repo.path, f"{repo.path} is {_WHAT[f.state]} here",
                 {"state": f.state}))
             continue
-        if f.changed_count or f.untracked_count:
+        if repo.local_work and (f.changed_count or f.untracked_count):
             verdict.findings.append(_uncommitted(repo, machine, f))
         _branch(repo, clone, machine, f, machines, unread, verdict)
     return verdict
@@ -253,7 +258,7 @@ def _branch(repo: Repo, clone: Clone, machine: str, f: _Facts,
         return found(f"{path} has diverged from {up.name} here: {own[0]} ahead, "
                      f"{own[1]} behind", {**base, "state": "diverged", "ahead": own[0],
                                           "behind": own[1]})
-    if own and own[0]:
+    if own and own[0] and repo.local_work:
         return found(f"{path} has {_count(own[0], 'unpushed commit')} here",
                      {**base, "state": "unpushed", "ahead": own[0]},
                      Fix("git.push", "needs_key", f"push {f.branch} to {up.name}"))
@@ -262,6 +267,18 @@ def _branch(repo: Repo, clone: Clone, machine: str, f: _Facts,
         return found(f"{path} has diverged from {ref} here: {vs[0]} ahead, {vs[1]} behind",
                      {**base, "state": "diverged", "from": named, "ahead": vs[0],
                       "behind": vs[1]})
+
+    # Commits here that another machine lacks, and pushed ones there that
+    # this one lacks: with this machine's own unpushed commits on top of an
+    # older upstream, say. A pull cannot fast-forward it.
+    split = {m: c for m, c in others.items() if c and c[0] and c[1]} if not named else {}
+    if split:
+        most = max(split.values(), key=lambda c: (c[1], c[0]))
+        who = ", ".join(sorted(m for m, c in split.items() if c == most))
+        return found(f"{path} has diverged from {who} here: {most[0]} ahead, "
+                     f"{most[1]} behind",
+                     {**base, "state": "diverged",
+                      "machines": {m: list(c) for m, c in sorted(split.items())}})
 
     behind = {m: c[1] for m, c in others.items() if c and not c[0] and c[1]}
     if behind or own and own[1]:
