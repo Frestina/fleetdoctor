@@ -1,7 +1,7 @@
 ---
 id: "028"
 title: A config file on a machine an only rule leaves out
-milestone: M5 Live use and fleetlog
+milestone: M5 Live use
 depends_on: ["008"]
 ---
 

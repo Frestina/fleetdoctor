@@ -1,7 +1,7 @@
 ---
 id: "032"
 title: Dangling links in ~/.local/bin
-milestone: M5 Live use and fleetlog
+milestone: M5 Live use
 depends_on: ["009", "013"]
 ---
 

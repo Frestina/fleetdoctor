@@ -1,7 +1,7 @@
 ---
 id: "031"
 title: News on every viewer
-milestone: M5 Live use and fleetlog
+milestone: M5 Live use
 depends_on: ["019"]
 ---
 

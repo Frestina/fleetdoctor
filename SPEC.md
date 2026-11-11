@@ -30,8 +30,8 @@ what is supposed to be shared, what is supposed to differ and on which machine,
 and which fixes may be applied without asking. Fleet doctor runs on demand,
 every hour, and as soon as an unreachable machine answers again. It ships as
 its own command, `fleetdoctor`, and tells the user about new drift with
-desktop notifications. It is one of the Fleet tools and is meant to merge into
-fleetlog, whose panel would then show its results (see Fleet tools).
+desktop notifications. It is one of the Fleet tools, and stays a tool of its
+own beside fleetlog (see Fleet tools).
 
 ### Terms
 
@@ -280,8 +280,8 @@ complete and its judge found nothing.
 | | | Package stowed where the config says it should not be | `stow.unlink` (normal, removes links only) |
 | | | Stale link into the stow dir pointing at nothing | `stow.remove-stale-link` (normal) |
 | | | A plain file or other link where a stow link should be | `stow.replace` or `stow.adopt` (destructive) |
-| Setup repos (dotfiles) | Exists, branch, HEAD, its recent commits, upstream, ahead/behind against the last fetch, uncommitted and untracked files (names, capped). | Uncommitted changes | none: a commit needs a message from the user |
-| | | Unpushed commits | `git.push` (needs key) |
+| Setup repos (dotfiles) | Exists, branch, HEAD, its recent commits, upstream, ahead/behind against the last fetch, uncommitted and untracked files (names, capped). | Uncommitted changes (unless `local_work = false`) | none: a commit needs a message from the user |
+| | | Unpushed commits (unless `local_work = false`) | `git.push` (needs key) |
 | | | Behind its upstream, or behind the reference machine | `git.pull-ff` (needs key when the remote is ssh) |
 | | | Diverged, detached, or no upstream | none: rebasing rewrites history, report only |
 | Config files | For each listed path: exists, file type, link target, sha256, size. | Missing on a machine where it should exist | `file.copy` (normal: creates a file, destroys nothing) |
@@ -308,8 +308,19 @@ Notes on the table:
   dotfiles above all, where a machine at another commit has drifted. Project
   repos, and where work was left in them, are fleetlog's to show (see Fleet
   tools), so `init` proposes the dotfiles repo only. Nothing stops a
-  `[[repo]]` rule for another repo; it is just not what the check is for,
-  until Fleet doctor merges into fleetlog.
+  `[[repo]]` rule for another repo; it is just not what the check is for.
+- **Where work was left.** Uncommitted changes and unpushed commits in the
+  dotfiles are work left on one machine, which fleetlog shows too. A
+  `[[repo]]` rule with `local_work = false` reports neither, and the rest of
+  the check stays: behind, diverged, detached, no upstream, an upstream that
+  is gone, the comparisons across machines and `git.pull-ff`. It is `true`
+  by default, so both report until the user turns them off; removing the
+  rule turns off the whole check. With it off, the `uncommitted:<path>`
+  finding is gone, and a machine with unpushed commits is judged on the
+  rest as before: what it has pushed places it against the others, and where
+  that cannot be placed it is unknown, never clean. The collector still
+  gathers the same facts, so results stored under either setting read under
+  the other.
 - **Git repos, in detail.** Each machine is judged against its own upstream
   as it last fetched it. With `reference = "upstream"`, a machine is also
   behind any machine whose branch follows the same upstream branch and whose
@@ -340,7 +351,8 @@ Notes on the table:
   and machine at most: where the branch stands, with the repo's path as
   subject (`repo:desktop:~/dotfiles`), and uncommitted or untracked files,
   as `uncommitted:<path>` (`repo:desktop:uncommitted:~/dotfiles`), so pulling
-  can fix one while the other stays. A missing repo, a directory that is not
+  can fix one while the other stays; with `local_work = false`, only the
+  first. A missing repo, a directory that is not
   the top of its own work tree, no commits yet, and an upstream that is gone
   are findings with no fix. `git.pull-ff` needs the key unless the remote
   is a local path or an `https`, `http`, `git` or `file` URL. Checking
@@ -881,6 +893,7 @@ scan_depth = 4
 path = "~/dotfiles"
 reference = "upstream"     # upstream | <machine>
 fetch = false
+local_work = true          # false: no uncommitted or unpushed findings
 
 [[file]]
 path = "~/.config/fleetdrop/hosts"   # same content everywhere by default
@@ -995,7 +1008,10 @@ On the main machine, in detail:
   `$HOME`, `~/.config` and `~/.local/bin` lead: a link at `~/<rel>` that
   resolves to `<dir>/<package>/<rel>` is stow's, in `<dir>`. The user
   confirms it or types another, or none. It becomes `[stow]` with
-  `packages = "all"`, and `[[repo]]` when it is the top of a git repo.
+  `packages = "all"`, and `[[repo]]` when it is the top of a git repo. The
+  `[[repo]]` rule is written with `local_work = true` and a comment saying
+  that `false` leaves uncommitted and unpushed work to fleetlog, so the
+  setting is found where it is used.
 - **Tool rules**: one per plugin directory, with `path` and, when it holds
   a `VERSION` file, `version_file`; one per link in `~/.local/bin` with
   `command`. A link that resolves into a plugin is that plugin's command,
@@ -1053,9 +1069,8 @@ On a viewer, in detail:
 - **Writing** is as on the main machine: the config is shown, written only
   when accepted (default no), as a new file, mode 600. It holds `main`,
   plus `ssh_options` when given.
-- **The notification timer** is then offered, defaulting to yes: until
-  Fleet doctor merges into fleetlog, notifications are the only way news
-  reaches a viewer by itself.
+- **The notification timer** is then offered, defaulting to yes:
+  notifications are the only way news reaches a viewer by itself.
 - This machine never takes the main machine's fixes: one for the main
   machine goes there through ssh, whatever line of the hosts file is this
   machine.
@@ -1079,11 +1094,12 @@ Omarchy or `gum`.
 | `fleetdoctor edit` | Open the config in `$EDITOR`. |
 | `fleetdoctor init` | First run, as above. |
 | `fleetdoctor timers [install\|remove\|status] [--notify]` | Manage the systemd user timers: the hourly run and the 5-minute retry on the main machine, the notification timer on a viewer (`--notify`, which runs on the viewer itself and needs no lingering; `install --notify` needs a viewer's config). `init` offers this; it can also be run later. `status` is the default, and exits 0 when both timers run and lingering is on, 1 when not, 2 when systemd cannot tell. `install` needs the main machine's config to load; `remove` and `status` need none, so a broken config never keeps the timers in place. |
+| `fleetdoctor uninstall` | Remove Fleet doctor from this machine, after asking (see Removing it). On a viewer it acts on the viewer, never on the main machine. |
 | `fleetdoctor check --scheduled` / `--unreachable` | What the timers run: the hourly run (applies approved fixes only when `unattended` is on), and the retry of unreachable machines only, which never applies a fix. |
 | `--json` | Machine-readable output for any of the above that prints results. |
 
-On a viewer every command is passed to the main machine over ssh with the
-same fixed options as checks, plus the viewer's own `ssh_options`. Commands
+On a viewer every command but `uninstall` and `timers --notify` is passed to
+the main machine over ssh with the same fixed options as checks, plus the viewer's own `ssh_options`. Commands
 that ask (`fix` naming findings, which asks about each, `edit`, `init` on
 the main machine) use `ssh -t` when the viewer has a terminal, so the
 question appears in the user's terminal; without one they use `-T`, and a
@@ -1107,10 +1123,44 @@ Exit codes, the same on the main machine and on a viewer:
   that cannot reach the main machine. Nothing is printed on stdout, and
   whoever called the command must show it as an error, never as clean.
 
+### Removing it
+
+`install.sh` adds only the link `~/.local/bin/fleetdoctor`; everything else
+in Where things live was added by a command the user ran. `fleetdoctor
+uninstall` removes it again, on the machine it runs on, as Fleet's
+conventions ask of every tool:
+
+- It lists what Fleet doctor added there: the timers `timers install`
+  wrote (the hourly run and the retry on the main machine, the notification
+  timer on a viewer), found by their first line as `timers remove` finds
+  them; `fleet/doctor` in the config and state folders; the hosts file,
+  only when no other Fleet tool's folder is left in `~/.config/fleet/`; and
+  `~/.local/bin/fleetdoctor` when it links to this checkout's
+  `bin/fleetdoctor`. What is not there is not listed.
+- It asks once, `[y/N]`, and only `y` or `yes` removes anything. With no
+  terminal to ask on, it refuses, exit 2, and removes nothing; there is no
+  flag that answers for the user (rule 2).
+- The timers go first, stopped and disabled, so no run starts after. It
+  then waits for any run, retry or fix in progress, by taking the locks they
+  take, so none writes results again after the state folder is gone. The
+  link goes last.
+- A folder or file that is a link, into the dotfiles say, loses only the
+  link, never what it points at. A unit without the first line `timers
+  install` writes, a link to another checkout, and anything else it did not
+  write stay, and the list says so.
+- It leaves lingering as it is, as `timers remove` does, and says how to
+  turn it off if nothing else needs it. It leaves the checkout, for the user
+  to delete. On the main machine it says that viewers still name it in
+  their configs, and that each removes itself with its own `uninstall`.
+- It needs no config, so a config that does not load never keeps Fleet
+  doctor in place. It exits 0 when it removed what it listed or the answer
+  was No, 1 when something listed could not be removed, naming it, and 2 on
+  an error.
+
 ### JSON
 
 `--json` output is a contract with whatever displays it (the notification
-timer now, fleetlog's panel after the merge), so it carries a version and
+timer, or a script), so it carries a version and
 only grows in backwards-compatible ways within one version:
 
 ```json
@@ -1164,31 +1214,26 @@ others. Two of them touch what Fleet doctor looks at:
 - **Fleetwatch** shows machine health and no git state. It shows nothing of
   Fleet doctor's either: drift is not machine health.
 - **fleetlog** shows where work was left in every repo on every machine:
-  commits not pushed, uncommitted changes, stashes. It reports and judges
-  nothing as drift.
+  commits not pushed, uncommitted changes, stashes, and how far behind.
+  It reports and judges nothing as drift, and changes no repo.
 - **Fleet doctor** judges drift in the setup, against its config. Its repo
   check is about the setup repos (see Which repos), so whether a project
   repo is behind is never judged by two tools. For the dotfiles the two
-  overlap on facts until the merge: fleetlog lists unpushed or uncommitted
-  work there, as Fleet doctor's findings do. They read the same facts, so
-  they can differ only in when they last looked.
+  overlap on facts: fleetlog lists unpushed or uncommitted work there, as
+  Fleet doctor's findings do unless `local_work = false` leaves that to
+  fleetlog (see Where work was left). Behind is in both, as fleetlog's fact
+  and Fleet doctor's finding with a fix. They read the same facts, so they
+  can differ only in when they last looked.
 
-Fleet doctor is meant to merge into fleetlog: `fleetlog drift` and `fleetlog
-fix`, one main machine and viewer setup, one set of timers and
-notifications, and its findings as a section in fleetlog's panel (ticket
-022), with Fix and Leave, unknowns, unreachable machines and the stale
-notice. A destructive or interactive fix, or a finding with alternatives,
-would open in a floating terminal, so the confirmation, the choice of fix
-and the diff appear where the user can read them. Whether it merges is
-decided after two weeks of use on real machines, by the test in Who it is
-for: did it show drift before the user found it by accident? Until then it
-is used through `fleetdoctor` and notifications.
+Fleet doctor stays a tool of its own, used through `fleetdoctor` and
+notifications, and nothing else displays its results. Merging it into
+fleetlog is under Rejected.
 
 ## Notifications
 
 Findings reach the user through a desktop notification once per new
-finding on each viewer, as `notify` says. A badge, in fleetlog's panel after
-the merge, is the other way; until then nothing shows one.
+finding on each viewer, as `notify` says. Nothing shows a badge: a script
+that wants one reads `fleetdoctor news --json`.
 
 - The machine the user is sitting at asks the main machine for news. The main
   machine never pushes into another machine's desktop session: it cannot know
@@ -1204,11 +1249,11 @@ the merge, is the other way; until then nothing shows one.
   news is never marked shown on a desktop where nothing appeared: a locked
   or logged-out session, or no notification daemon. A second call, made
   only when there is news.
-- The timer takes `notify` from the main machine's answer. `auto` is
-  notifications on every viewer until a panel shows a badge; it is decided
-  on the viewer, so that after the merge it can be the badge where fleetlog's
-  panel is. A badge only (`badge`) raises no notification and marks nothing,
-  so until the merge it means no news reaches a viewer by itself.
+- The timer takes `notify` from the main machine's answer. `auto`,
+  `notification` and `both` are notifications on every viewer with the
+  timer. `badge` raises no notification and marks nothing, so no news
+  reaches a viewer by itself; it leaves the news to a script reading
+  `news --json`.
 - When the timer cannot reach the main machine, it says so in one
   notification, "Fleet doctor: cannot reach <main>", once per outage. While
   the main machine is off nothing is checked anywhere, which the user must
@@ -1282,7 +1327,8 @@ the merge, is the other way; until then nothing shows one.
 - The config contains code that runs on every machine, so it must be owned by
   the user and not writable by group or others.
 - Nothing runs as root, and no fix uses sudo.
-- Text from checked machines shown in a panel is rendered as plain text.
+- Text from checked machines is shown as plain text: notifications escape
+  markup, and anything that displays the JSON must render it as text.
 
 ## Acceptance scenarios
 
@@ -1361,9 +1407,13 @@ Each of these must hold, and each should have a test.
 - **Reporting links that still work but point into `/tmp`.** Where a link
   may point is the user's policy, not a fact of drift. Once its target is
   gone, the dangling-commands check reports it at the next run.
-
-## Open questions
-
-1. **How do findings look in fleetlog's panel**, and does its bar icon count
-   them with the projects that need attention? To be settled with the
-   merge, if Fleet doctor is kept.
+- **Merging into fleetlog** (`fleetlog drift`, `fleetlog fix`, findings in
+  its panel). It would triple fleetlog, end its rule that it never changes
+  a repo, and needs a panel design, and two weeks of use did not ask for
+  it: the drift Fleet doctor found first came from its own checks, while
+  the repo findings that repeated fleetlog became a setting (see Where work
+  was left). It can be looked at again if that changes.
+- **Dropping the uncommitted and unpushed findings outright.** A user
+  without fleetlog would lose them, and Fleet doctor works without the other
+  tools. A setting that defaults to on changes nothing until it is turned
+  off.

@@ -1,7 +1,7 @@
 ---
 id: "025"
 title: Notifications without Fleetwatch's badge
-milestone: M5 Live use and fleetlog
+milestone: M5 Live use
 depends_on: ["019", "021"]
 ---
 

@@ -1,7 +1,7 @@
 ---
 id: "027"
 title: Stow fixes and folding
-milestone: M5 Live use and fleetlog
+milestone: M5 Live use
 depends_on: ["013"]
 ---
 

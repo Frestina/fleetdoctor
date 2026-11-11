@@ -7,11 +7,6 @@ take one on, turn it into a numbered ticket and add it to the table in
 Paths already ruled out are not here; they are under
 [Rejected](../SPEC.md#rejected) in the spec, with the reasons.
 
-## Open question
-
-- **How findings look in fleetlog's panel**, and whether its bar icon
-  counts them. Blocks 022. To be settled with the merge into fleetlog.
-
 ## Later
 
 - **The ssh agent under the timers.** A systemd user service sees the
@@ -125,7 +120,7 @@ Paths already ruled out are not here; they are under
   author's machines are single-user. Found in 013.
 - **`--json` for `fleetdoctor fix`.** It prints one line per outcome; the
   results, `--json` included, show `fixed` and `failed` afterwards. Worth it
-  if fleetlog's panel (022) wants the outcomes themselves. Found in 013.
+  if a script wants the outcomes themselves. Found in 013.
 - **Notifications on the main machine itself.** The notification timer and
   `news --notify` run only on a viewer, as 019's scope says. A user who sits
   at the main machine, too, gets no notifications there. Running the news
@@ -142,11 +137,6 @@ Paths already ruled out are not here; they are under
   laptop that sleeps would then raise one at every wake, often about the
   machine the user is at, before the retry checks it again. Revisit if
   drift on a machine that is off goes unnoticed. Found in 019.
-- **An `uninstall` command.** Fleet's conventions ask every tool for
-  `<tool> uninstall`, listing what it added and asking before removing it.
-  Fleet doctor has none; the README says how to remove it by hand. Waits
-  for the decision on merging into fleetlog, whose uninstall would cover
-  it. Found in 019; the conventions since 023.
 - **Severities on findings.** Out of scope for the first version; all drift is
   reported equally.
 - **macOS and other non-Linux machines.** Out of scope for the first version.
@@ -167,7 +157,9 @@ Paths already ruled out are not here; they are under
   `filter.<driver>.clean` (git-lfs, git-crypt) on files whose stat changed.
   They write nothing to the repo's index, but they are the user's programs
   running on every hourly call. `-c filter.<driver>.clean=` per driver could
-  turn them off; it would also change what the hash covers. Found in 012.
+  turn them off; it would also change what the hash covers. A repo with
+  `local_work = false` (033) has no use for the hash or the file names, so
+  its collector could skip them. Found in 012.
 - **init on the main machine and `ssh_options`, and `skip`.** It never
   asks for `ssh_options`, so its one-off check calls every machine without
   them: a machine reached only with extra options (`-o IdentityAgent=none`)

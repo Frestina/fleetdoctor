@@ -1,7 +1,7 @@
 ---
 id: "030"
 title: Behind another machine, when the main machine's clone lacks the commit
-milestone: M5 Live use and fleetlog
+milestone: M5 Live use
 depends_on: ["007"]
 ---
 

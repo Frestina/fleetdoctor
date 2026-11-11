@@ -1,7 +1,7 @@
 ---
 id: "029"
 title: No "cannot reach" notification when the viewer is offline
-milestone: M5 Live use and fleetlog
+milestone: M5 Live use
 depends_on: ["019"]
 ---
 

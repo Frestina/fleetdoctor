@@ -74,14 +74,13 @@ At the end, a new user gets a working config by answering questions.
 | 020 | [First run on the main machine](020-init-main.md) | 007, 009, 010, 017 | done |
 | 021 | [First run on a viewer](021-init-viewer.md) | 018, 019 | done |
 
-### M5 Live use and fleetlog
+### M5 Live use
 
-At the end, it has been used on real machines, and its findings show in
-fleetlog's panel if it is kept.
+At the end, it has been used on real machines, and what that use found is
+fixed.
 
 | # | Ticket | Depends on | Status |
 | --- | --- | --- | --- |
-| 022 | [Findings in fleetlog's panel](022-fleetlog-panel.md) (in the fleetlog repo) | 019 | blocked: the merge into fleetlog, panel design |
 | 023 | [README and live acceptance](023-readme-and-live-acceptance.md) | 020, 021, 024, 025 | done |
 | 025 | [Notifications without Fleetwatch's badge](025-notify-without-fleetwatch.md) | 019, 021 | done |
 | 026 | [A package file that is a link counts as stowed elsewhere](026-stow-package-file-links.md) | 006 | done |
@@ -91,6 +90,16 @@ fleetlog's panel if it is kept.
 | 030 | [Behind another machine, when the main machine's clone lacks the commit](030-behind-without-the-main-clone.md) | 007 | done |
 | 031 | [News on every viewer](031-news-on-every-viewer.md) | 019 | done |
 | 032 | [Dangling links in ~/.local/bin](032-dangling-commands.md) | 009, 013 | done |
+
+### M6 On its own
+
+At the end, Fleet doctor stands beside fleetlog without repeating it, and
+removes itself when asked.
+
+| # | Ticket | Depends on | Status |
+| --- | --- | --- | --- |
+| 033 | [Where work was left is a setting](033-local-work-setting.md) | 007, 020 | todo |
+| 034 | [fleetdoctor uninstall](034-uninstall.md) | 017, 019, 023 | todo |
 
 ## Dependency graph
 
@@ -107,7 +116,6 @@ graph LR
   017 & 018 --> 019
   007 & 009 & 010 & 017 --> 020
   018 & 019 --> 021
-  019 --> 022
   019 & 021 --> 025
   020 & 021 & 024 & 025 --> 023
   006 --> 026
@@ -116,6 +124,8 @@ graph LR
   019 --> 029 & 031
   007 --> 030
   009 & 013 --> 032
+  007 & 020 --> 033
+  017 & 019 & 023 --> 034
 ```
 
 006 to 011 are independent of each other and can be done in any order or in
@@ -135,7 +145,7 @@ the tickets whose "Done when" covers them.
 | 5. starship only on xps; as-is rule re-reports on change | 006, 012 |
 | 6. Failing or silent check is unknown | 003 |
 | 7. Unreachable machine, checked again when back | 003, 017 |
-| 8. Main machine off: cannot reach it; back: "hasn't run since" | 005, 018, 022 |
+| 8. Main machine off: cannot reach it; back: "hasn't run since" | 005, 018 |
 | 9. Defaults change nothing on a scheduled run | 016 |
 | 10. Destructive still asks and needs-key still waits in auto | 016 |
 | 11. Forwarded agent session survives a run | 003, 023 (live) |

@@ -1,7 +1,7 @@
 ---
 id: "023"
 title: README and live acceptance
-milestone: M5 Live use and fleetlog
+milestone: M5 Live use
 depends_on: ["020", "021", "024", "025"]
 ---
 

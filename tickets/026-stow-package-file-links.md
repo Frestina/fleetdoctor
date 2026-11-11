@@ -1,7 +1,7 @@
 ---
 id: "026"
 title: A package file that is a link counts as stowed elsewhere
-milestone: M5 Live use and fleetlog
+milestone: M5 Live use
 depends_on: ["006"]
 ---
 
