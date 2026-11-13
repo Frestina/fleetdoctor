@@ -260,3 +260,13 @@ Paths already ruled out are not here; they are under
 - **init says nothing about a judge that could not tell.** Where the stow
   judge in `init` is unknown (since 048, also past its time limit), the
   stow packages are not asked about and no note says why. Found in 048.
+- **A judging child outliving its run.** A judge's forked child (048)
+  inherits every descriptor the run has open, the results lock and any
+  machine lock among them. If the run itself is killed while a child judges
+  a slow ignore list (`kill -9`, or SIGTERM, whose default skips the
+  cleanup that kills the children), the child holds those locks for as
+  long as the regex takes, and every later run waits 60 seconds and stops,
+  exit 2: safe, but checking stops. systemd's time limit kills the whole
+  unit, children included, so only a run started by hand meets it. Closing
+  every descriptor but its pipe at the top of the child would let the
+  locks go with the run. Found in 048's review.
