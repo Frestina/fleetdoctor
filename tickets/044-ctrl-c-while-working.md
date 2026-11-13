@@ -52,11 +52,11 @@ it while it waits for the locks.
 
 ## Done when
 
-- [ ] For `init` during its check, `fix` during the diff fetch and during
+- [x] For `init` during its check, `fix` during the diff fetch and during
       its fixes, and `uninstall` during its removal: a test sending SIGINT
       (to the process, or `KeyboardInterrupt` raised from a patched step)
       sees one "stopped" line, exit 2, no traceback on stderr.
-- [ ] The fix test: the log has the running fix as `failed: stopped`, and
+- [x] The fix test: the log has the running fix as `failed: stopped`, and
       no finding reads `fixed` that was not re-checked.
-- [ ] The uninstall test: running it again removes the rest.
-- [ ] 041's Ctrl-C at a question tests pass unchanged.
+- [x] The uninstall test: running it again removes the rest.
+- [x] 041's Ctrl-C at a question tests pass unchanged.

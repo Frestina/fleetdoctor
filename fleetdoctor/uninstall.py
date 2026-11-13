@@ -11,7 +11,9 @@ terminal to ask on it refuses.
 The timers go first, stopped and disabled, so no run starts after. Then it
 takes the locks a run, retry or fix takes, waiting for any in progress, and
 holds them while the folders go, so none writes there again after. The link
-goes last.
+goes last. Ctrl-C while it removes stops it with one line (stop.Stopped)
+saying what it removed and what is still there; run again, it removes the
+rest, as what is gone is no longer listed.
 
 It removes only what it wrote. A folder or file that is a link loses only
 the link. A folder reached through a link (a fleet folder stowed from the
@@ -34,7 +36,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fleetdoctor import ask, config, locks, news, results, timers
+from fleetdoctor import ask, config, locks, news, results, stop, timers
 from fleetdoctor.show import EXIT_ATTENTION, EXIT_CLEAN
 
 # Seconds between tries while a run, retry or fix holds a lock.
@@ -51,6 +53,8 @@ class Item:
     remove: Callable[[], object]
     # The fleet folder it was in, removed after it when nothing else is left there.
     tidy: Path | None = None
+    # What it is, short, for the line Ctrl-C ends with: a path, or "the timers".
+    name: str = ""
 
 
 @dataclass
@@ -108,10 +112,11 @@ def _folder(plan: Plan, path: Path, base: Path, what: str) -> None:
                          f"link {tilde(via)}; remove it there if you want it gone")
     elif path.is_symlink():
         plan.files.append(Item(f"{tilde(path)}, only the link to "
-                               f"{tilde(os.readlink(path))}", path.unlink, path.parent))
+                               f"{tilde(os.readlink(path))}", path.unlink, path.parent,
+                               tilde(path)))
     elif path.is_dir():
         plan.files.append(Item(f"{tilde(path)}/, {what}",
-                               lambda: shutil.rmtree(path), path.parent))
+                               lambda: shutil.rmtree(path), path.parent, f"{tilde(path)}/"))
     else:
         plan.left.append(f"{tilde(path)}: not a folder, so Fleet doctor did not make it")
 
@@ -129,10 +134,10 @@ def _hosts(plan: Plan) -> None:
     elif hosts.is_symlink():
         plan.files.append(Item(f"{tilde(hosts)}, only the link to "
                                f"{tilde(os.readlink(hosts))} (no other Fleet tool "
-                               "uses it)", hosts.unlink, hosts.parent))
+                               "uses it)", hosts.unlink, hosts.parent, tilde(hosts)))
     else:
         plan.files.append(Item(f"{tilde(hosts)}, your list of machines (no other Fleet "
-                               "tool uses it)", hosts.unlink, hosts.parent))
+                               "tool uses it)", hosts.unlink, hosts.parent, tilde(hosts)))
 
 
 def _main_machine() -> bool:
@@ -155,7 +160,7 @@ def plan() -> Plan:
         out.timers = Item(
             f"the timers in {tilde(timers.unit_dir())} that timers install wrote: "
             + ", ".join(f"{t.name} ({t.what})" for t in names),
-            lambda: timers.drop(mine))
+            lambda: timers.drop(mine), name="the timers")
     out.left += [f"{tilde(p)}: fleetdoctor timers install did not write it" for p in others]
     _folder(out, config.config_path().parent, config.config_home(), "the config")
     _folder(out, results.state_dir(), results.state_home(),
@@ -164,7 +169,8 @@ def plan() -> Plan:
     link = link_path()
     if link.is_symlink():
         if os.path.realpath(link) == os.path.realpath(timers.COMMAND):
-            out.link = Item(f"{tilde(link)}, the link to this checkout's command", link.unlink)
+            out.link = Item(f"{tilde(link)}, the link to this checkout's command",
+                            link.unlink, name=tilde(link))
         else:
             out.left.append(f"{tilde(link)}: it links to {tilde(os.readlink(link))}, "
                             "not to this checkout")
@@ -254,7 +260,17 @@ def run() -> int:
     if not said:
         print("nothing removed")
         return EXIT_CLEAN
+    removed: list[Item] = []
+    try:
+        status = _remove_all(p, removed)
+    except KeyboardInterrupt:
+        raise stop.Stopped(_part_way(p, removed)) from None
+    return status
 
+
+def _remove_all(p: Plan, removed: list[Item]) -> int:
+    """Remove what p lists, adding each item to removed once it is gone,
+    then say what stays."""
     if p.timers:
         try:
             p.timers.remove()
@@ -263,30 +279,34 @@ def run() -> int:
                   "removed, so no run starts with its state gone", file=sys.stderr)
             return EXIT_ATTENTION
         print(f"removed {p.timers.what}")
+        removed.append(p.timers)
 
     status = EXIT_CLEAN
     state = results.state_dir()
-    try:
-        stack = _wait(state) if state.is_dir() else ExitStack()
-    except KeyboardInterrupt:
-        print("\nstopped waiting: the timers are removed, nothing else is; run "
-              "fleetdoctor uninstall again to finish", file=sys.stderr)
-        return EXIT_ATTENTION
-    with stack:
+    with _wait(state) if state.is_dir() else ExitStack():
         for i in p.files:
-            status = max(status, _remove(i))
+            status = max(status, _remove(i, removed))
     if p.link:
-        status = max(status, _remove(p.link))
+        status = max(status, _remove(p.link, removed))
     _notes(p)
     return status
 
 
-def _remove(i: Item) -> int:
+def _part_way(p: Plan, removed: list[Item]) -> str:
+    """The line for Ctrl-C while removing: what went, and what is still there."""
+    gone = ", ".join(i.name for i in removed) or "nothing"
+    left = ", ".join(i.name for i in p.items if i not in removed)
+    return (f"stopped part way; removed: {gone}; still there: {left}; "
+            "fleetdoctor uninstall again removes the rest")
+
+
+def _remove(i: Item, removed: list[Item]) -> int:
     try:
         i.remove()
     except OSError as e:
         print(f"fleetdoctor: could not remove {i.what}: {_why(e)}", file=sys.stderr)
         return EXIT_ATTENTION
+    removed.append(i)
     print(f"removed {i.what}")
     if i.tidy is not None:
         try:

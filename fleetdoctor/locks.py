@@ -4,6 +4,9 @@ One lock per machine, held for its call, and one on the results file, held
 for each read-change-write of it. The results lock is a file of its own,
 because results.json is replaced by rename and a lock on it would stay on the
 old file.
+
+A wait with a limit ends early when Ctrl-C asks the calls to stop
+(stop.calls): the lock is then not got.
 """
 
 import fcntl
@@ -13,6 +16,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from fleetdoctor import stop
+
 _POLL = 0.05  # seconds between tries while waiting with a limit
 
 
@@ -20,8 +25,9 @@ _POLL = 0.05  # seconds between tries while waiting with a limit
 def held(path: Path, wait: float | None = None) -> Iterator[bool]:
     """Hold an exclusive lock on path, made if missing, for the with block.
 
-    Waits at most `wait` seconds, or for as long as it takes when None.
-    Yields whether the lock was got; the block runs either way.
+    Waits at most `wait` seconds, or for as long as it takes when None, and
+    no longer once the calls are asked to stop (stop.requested). Yields
+    whether the lock was got; the block runs either way.
     """
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
@@ -42,6 +48,6 @@ def _take(fd: int, wait: float | None) -> bool:
             return True
         except BlockingIOError:
             left = end - time.monotonic()
-            if left <= 0:
+            if left <= 0 or stop.requested():
                 return False
             time.sleep(min(_POLL, left))

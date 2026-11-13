@@ -26,7 +26,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fleetdoctor import collect, fix, results
+from fleetdoctor import collect, fix, results, stop
 from fleetdoctor.checks import Check, fields, formats
 from fleetdoctor.config import Config
 from fleetdoctor.findings import Finding
@@ -130,7 +130,8 @@ def fetch(
 ) -> list[Diff]:
     """The diff of each finding, in order, with one call per machine.
 
-    Raises Unavailable, naming the finding, when one cannot be shown.
+    Raises Unavailable, naming the finding, when one cannot be shown, and
+    KeyboardInterrupt on Ctrl-C while the reads are out, which stops them.
     """
     state_dir = results.state_dir() if state_dir is None else state_dir
     machines = {m.name: m for m in config.machines}
@@ -150,7 +151,10 @@ def fetch(
         for name, (code, variables) in p.reads.items():
             calls.setdefault(machines[name], []).append(
                 Check(f"diff:{i}", shown + code, variables, machines=(name,)))
-    got = fix.reads(config, calls, deadline, limit, state_dir)
+    with stop.calls() as stopped:
+        got = fix.reads(config, calls, deadline, limit, state_dir)
+    if stopped.came:
+        raise KeyboardInterrupt
 
     diffs = []
     for i, (f, p) in enumerate(zip(findings, plans)):

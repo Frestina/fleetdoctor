@@ -1,6 +1,8 @@
 """Command line entry point.
 
 Exit codes: 0 clean, 1 drift, unknown, unreachable or stale, 2 error.
+Ctrl-C while a command works is exit 2 too, with one line saying what it
+had done by then (stop.py), never a traceback.
 """
 
 import argparse
@@ -17,8 +19,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from fleetdoctor import (__version__, approve, ask, checks, collect, config, diff, findings,
-                         first_run, fix, key, news, notify, results, run, show, timers,
-                         uninstall, viewer)
+                         first_run, fix, key, news, notify, results, run, show, stop,
+                         timers, uninstall, viewer)
 from fleetdoctor.show import EXIT_ERROR
 
 # In the state dir: needs-key fixes handed back to a viewer, until it says
@@ -152,6 +154,22 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     args = build_parser().parse_args(argv)
     try:
+        with stop.hangup():
+            return _command(args, argv)
+    except KeyboardInterrupt as e:
+        # Ctrl-C while the command worked, or its terminal or ssh call closed.
+        said = str(e) if isinstance(e, stop.Stopped) and str(e) else stop.REASON
+        try:
+            if sys.stderr.isatty():
+                print(file=sys.stderr)  # past the ^C
+            print(f"fleetdoctor: {show.plain(said)}", file=sys.stderr)
+        except (OSError, ValueError):  # a terminal or call gone
+            pass
+        return EXIT_ERROR
+
+
+def _command(args, argv: list[str]) -> int:
+    try:
         # Both run where the user is, never on the main machine.
         if args.command == "timers" and args.notify:
             return _notify_timers(args)
@@ -239,16 +257,21 @@ def _show(args) -> int:
         if args.unreachable and args.machines:
             raise _Error("check --unreachable checks the machines unreachable now; "
                          "it takes no machine names")
-        if args.unreachable:
-            stored = results.load(results.state_dir() / results.FILE)
-            gone = [n for n in cfg.machine_names
-                    if (r := stored.machines.get(n)) is not None and r.state == "unreachable"]
-            if gone:
-                stored = run.run(cfg.machines, wanted, gone,
+        try:
+            if args.unreachable:
+                stored = results.load(results.state_dir() / results.FILE)
+                gone = [n for n in cfg.machine_names
+                        if (r := stored.machines.get(n)) is not None
+                        and r.state == "unreachable"]
+                if gone:
+                    stored = run.run(cfg.machines, wanted, gone,
+                                     ssh_options=cfg.ssh_options, leaves=cfg.leaves)
+            else:
+                stored = run.run(cfg.machines, wanted, args.machines or None,
                                  ssh_options=cfg.ssh_options, leaves=cfg.leaves)
-        else:
-            stored = run.run(cfg.machines, wanted, args.machines or None,
-                             ssh_options=cfg.ssh_options, leaves=cfg.leaves)
+        except KeyboardInterrupt:
+            raise stop.Stopped("stopped while checking; no results were written, so "
+                               "they are as before") from None
         # Auto mode applies approved fixes after a run the user started, and
         # after the hourly run only with unattended = true (which needs auto).
         # A retry only checks: a machine back gets its fixes from the next of
@@ -299,7 +322,12 @@ def _apply_approved(cfg: config.Config, wanted, current: Sequence[findings.Findi
         print(f"fleetdoctor: warning: {show.plain(warning)}", file=sys.stderr)
     if not todo.fixes:
         return []
-    outcomes = fix.apply(cfg, wanted, todo.fixes, requested_from=asker)
+    try:
+        outcomes = fix.apply(cfg, wanted, todo.fixes, requested_from=asker)
+    except fix.Stopped as e:
+        for o in e.outcomes:
+            _said(o, out)
+        raise
     for o in outcomes:
         _said(o, out)
     return outcomes
@@ -419,6 +447,9 @@ def _fix(args) -> int:
         shown = dict(zip((f.id for f in seen), diff.fetch(cfg, seen)))
     except diff.Unavailable as e:
         raise _Error(f"{e}; nothing was run") from None
+    except KeyboardInterrupt:
+        raise stop.Stopped("stopped while fetching what the fixes would change; "
+                           "nothing was run") from None
 
     said_yes = []
     try:
@@ -432,20 +463,36 @@ def _fix(args) -> int:
     if not said_yes:
         print("nothing fixed")
         return 0
-    if args.approve:
-        _approve(cfg, said_yes)
-    here, handed, why = said_yes, [], {}
-    token = secrets.token_hex(16)
-    if args.hand_back is not None:
-        here, handed, why = _to_hand_back(cfg, wanted, said_yes, token)
+    try:
+        if args.approve:
+            _approve(cfg, said_yes)
+        here, handed, why = said_yes, [], {}
+        token = secrets.token_hex(16)
+        if args.hand_back is not None:
+            here, handed, why = _to_hand_back(cfg, wanted, said_yes, token)
+    except KeyboardInterrupt:
+        raise stop.Stopped("stopped before any fix ran") from None
     outcomes = []
     if here:
-        outcomes = fix.apply(
-            cfg, wanted, here, diffs={i: d.guard for i, d in shown.items()},
-            # Handing back, a needs-key fix runs here only to fail, with why.
-            in_front=key.run if args.hand_back is None
-            else lambda machine, finding, *_: why.get(finding.id, "it did not run"),
-            requested_from=args.from_viewer)
+        try:
+            outcomes = fix.apply(
+                cfg, wanted, here, diffs={i: d.guard for i, d in shown.items()},
+                # Handing back, a needs-key fix runs here only to fail, with why.
+                in_front=key.run if args.hand_back is None
+                else lambda machine, finding, *_: why.get(finding.id, "it did not run"),
+                requested_from=args.from_viewer)
+        except fix.Stopped as e:
+            # The needs-key fixes not handed back yet never are.
+            _said_with_changes(e.outcomes, shown)
+            raise
+    _said_with_changes(outcomes, shown)
+    if handed:
+        _hand_back(args, token, handed)
+    return 0 if all(o.fixed for o in outcomes) else show.EXIT_ATTENTION
+
+
+def _said_with_changes(outcomes: Sequence[fix.Outcome], shown: dict) -> None:
+    """Each outcome, with the change a fix reports making, if any."""
     for o in outcomes:
         _said(o)
         d = shown.get(o.finding.id)
@@ -453,9 +500,6 @@ def _fix(args) -> int:
         change = report(o.said) if report is not None else None
         if change is not None:
             print("\n".join(f"  {line}" for line in change.split("\n")))
-    if handed:
-        _hand_back(args, token, handed)
-    return 0 if all(o.fixed for o in outcomes) else show.EXIT_ATTENTION
 
 
 def _to_hand_back(cfg: config.Config, wanted,

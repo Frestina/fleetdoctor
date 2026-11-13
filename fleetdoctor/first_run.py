@@ -24,20 +24,25 @@ check runs the collectors alone, takes no lock and records no results. The
 config is a new file, mode 600, never written over one (config.create), and
 so is the hosts file (config.ensure_hosts).
 
+Ctrl-C while init works (its check, the timers) stops it with one line
+(stop.Stopped): nothing written, or, once the config is, that it is there
+and the timers are not installed.
+
 What is read here, on this machine, is the user's own; it is still shown
 with control characters stripped or escaped, as text from a checked machine
 is.
 """
 
+import contextlib
 import os
 import re
 import subprocess
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fleetdoctor import ask, checks, collect, config, run, show, timers, viewer
+from fleetdoctor import ask, checks, collect, config, run, show, stop, timers, viewer
 from fleetdoctor.checks import fields, shown
 from fleetdoctor.checks.stow import judge as stow_judge
 from fleetdoctor.config import Config, Machine, Stow
@@ -630,16 +635,17 @@ def viewer_init(path: Path) -> int:
     config.create(text, path)
     print(f"Written to {path}; every fleetdoctor command here now goes to {main}.")
 
-    if _after_writing("\nInstall the notification timer, which raises "
-                      f"{main}'s news here as desktop notifications every 10 "
-                      "minutes?", default=True):
-        try:
-            timers.install(timers.NOTIFY)
-        except timers.TimersError as e:
-            raise InitError(f"{e}; the config is written, and fleetdoctor timers "
-                            "install --notify tries again") from None
-    else:
-        print("Not installed; fleetdoctor timers install --notify installs it later.")
+    with _written(path, timers.NOTIFY, "fleetdoctor timers install --notify"):
+        if _after_writing("\nInstall the notification timer, which raises "
+                          f"{main}'s news here as desktop notifications every 10 "
+                          "minutes?", default=True):
+            try:
+                timers.install(timers.NOTIFY)
+            except timers.TimersError as e:
+                raise InitError(f"{e}; the config is written, and fleetdoctor timers "
+                                "install --notify tries again") from None
+        else:
+            print("Not installed; fleetdoctor timers install --notify installs it later.")
     return 0
 
 
@@ -695,6 +701,24 @@ def _after_writing(prompt: str, default: bool = False) -> bool:
         return False
 
 
+@contextlib.contextmanager
+def _written(path: Path, which: Sequence[timers.Timer], install: str) -> Iterator[None]:
+    """Ctrl-C in the block, after the config was written: stop.Stopped,
+    saying the config is there and whether the timers are."""
+    try:
+        yield
+    except stop.Stopped:
+        raise
+    except KeyboardInterrupt:
+        try:
+            some = bool(timers.found(which)[0])
+        except OSError:
+            some = True
+        how = (f"the timers may be installed only in part: {install} installs them"
+               if some else f"the timers were not installed: {install} installs them")
+        raise stop.Stopped(f"stopped; the config is written to {path}, and {how}") from None
+
+
 def init() -> int:
     path = config.config_path()
     if os.path.lexists(path):
@@ -705,6 +729,18 @@ def init() -> int:
     except ask.Stopped:
         print("Nothing written.")
         return 0
+    except stop.Stopped:
+        raise
+    except KeyboardInterrupt:
+        raise stop.Stopped(_nothing(path)) from None
+
+
+def _nothing(path: Path) -> str:
+    """What Ctrl-C outside _written leaves: nothing, unless it came just as
+    the config was written."""
+    if os.path.lexists(path):
+        return f"stopped; the config is written to {path}, and the timers were not installed"
+    return "stopped; nothing written"
 
 
 def _main_init(path: Path) -> int:
@@ -744,13 +780,14 @@ def _main_init(path: Path) -> int:
     config.create(text, path)
     print(f"Written to {path}; fleetdoctor edit changes it, fleetdoctor check checks.")
 
-    if _after_writing("\nInstall the timers: the hourly run, and the retry of "
-                      "unreachable machines every 5 minutes?"):
-        try:
-            timers.install()
-        except timers.TimersError as e:
-            raise InitError(f"{e}; the config is written, and fleetdoctor timers "
-                            "install tries again") from None
-    else:
-        print("Not installed; fleetdoctor timers install installs them later.")
+    with _written(path, timers.TIMERS, "fleetdoctor timers install"):
+        if _after_writing("\nInstall the timers: the hourly run, and the retry of "
+                          "unreachable machines every 5 minutes?"):
+            try:
+                timers.install()
+            except timers.TimersError as e:
+                raise InitError(f"{e}; the config is written, and fleetdoctor timers "
+                                "install tries again") from None
+        else:
+            print("Not installed; fleetdoctor timers install installs them later.")
     return 0

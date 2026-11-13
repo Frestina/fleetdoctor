@@ -10,6 +10,9 @@ frame came back complete, with exit 0, and not empty.
 Far-side output is untrusted. Which machine it came from is decided here, from
 the config, and frame lines only count when they carry the nonce made for this
 one call, which nothing on the far side can see.
+
+Ctrl-C while calls are out (stop.calls) ends each as at its deadline, with
+"stopped" as the reason, and collect_all then raises KeyboardInterrupt.
 """
 
 import datetime
@@ -26,6 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from fleetdoctor import stop
 from fleetdoctor.checks import Check, shown
 from fleetdoctor.config import Machine
 
@@ -48,6 +52,8 @@ SSH_ERROR_RC = 255
 # bash -c takes the collector as one argument, and Linux caps one argument at
 # 128 KiB.
 _MAX_CODE = 100_000
+# Seconds between looks at whether the calls are asked to stop.
+_STOP_POLL = 0.1
 _SH = Path(__file__).resolve().parent / "sh"
 
 
@@ -116,14 +122,20 @@ def collect_all(
     deadline: float = DEADLINE,
     limit: int = OUTPUT_LIMIT,
 ) -> list[MachineFacts]:
-    """Collect from every machine in parallel, in the order given."""
+    """Collect from every machine in parallel, in the order given.
+
+    Ctrl-C meanwhile stops every call, then raises KeyboardInterrupt.
+    """
     machines = list(machines)
     if not machines:
         return []
-    with ThreadPoolExecutor(len(machines)) as pool:
-        return list(pool.map(
+    with stop.calls() as stopped, ThreadPoolExecutor(len(machines)) as pool:
+        got = list(pool.map(
             lambda m: collect(m, checks, ssh_options, deadline, limit), machines
         ))
+    if stopped.came:
+        raise KeyboardInterrupt
+    return got
 
 
 def collect(
@@ -154,7 +166,13 @@ def collect(
         return parse(machine, checks, nonce, "", f"cannot run {cmd[0]}: {e.strerror}",
                      None, None, checked_at, may_be_empty)
 
-    out, err, stopped = _talk(proc, script, deadline, limit)
+    try:
+        out, err, stopped = _talk(proc, script, deadline, limit)
+    except BaseException:
+        # Ctrl-C outside stop.calls, in this thread: the call ends with it.
+        _end(proc)
+        proc.wait()
+        raise
     return parse(
         machine, checks, nonce,
         out.decode("utf-8", "replace"), err.decode("utf-8", "replace"),
@@ -168,7 +186,8 @@ def _talk(proc: subprocess.Popen, script: bytes, deadline: float, limit: int):
     Returns (stdout, the end of stderr, why the call was stopped or None). A
     stopped call is killed with everything it started here. Its pipes are
     closed, so a collector still running under its own timeout gets SIGPIPE on
-    its next write rather than being waited for.
+    its next write rather than being waited for. Ctrl-C (stop.requested)
+    stops it as the deadline does.
     """
     end = time.monotonic() + deadline
     out, err = bytearray(), bytearray()
@@ -180,10 +199,13 @@ def _talk(proc: subprocess.Popen, script: bytes, deadline: float, limit: int):
         sel.register(proc.stderr, selectors.EVENT_READ)
         while stopped is None and sel.get_map():
             left = end - time.monotonic()
+            if stop.requested():
+                stopped = stop.REASON
+                break
             if left <= 0:
                 stopped = f"cut off at the {deadline:g}s deadline"
                 break
-            for key, _ in sel.select(left):
+            for key, _ in sel.select(min(left, _STOP_POLL)):
                 f = key.fileobj
                 if f is proc.stdin:
                     try:
@@ -208,20 +230,30 @@ def _talk(proc: subprocess.Popen, script: bytes, deadline: float, limit: int):
                     stopped = f"output over {_size(limit)}"
                     break
                 out += chunk
-    if stopped is None:
+    last = max(end, time.monotonic() + 0.1)
+    while stopped is None:
         try:
-            proc.wait(timeout=max(end - time.monotonic(), 0.1))
+            proc.wait(timeout=min(max(last - time.monotonic(), 0), _STOP_POLL))
+            break
         except subprocess.TimeoutExpired:
-            stopped = f"cut off at the {deadline:g}s deadline"
+            if stop.requested():
+                stopped = stop.REASON
+            elif time.monotonic() >= last:
+                stopped = f"cut off at the {deadline:g}s deadline"
     if stopped is not None:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        _end(proc)
     for f in (proc.stdin, proc.stdout, proc.stderr):
         f.close()
     proc.wait()
     return bytes(out), bytes(err), stopped
+
+
+def _end(proc: subprocess.Popen) -> None:
+    """Kill the call with everything it started here."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 def _size(n: int) -> str:

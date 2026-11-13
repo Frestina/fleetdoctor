@@ -11,6 +11,10 @@ Judges see the newest facts of every machine: this run's where it reached the
 machine, otherwise those of the last call that did. Only the machines this
 run reached get new findings; the others keep theirs. Every finding is then
 open or left as the config's "leave it" rules say.
+
+Ctrl-C while the calls are out stops them all (stop.calls), and the run
+then raises KeyboardInterrupt, writing nothing, as a run stopped by its
+time limit does.
 """
 
 import dataclasses
@@ -19,7 +23,7 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from fleetdoctor import collect, locks, results
+from fleetdoctor import collect, locks, results, stop
 from fleetdoctor.checks import Check
 from fleetdoctor.config import Leave, Machine
 from fleetdoctor.findings import Finding, Judgement, leave
@@ -40,7 +44,7 @@ def run(
     """Check `only` those machines, or all of them, and record the results.
 
     machines is the whole machine list from the config. Returns the results
-    as written.
+    as written. KeyboardInterrupt, with nothing written, on Ctrl-C.
     """
     names = [m.name for m in machines]
     if only is None:
@@ -56,12 +60,14 @@ def run(
     def visit(machine: Machine) -> collect.MachineFacts | None:
         lock = state_dir / "locks" / f"{machine.name}.lock"
         with locks.held(lock, wait=deadline) as got:
-            if not got:
+            if not got or stop.requested():
                 return None
             return collect.collect(machine, checks, ssh_options, deadline, limit)
 
-    with ThreadPoolExecutor(max(len(targets), 1)) as pool:
+    with stop.calls() as stopped, ThreadPoolExecutor(max(len(targets), 1)) as pool:
         visits = dict(zip((m.name for m in targets), pool.map(visit, targets)))
+    if stopped.came:
+        raise KeyboardInterrupt
 
     busy = f"busy: another run or fix held the machine past the {deadline:g}s deadline"
     path = state_dir / results.FILE

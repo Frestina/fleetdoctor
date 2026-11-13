@@ -221,3 +221,12 @@ Paths already ruled out are not here; they are under
   "No such file or directory" above "Fleet doctor stopped waiting for this
   window; nothing was run.": in `_WINDOW`, `2>/dev/null` comes after the
   redirection that fails. Putting it first hides the line. Found in 043.
+- **Ctrl-C on a viewer during a `-T` call.** A command that asks nothing
+  (`check`, `fix --approved`, `fleetdoctor` itself) goes to the main
+  machine with `ssh -T`, so Ctrl-C on the viewer ends only the viewer's
+  ssh (exit 2, "the call to the main machine ... was stopped (SIGINT)").
+  With no pty there, sshd sends the command nothing, and it runs to its
+  end: its results and fix log are still written, but nobody reads its
+  "stopped". Only `ssh -t` calls (fix naming findings, edit, from a
+  terminal) pass the Ctrl-C on, or a SIGHUP when the call closes. Found in
+  044; waits until someone wants a `check` from a viewer cut short there.

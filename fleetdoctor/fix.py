@@ -36,6 +36,13 @@ from before it runs in front of the user until its re-check is done. One
 with a Step.then, such as git.push from a machine other than the main one,
 holds the main machine's lock as well while it and its then run (ticket
 024), so no run reads the main machine's clone while it fetches.
+
+Ctrl-C while the fixes run (ticket 044) stops every call as at its
+deadline (stop.calls): a fix that was running fails, "stopped", one done
+fails or is fixed by its re-check as for a call cut off there, and a call
+not made yet is not made. No needs-key fix starts after it, though one
+running gets the Ctrl-C itself (key.py). The results are recorded and every
+attempt logged all the same, and then apply raises Stopped.
 """
 
 import base64
@@ -52,7 +59,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fleetdoctor import collect, locks, results, run
+from fleetdoctor import collect, locks, results, run, stop
 from fleetdoctor.checks import CONTROL, Check, fields, shown
 from fleetdoctor.config import Config, Machine
 from fleetdoctor.findings import ACROSS, Finding, Fix
@@ -76,6 +83,18 @@ class FixError(Exception):
 
 class Refused(Exception):
     """One fix cannot run as things stand. str() is why."""
+
+
+class Stopped(stop.Stopped):
+    """Ctrl-C while the fixes ran. outcomes: each fix's, as recorded and
+    logged, in the order chosen."""
+
+    def __init__(self, outcomes: Sequence["Outcome"]):
+        fixed = sum(o.fixed for o in outcomes)
+        super().__init__(
+            f"stopped while the fixes ran: {fixed} fixed, {len(outcomes) - fixed} not, "
+            "each as it says above and in the fix log; fleetdoctor check looks again")
+        self.outcomes = list(outcomes)
 
 
 @dataclass(frozen=True)
@@ -211,7 +230,7 @@ def apply(
     machine the user asked from, for the log: by default the main machine.
     Returns an outcome for each, in the same order. Raises
     FixError, with nothing run, when the fixes for a machine are too large
-    for one call.
+    for one call, and Stopped, with the outcomes, on Ctrl-C while they ran.
     """
     diffs = {} if diffs is None else diffs
     state_dir = results.state_dir() if state_dir is None else state_dir
@@ -253,6 +272,52 @@ def apply(
                            f"call ({e}); nothing was run") from None
 
     started = datetime.datetime.now(datetime.timezone.utc)
+    with stop.calls() as stopped:
+        visits = _calls(config, checks, chosen, steps, outcomes, calls, machines,
+                        in_front, deadline, limit, state_dir)
+
+    try:
+        with results.writing(state_dir, deadline, "nothing was written, though the "
+                             "fixes ran; fleetdoctor check looks again"):
+            path = state_dir / results.FILE
+            new = _record(results.load(path), config, checks, calls, visits, started)
+            for name, call in calls.items():
+                for i in (*call.steps, *call.keyed):
+                    outcomes[i] = _outcome(i, chosen[i], call, visits.get(name), new,
+                                           deadline, stopped.came)
+            _mark(new, config, checks, [outcomes[i] for i in sorted(outcomes)])
+            results.save(new, path)
+    except BaseException as e:
+        why = ("stopped before its outcome was recorded"
+               if isinstance(e, KeyboardInterrupt)
+               else f"its outcome could not be recorded: {type(e).__name__}: {e}")
+        for i in steps:
+            outcomes.setdefault(i, Outcome(*chosen[i], False, why))
+        raise
+    finally:
+        _log(state_dir, [outcomes[i] for i in sorted(outcomes)], requested_from)
+    done = [outcomes[i] for i in range(len(chosen))]
+    if stopped.came:
+        raise Stopped(done)
+    return done
+
+
+def _calls(
+    config: Config,
+    checks: Sequence[Check],
+    chosen: Sequence[tuple[Finding, Fix]],
+    steps: Mapping[int, Step],
+    outcomes: dict[int, Outcome],
+    calls: Mapping[str, "_Call"],
+    machines: Mapping[str, Machine],
+    in_front: InFront | None,
+    deadline: float,
+    limit: int,
+    state_dir: Path,
+) -> dict[str, collect.MachineFacts | None]:
+    """Make the calls: the reads file.copy needs, the needs-key fixes in
+    front of the user, then each machine's fix call. Returns machine name to
+    what its call found, or None when it was not made (busy, or stopped)."""
     contents = _read(config, machines, chosen, steps, outcomes, deadline, limit,
                      state_dir)
     for call in calls.values():
@@ -275,7 +340,7 @@ def apply(
     def visit(call: _Call) -> collect.MachineFacts | None:
         name = call.machine.name
         with contextlib.nullcontext(held[name]) if name in held else lock(name) as got:
-            if not got:
+            if not got or stop.requested():
                 return None
             return collect.collect(
                 call.machine, call.checks(checks, contents), config.ssh_options,
@@ -291,32 +356,14 @@ def apply(
                 held[call.machine.name] = got = stack.enter_context(lock(call.machine.name))
                 if got:
                     for i, s in call.keyed.items():
+                        if stop.requested():
+                            break
                         with also_main(s) as both:
                             call.ran[i] = in_front(call.machine, *chosen[i], s) if both else (
                                 f"busy: another run or fix held {main} past the "
                                 f"{deadline:g}s deadline; nothing was run")
         with ThreadPoolExecutor(max(len(todo), 1)) as pool:
-            visits = dict(zip((c.machine.name for c in todo), pool.map(visit, todo)))
-
-    try:
-        with results.writing(state_dir, deadline, "nothing was written, though the "
-                             "fixes ran; fleetdoctor check looks again"):
-            path = state_dir / results.FILE
-            new = _record(results.load(path), config, checks, calls, visits, started)
-            for name, call in calls.items():
-                for i in (*call.steps, *call.keyed):
-                    outcomes[i] = _outcome(i, chosen[i], call, visits.get(name), new,
-                                           deadline)
-            _mark(new, config, checks, [outcomes[i] for i in sorted(outcomes)])
-            results.save(new, path)
-    except BaseException as e:
-        why = f"its outcome could not be recorded: {type(e).__name__}: {e}"
-        for i in steps:
-            outcomes.setdefault(i, Outcome(*chosen[i], False, why))
-        raise
-    finally:
-        _log(state_dir, [outcomes[i] for i in sorted(outcomes)], requested_from)
-    return [outcomes[i] for i in range(len(chosen))]
+            return dict(zip((c.machine.name for c in todo), pool.map(visit, todo)))
 
 
 @dataclass
@@ -403,12 +450,12 @@ def reads(
 
     Each call holds its machine's lock, as a run's does. Returns machine
     name to its facts, or None when another run or fix held the lock past
-    the deadline.
+    the deadline, or Ctrl-C came first (stop.calls).
     """
     def visit(machine: Machine) -> collect.MachineFacts | None:
         lock = state_dir / "locks" / f"{machine.name}.lock"
         with locks.held(lock, wait=deadline) as got:
-            if not got:
+            if not got or stop.requested():
                 return None
             return collect.collect(machine, calls[machine], config.ssh_options,
                                    deadline, limit)
@@ -419,6 +466,8 @@ def reads(
 
 def _content(facts: collect.MachineFacts | None, i: int, r: Read,
              deadline: float) -> dict[str, str]:
+    if facts is None and stop.requested():
+        raise Refused(f"{stop.REASON} before it was read")
     if facts is None:
         raise Refused(f"busy: another run or fix held it past the {deadline:g}s deadline")
     if facts.unreachable is not None:
@@ -482,25 +531,30 @@ def _outcome(
     facts: collect.MachineFacts | None,
     new: results.Results,
     deadline: float,
+    stopped: bool = False,
 ) -> Outcome:
     """Fixed only when the fix exited 0 and a complete re-check lacks the finding.
 
     new is the results as recorded after the call. Where a run recorded its
     machine since, that run's call came after this one, so it judges the
-    fix too.
+    fix too. stopped: Ctrl-C came while the fixes ran, so a call not made
+    was not made for that.
     """
     def failed(why: str) -> Outcome:
         return Outcome(*chosen, False, why)
 
     finding = chosen[0]
-    if facts is None:
+    if facts is None and not stopped:
         return failed(f"busy: another run or fix held {call.machine.name} past the "
                       f"{deadline:g}s deadline; nothing was run")
     if i in call.keyed:
         if i not in call.ran:
-            return failed("it did not run")
+            return failed(f"{stop.REASON} before it ran" if stopped else "it did not run")
         if call.ran[i] is not None:
             return failed(call.ran[i])
+    if facts is None:
+        return failed(f"{stop.REASON} before its re-check" if i in call.keyed
+                      else f"{stop.REASON} before it ran")
     if facts.unreachable is not None:
         return failed(f"unreachable: {facts.unreachable}")
     if _fix_id(i) in facts.unknown:

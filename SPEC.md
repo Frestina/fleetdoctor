@@ -1206,9 +1206,16 @@ traceback.
 Ctrl-C anywhere else, while a command works (`init`'s check, `fix`
 fetching a diff or running its fixes, `uninstall` removing), stops it with
 one line saying it was stopped and what it had done by then, exit 2, with
-no traceback: it is not a result. A fix that was running is logged as it
-ended, and `uninstall` stopped part way says so and carries on when run
-again. The one exception is a needs-key fix while its command runs, in
+no traceback: it is not a result. Each call out then ends as at its
+deadline. A fix that was running is logged `failed: stopped`, one not
+started yet does not start (`failed: stopped before it ran`), and a fix
+that ran is `fixed` only when its re-check came back before the Ctrl-C:
+the results and the log are written as for a call cut off at its
+deadline. A `check` stopped writes no results, as a run stopped by its
+time limit. `uninstall` stopped part way says what it removed and what is
+still there, and carries on when run again. The terminal, or a viewer's
+ssh call, closing (SIGHUP) counts as Ctrl-C. The one exception is a
+needs-key fix while its command runs, in
 this terminal or a window (see Classes): Ctrl-C there goes to the command,
 or does nothing while Fleet doctor waits for a window, so the machine's
 lock is never let go while the command may still change it.
