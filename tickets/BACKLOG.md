@@ -230,3 +230,9 @@ Paths already ruled out are not here; they are under
   "stopped". Only `ssh -t` calls (fix naming findings, edit, from a
   terminal) pass the Ctrl-C on, or a SIGHUP when the call closes. Found in
   044; waits until someone wants a `check` from a viewer cut short there.
+- **An approval of `file.copy` already there, for a copy from elsewhere.**
+  `fix --approve` on a copy whose source is not the main machine, where
+  `file.copy` is approved on that machine already, says "file.copy is
+  approved on <m> already; nothing written", and not that the approval
+  does not cover this copy. Only the line for a new approval says so since
+  045. Found in 045.

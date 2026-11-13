@@ -132,7 +132,7 @@ the tests and the code.
 | 042 | [A copy that does not go ahead leaves the home as it was](042-copy-leaves-no-directories.md) | 039 | done |
 | 043 | [A needs-key fix in a terminal whose launcher returns at once](043-window-launcher-returns-early.md) | 015 | done |
 | 044 | [Ctrl-C while a command works](044-ctrl-c-while-working.md) | 041 | done |
-| 045 | [--json where it does nothing, and an approval that will not cover the copy](045-say-what-was-not-done.md) | 040 | todo |
+| 045 | [--json where it does nothing, and an approval that will not cover the copy](045-say-what-was-not-done.md) | 040 | done |
 | 046 | [Two more shared far-side helpers](046-two-more-shared-helpers.md) | 041 | todo |
 | 047 | [CI on Python 3.11, and the hosts format in the README](047-ci-and-hosts-format.md) | 039 | todo |
 | 048 | [A time limit on each judge](048-judge-time-limit.md) | 040 | todo |

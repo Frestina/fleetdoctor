@@ -40,11 +40,11 @@ suggests now say so.
 
 ## Done when
 
-- [ ] A test: `fleetdoctor --json fix <id>`, `--json leave <id>` and
+- [x] A test: `fleetdoctor --json fix <id>`, `--json leave <id>` and
       `--json timers` each exit 2 with the message and run nothing, on the
       main machine and on a viewer (no call made).
-- [ ] `fleetdoctor --json`, `check --json` and `news --json` work as
+- [x] `fleetdoctor --json`, `check --json` and `news --json` work as
       before.
-- [ ] A test: `fix --approve` on a copy from another machine writes the
+- [x] A test: `fix --approve` on a copy from another machine writes the
       approval and prints the line naming the source; on a copy from the
       main machine the line is as before.

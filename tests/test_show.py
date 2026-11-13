@@ -18,7 +18,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
-from fleetdoctor import cli, diff, news, results, show
+from fleetdoctor import cli, diff, fix, news, results, show
 from fleetdoctor.checks import Check, shown
 from fleetdoctor.findings import Finding, Fix, Judgement, compare
 from fleetdoctor.results import MachineResult, Results
@@ -153,6 +153,36 @@ class JsonContractTest(CommandTest):
         code, out, _ = self.main("--json", "check")
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["schema"], 1)
+
+    def test_json_with_a_command_that_has_none_runs_nothing(self):
+        self.fleet.write("bench", "value", "other\n")
+        self.main("check")
+        [fid] = [f["id"] for f in self.json()[1]["findings"]]
+        before = (self.config_dir / "fleet" / "doctor" / "config.toml").read_bytes()
+        calls = len(self.fleet.calls())
+        refused = mock.Mock(side_effect=AssertionError("ran"))
+        for argv, command in ((["fix", fid], "fix"), (["leave", fid], "leave"),
+                              (["timers"], "timers"), (["timers", "install"], "timers")):
+            with self.subTest(argv=argv), \
+                    mock.patch("sys.stdin", io.StringIO("y\n")), \
+                    mock.patch.multiple("fleetdoctor.timers", status=refused,
+                                        install=refused, remove=refused):
+                code, out, err = self.main("--json", *argv)
+                self.assertEqual((code, out), (2, ""))
+                self.assertEqual(err, "fleetdoctor: --json works with the results, "
+                                 f"check and news, not with {command}\n")
+        self.assertEqual(len(self.fleet.calls()), calls)
+        self.assertEqual(self.fleet.path("bench", "value").read_text(), "other\n")
+        self.assertEqual((self.config_dir / "fleet" / "doctor" / "config.toml").read_bytes(),
+                         before)
+        self.assertFalse((self.state / fix.LOG).exists())
+        # The commands that print results take it as before.
+        for argv in (["--json"], ["--json", "check"], ["check", "--json"],
+                     ["--json", "news"], ["news", "--json"]):
+            with self.subTest(argv=argv):
+                code, out, err = self.main(*argv)
+                self.assertIn(code, (0, 1), err)
+                self.assertEqual(json.loads(out)["schema"], 1)
 
 
 class ExitCodeTest(CommandTest):

@@ -556,6 +556,47 @@ path = "~/.config/example/hosts"
         self.assertEqual(self.fleet.path("crate", self.REL).read_text(), self.WHAT)
 
 
+class ApproveCopyTest(CommandTest):
+    """fix --approve on a file.copy: the approval is written either way, and
+    the line says when it does not cover the copy said yes to. anvil is the
+    main machine; ~/.config/example/hosts is missing on crate."""
+
+    REL = CopySourceTest.REL
+    CRATE = CopySourceTest.CRATE
+    WHAT = CopySourceTest.WHAT
+
+    def setUp(self):
+        super().setUp()
+        self.config = self.write_config(text='[[file]]\npath = "~/.config/example/hosts"\n')
+        self.checks[:] = for_config(config.load(self.config))
+
+    def approve(self, *having):
+        for name in having:
+            self.fleet.write(name, self.REL, self.WHAT)
+        self.assertEqual(self.main("check")[0], 1)
+        before = self.config.read_bytes()
+        with mock.patch("sys.stdin", io.StringIO("y\n")):
+            code, out, err = self.main("fix", self.CRATE, "--approve")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.config.read_bytes(),
+                         before + approval("crate", kind="file.copy").encode())
+        self.assertEqual(self.fleet.path("crate", self.REL).read_text(), self.WHAT)
+        return out
+
+    def test_from_another_machine_the_line_names_the_source(self):
+        # Only bench and dock have it, so bench is the source.
+        out = self.approve("bench", "dock")
+        self.assertIn("approved file.copy on crate; it covers only copies from the "
+                      "main machine, so not this one from bench\n", out)
+        self.assertNotIn("the rule is at the end", out)
+
+    def test_from_the_main_machine_the_line_is_as_before(self):
+        out = self.approve("anvil", "bench", "dock")
+        self.assertIn(f"approved file.copy on crate; the rule is at the end of "
+                      f"{self.config}\n", out)
+        self.assertNotIn("covers only", out)
+
+
 class DestructiveStillAsksTest(CommandTest):
     """Scenario 10, first half: in auto mode with unattended fixes on, a
     destructive fix still asks. ~/.config/example/hosts differs on bench

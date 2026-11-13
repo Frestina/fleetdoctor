@@ -34,6 +34,12 @@ class _Error(Exception):
     """Ends the command with this message and exit code 2."""
 
 
+# The commands that print results, so the only ones --json works with: the
+# results (no command), check and news. With any other it is refused, so a
+# script never takes text for JSON.
+_WITH_JSON = (None, "check", "news")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fleetdoctor",
@@ -170,6 +176,11 @@ def main(argv: list[str] | None = None) -> int:
 
 def _command(args, argv: list[str]) -> int:
     try:
+        # Here, so a viewer refuses it before its call; init and uninstall
+        # say why they have none themselves.
+        if args.json and args.command not in _WITH_JSON + ("init", "uninstall"):
+            raise _Error(f"--json works with the results, check and news, not with "
+                         f"{args.command}")
         # Both run where the user is, never on the main machine.
         if args.command == "timers" and args.notify:
             return _notify_timers(args)
@@ -631,7 +642,8 @@ def _approve(cfg: config.Config,
     """Approve each kind said yes to on its finding's machine only.
 
     An approval of a fix that is not normal would be ignored, so none is
-    written; nor is one already there.
+    written; nor is one already there. One of a file.copy from a machine
+    other than the main one is written, and says it does not cover that copy.
     """
     seen = set()
     for finding, x in said_yes:
@@ -646,7 +658,15 @@ def _approve(cfg: config.Config,
             print(f"{kind} is approved on {machine} already; nothing written")
         else:
             cfg = config.add_approve(config.Approve(x.kind, (machine,)), cfg.path)
-            print(f"approved {kind} on {machine}; the rule is at the end of {cfg.path}")
+            if x.kind == "file.copy" and approve.ignored(cfg, finding, x) is not None:
+                # Said yes to once, this copy still asks every time.
+                source = show.plain(approve.copied_from(finding)
+                                    or "a machine it does not name")
+                print(f"approved {kind} on {machine}; it covers only copies from the "
+                      f"main machine, so not this one from {source}")
+            else:
+                print(f"approved {kind} on {machine}; the rule is at the end of "
+                      f"{cfg.path}")
 
 
 def _fix_approved(args) -> int:

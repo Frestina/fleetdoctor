@@ -199,6 +199,17 @@ class PassThroughTest(ViewerTest):
         self.assertIn("is a viewer's config too (main = bench)", err)
         self.assertEqual(len(self.fleet.calls()), 1)
 
+    def test_json_with_a_command_that_has_none_is_refused_before_the_call(self):
+        for argv, command in ((["fix", ID], "fix"), (["leave", ID], "leave"),
+                              (["timers"], "timers")):
+            with self.subTest(argv=argv):
+                code, out, err = self.view("--json", *argv, input="y\n")
+                self.assertEqual((code, out), (2, ""))
+                self.assertEqual(err, "fleetdoctor: --json works with the results, "
+                                 f"check and news, not with {command}\n")
+        self.assertEqual(self.fleet.calls(), [])
+        self.assertFalse(self.fleet.path("crate", "marker").exists())
+
     def test_far_side_text_cannot_hand_back_a_fix(self):
         # Without the nonce made for this call, a hand-back line is only text.
         fake = viewer.hand_back("0" * 32, "1" * 32, [{

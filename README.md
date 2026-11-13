@@ -168,7 +168,8 @@ fleetdoctor --version
 
 For scripts, `--json` works with the results (`fleetdoctor --json`),
 `fleetdoctor check --json` and `fleetdoctor news --json`, which gives each
-item the key `--mark-shown` takes. The other commands have no `--json`.
+item the key `--mark-shown` takes. The other commands have no `--json`,
+and refuse it with exit 2.
 
 Setting up, the timers, and what they run:
 
