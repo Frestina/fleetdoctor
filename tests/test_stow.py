@@ -121,18 +121,35 @@ class StowedTest(StowTest):
         self.stow("crate", "bash", ".bashrc")
         os.remove(self.fleet.path("bench", ".config/fleetdrop/hosts"))
         self.fleet.write("bench", ".config/fleetdrop/hosts", HOSTS)
-        batched = self.found(self.run_())
-        bin_ = self.fleet.mkdir("anvil", "bin")
-        (bin_ / "readlink").write_text(
-            f'#!/bin/bash\n[[ $* == *-z* ]] && exit 1\nexec {shutil.which("readlink")} "$@"\n')
-        (bin_ / "readlink").chmod(0o700)
-        with mock.patch.dict(os.environ, {"PATH": f"{bin_}:{os.environ['PATH']}"}):
-            self.assertEqual(self.found(self.run_()), batched)
-        self.assertEqual(batched, {
+        want = {
             "stow:bench:~/.config/fleetdrop/hosts": ["stow.replace", "stow.adopt"],
             "stow:crate:bash": ["stow.link"], "stow:crate:fleetdrop": ["stow.link"],
             "stow:crate:starship": ["stow.link"],
-        })
+        }
+        states = {"anvil": "clean", "bench": "drift", "crate": "drift"}
+
+        def same(r):
+            why = {n: m.unknown for n, m in r.machines.items() if m.unknown}
+            self.assertEqual(self.states(r), states, why)
+            self.assertEqual(self.found(r), want)
+
+        same(self.run_())
+        # A readlink that refuses -z, the batched call. It looks only at the
+        # options before --: it once matched "-z" anywhere in its arguments,
+        # so a fixture root from mkdtemp starting "fleetdoctor-test-z" (one in
+        # 37) failed every readlink -f, and every machine read unknown with
+        # "exit 1" (ticket 036).
+        bin_ = self.fleet.mkdir("anvil", "bin")
+        (bin_ / "readlink").write_text(
+            "#!/bin/bash\n"
+            'for a; do [[ $a == -- ]] && break; [[ $a == -z ]] && exit 1; done\n'
+            f'exec {shutil.which("readlink")} "$@"\n')
+        (bin_ / "readlink").chmod(0o700)
+        for args, rc in ((["-m", "-z", "--", str(bin_)], 1), (["-f", "--", "-z"], 0)):
+            self.assertEqual(subprocess.run([bin_ / "readlink", *args],
+                                            capture_output=True).returncode, rc, args)
+        with mock.patch.dict(os.environ, {"PATH": f"{bin_}:{os.environ['PATH']}"}):
+            same(self.run_())
 
     def test_a_package_directory_that_is_a_link(self):
         self.stow_all()

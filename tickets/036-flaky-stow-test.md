@@ -54,14 +54,14 @@ user runs something heavy there.
 
 ## Done when
 
-- [ ] The ticket's commit message, or a comment in the test, says what
+- [x] The ticket's commit message, or a comment in the test, says what
       made it fail and how it was reproduced (how many runs, under what
       load), with the unknown reason that showed.
-- [ ] The test asserts each machine's state in both runs, not only the
+- [x] The test asserts each machine's state in both runs, not only the
       findings.
-- [ ] The cause is fixed where it lies, as in Scope. If it was a false
+- [x] The cause is fixed where it lies, as in Scope. If it was a false
       clean, a test that does not depend on timing shows that case now
       reads unknown.
-- [ ] The test passes in a loop at least as long as the one that made it
+- [x] The test passes in a loop at least as long as the one that made it
       fail (at least 50 runs alone, and under the load that made it
       fail), and the full `./tests/run` passes 10 times in a row.

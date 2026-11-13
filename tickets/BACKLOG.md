@@ -207,3 +207,9 @@ Paths already ruled out are not here; they are under
   --notify` takes no lock, so one already running when `uninstall` stops
   the timer can write `no-news-said` again after the state folder is gone.
   Found in 034.
+- **Stow collector failures that say nothing.** Where a `readlink` fails
+  in `checks/stow/collect.sh`, the collector exits 1 without a word, since
+  GNU `readlink` is silent without `-v`. The machine reads unknown, which
+  is safe under rule 1, but the reason is only "exit 1", so neither the user
+  nor a test can tell which path failed. A line on stderr at each `|| exit
+  1` would say. Found in 036, where it hid the cause.
