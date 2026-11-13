@@ -28,7 +28,7 @@ import shlex
 import socket
 import stat
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -978,9 +978,21 @@ def _ssh_options(value: str, where: str) -> tuple[str, ...]:
     checks from running.
     """
     try:
-        words = shlex.split(value)
+        words = tuple(shlex.split(value))
     except ValueError as e:
         raise ConfigError(f"{where}: {e}") from None
+    for letter, arg in _ssh_args(words, where):
+        if letter == "o" and _keyword(arg) == "forwardagent":
+            raise ConfigError(
+                f"{where}: ForwardAgent is never allowed: Fleet doctor sets "
+                "ForwardAgent=no itself"
+            )
+    return words
+
+
+def _ssh_args(words: Sequence[str], where: str) -> Iterator[tuple[str, str | None]]:
+    """Each option's letter and its value (None for a flag), refusing what
+    is not an ssh option."""
     i = 0
     while i < len(words):
         word = words[i]
@@ -998,6 +1010,7 @@ def _ssh_options(value: str, where: str) -> tuple[str, ...]:
                     "run the checks"
                 )
             if letter in _SSH_FLAGS:
+                yield letter, None
                 continue
             if letter not in _SSH_WITH_ARG:
                 raise ConfigError(f"{where}: -{letter} is not an ssh option")
@@ -1007,11 +1020,18 @@ def _ssh_options(value: str, where: str) -> tuple[str, ...]:
                 if i == len(words):
                     raise ConfigError(f"{where}: -{letter} needs a value")
                 arg = words[i]
-            if letter == "o" and re.split(r"[\s=]", arg.strip(), maxsplit=1)[0].lower() == "forwardagent":
-                raise ConfigError(
-                    f"{where}: ForwardAgent is never allowed: Fleet doctor sets "
-                    "ForwardAgent=no itself"
-                )
+            yield letter, arg
             break
         i += 1
-    return tuple(words)
+
+
+def _keyword(arg: str) -> str:
+    """The keyword of an -o value, lowercased: ssh takes "Key=value",
+    "Key value" and "Key = value", in any case."""
+    return re.split(r"[\s=]", arg.strip(), maxsplit=1)[0].lower()
+
+
+def sets_option(options: Sequence[str], keyword: str) -> bool:
+    """Whether options that loaded (ssh_options) set keyword with -o."""
+    return any(letter == "o" and _keyword(arg) == keyword.lower()
+               for letter, arg in _ssh_args(options, "ssh_options"))

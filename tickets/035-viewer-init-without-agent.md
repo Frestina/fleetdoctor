@@ -64,22 +64,22 @@ it.
 
 ## Done when
 
-- [ ] With an ssh shim that answers whether or not `IdentityAgent=none` is
+- [x] With an ssh shim that answers whether or not `IdentityAgent=none` is
       passed: `init` offers the option, and on Enter or `y` the config shown
       and written holds `ssh_options = "-o IdentityAgent=none"` and loads.
-- [ ] The same, answered `n`: the config holds no `ssh_options`.
-- [ ] Options the user typed after a failed first call
+- [x] The same, answered `n`: the config holds no `ssh_options`.
+- [x] Options the user typed after a failed first call
       (`-o ConnectTimeout=10`, say) are kept, with the new option after
       them.
-- [ ] With a shim that answers only with the agent (fails with 255 when
+- [x] With a shim that answers only with the agent (fails with 255 when
       `IdentityAgent=none` is passed): no question, no option written,
       `init` says the timer will use the agent, and goes on to the config.
-- [ ] A shim that takes longer than the reach timeout on the second call,
+- [x] A shim that takes longer than the reach timeout on the second call,
       or answers it as something other than Fleet doctor: as above, never
       an error.
-- [ ] Options already setting `IdentityAgent` (`-o IdentityAgent=none`,
+- [x] Options already setting `IdentityAgent` (`-o IdentityAgent=none`,
       `-oidentityagent=/run/x`): no second call is made.
-- [ ] A closed stdin at the question takes the default, and still writes
+- [x] A closed stdin at the question takes the default, and still writes
       nothing, as every other answer of `init` does.
-- [ ] The README's "The timers and your ssh agent" covers an agent the user
+- [x] The README's "The timers and your ssh agent" covers an agent the user
       manager has, and the offer in `init`.

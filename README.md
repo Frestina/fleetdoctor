@@ -104,7 +104,10 @@ checkout by its absolute path, so move the checkout only after
 2. Run `fleetdoctor init` and answer "v". It asks which machine is the main
    one, checks that it answers `fleetdoctor --version` over ssh, and writes a
    config holding only `main = "<label>"` (and `ssh_options` if you had to
-   give some for it to answer).
+   give some for it to answer). It then asks the main machine again without
+   your ssh agent, and when that answers offers to keep
+   `-o IdentityAgent=none`, so the notification timer never waits on the
+   agent (see [The timers and your ssh agent](#the-timers-and-your-ssh-agent)).
 3. Say yes to the notification timer: every 10 minutes it asks the main
    machine for news and raises a desktop notification for each new finding,
    once on each viewer.
@@ -268,21 +271,36 @@ The [spec](SPEC.md#config) has every rule in full.
 
 ## The timers and your ssh agent
 
-The timers run as systemd user services, which do not see your login
-session's ssh agent unless the session hands it to systemd. On the main
-machine the hourly run needs to reach every machine; on a viewer the
-notification timer needs to reach the main machine. Try it the way the
-services will, before relying on them, with each machine's ssh target from the
-hosts file (its second field) and any `ssh_options` the config will have:
+The timers run as systemd user services, under your user manager. On the
+main machine the hourly run needs to reach every machine; on a viewer the
+notification timer needs to reach the main machine. Whether they get your
+ssh agent depends on the user manager, not on your terminal:
+
+- Without it (no `SSH_AUTH_SOCK` there), a call that needs the agent fails.
+- With it, often from a file in `~/.config/environment.d/` that sets
+  `SSH_AUTH_SOCK`, the timers use your agent on every call: a locked agent
+  makes each call wait, and one that asks before each use of a key asks
+  each time, every hour or every 10 minutes.
+
+On a viewer, `fleetdoctor init` tries the main machine without the agent,
+with `-o IdentityAgent=none`, and when that answers it offers to keep that
+option in the viewer's config. When it does not answer, `init` says the
+calls need the agent; give them a key that works without it, as below.
+
+Try a call the way the services will, before relying on them, with each
+machine's ssh target from the hosts file (its second field) and any
+`ssh_options` the config will have:
 
 ```
 systemd-run --user --wait --pipe -- \
   ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o ForwardAgent=no <target> true
 ```
 
-If that fails, or an agent that asks before each use of a key asks now (and
-would every hour), give the calls a key that works without your agent, try
-again with `-o IdentityAgent=none` added, and when that works put
+A call that works here may still be using your agent, unlocked right now.
+If it fails, or an agent that asks before each use of a key asks now, or you
+want the timers never to wait on the agent, give the calls a key that works
+without your agent, try again with `-o IdentityAgent=none` added, and when
+that works put
 `ssh_options = "-o IdentityAgent=none"` in the config of the machine that
 makes the call.
 

@@ -387,7 +387,7 @@ class ViewerInitTest(ViewerTest):
 
     def test_the_main_machine_is_picked_from_the_hosts_file(self):
         self.fleet.hosts("anvil anvil\nbench local\ncrate crate\n", "bench")
-        code, out, err = self.init("v", "1", "y", "n")
+        code, out, err = self.init("v", "1", "n", "y", "n")
         self.assertEqual(code, 0, out + err)
         self.assertIn("  1) anvil\n  2) crate\n", out)  # not bench, this machine
         self.assertIn("anvil answers: fleetdoctor ", out)
@@ -398,12 +398,15 @@ class ViewerInitTest(ViewerTest):
         with mock.patch.dict(os.environ, bench):
             cfg = config.load(self.config)
         self.assertEqual((cfg.main, cfg.machine, cfg.ssh_options), ("anvil", "bench", ()))
-        # --version only, as any viewer's call.
-        [call] = self.fleet.calls("anvil")
+        # --version only, as any viewer's call, then again without the agent.
+        call, again = sorted(self.fleet.calls("anvil"), key=len)
         self.assertTrue(call[:2] == ["-T", "-o"] and "ForwardAgent=no" in call)
+        self.assertNotIn("IdentityAgent=none", call)
+        self.assertEqual(again[:again.index("--")],
+                         [*call[:call.index("--")], "-o", "IdentityAgent=none"])
 
     def test_without_a_line_for_this_machine_main_only(self):
-        code, out, err = self.init("v", "1", "y", "n")
+        code, out, err = self.init("v", "1", "n", "y", "n")
         self.assertEqual(code, 0, out + err)
         self.assertNotIn("This machine is", out)
         self.assertEqual(self.written(), {"main": "anvil"})
@@ -454,6 +457,7 @@ class ViewerInitTest(ViewerTest):
                       out)
         self.assertIn("ssh_options: -A is never allowed", out)
         self.assertEqual(out.count("cannot reach anvil"), 2)
+        self.assertNotIn("without your ssh agent", out)  # the options set it already
         self.assertEqual(self.written(),
                          {"main": "anvil", "ssh_options": "-o IdentityAgent=none"})
 
@@ -475,7 +479,7 @@ class ViewerInitTest(ViewerTest):
                 self.assertEqual(self.systemd.calls("systemctl"), [])
 
     def test_the_notification_timer_defaults_to_yes(self):
-        code, out, err = self.init("v", "1", "y", "")
+        code, out, err = self.init("v", "1", "", "y", "")
         self.assertEqual(code, 0, out + err)
         self.assertIn("every 10 minutes? [Y/n]", out)
         self.assertIn("installed fleetdoctor-notify.timer", out)
@@ -484,8 +488,137 @@ class ViewerInitTest(ViewerTest):
 
     def test_with_fleetwatch_it_defaults_to_yes_too(self):
         self.fleet.mkdir("bench", ".config/omarchy/plugins/io.github.frestina.fleetwatch")
-        code, out, err = self.init("v", "1", "y", "")
+        code, out, err = self.init("v", "1", "", "y", "")
         self.assertEqual(code, 0, out + err)
         self.assertNotIn("badge", out)
         self.assertIn("every 10 minutes? [Y/n]", out)
         self.assertIn("installed fleetdoctor-notify.timer", out)
+
+
+class ViewerWithoutAgentTest(ViewerInitTest):
+    """init on a viewer tries the main machine without the agent (ticket 035)."""
+
+    KEEP = "Keep -o IdentityAgent=none in the config? [Y/n]"
+    NEEDS = "The notification timer will use it if your user manager has it"
+
+    def ssh(self, script):
+        """A fake ssh first on the PATH: script, with no_agent set when
+        IdentityAgent=none is passed, then the fleet's fake ssh. The env
+        for init."""
+        bin_ = self.fleet.root / "agent-bin"
+        bin_.mkdir(exist_ok=True)
+        (bin_ / "ssh").write_text(
+            "#!/usr/bin/env bash\n"
+            "no_agent=\n"
+            "for a; do [[ $a == IdentityAgent=none ]] && no_agent=1; done\n"
+            + script
+            + f'exec {shlex.quote(str(BIN / "ssh"))} "$@"\n')
+        (bin_ / "ssh").chmod(0o755)
+        return {"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"}
+
+    def loads(self):
+        bench = {"XDG_CONFIG_HOME": str(self.fleet.path("bench", ".config"))}
+        with mock.patch.dict(os.environ, bench):
+            return config.load(self.config)
+
+    def test_an_answer_without_it_offers_the_option(self):
+        for keep in ("", "y"):
+            with self.subTest(keep=keep):
+                if self.config.exists():
+                    self.config.unlink()
+                code, out, err = self.init("v", "1", keep, "y", "n")
+                self.assertEqual(code, 0, out + err)
+                self.assertIn("anvil answers without your ssh agent too.", out)
+                self.assertIn("would ask every 10 minutes", out)
+                self.assertIn(self.KEEP, out)
+                shown = out[out.index("The config for"):out.index("Write it to")]
+                self.assertIn('ssh_options = "-o IdentityAgent=none"\n', shown)
+                self.assertEqual(self.written(),
+                                 {"main": "anvil", "ssh_options": "-o IdentityAgent=none"})
+                self.assertEqual(self.loads().ssh_options, ("-o", "IdentityAgent=none"))
+
+    def test_declining_it_keeps_no_option(self):
+        code, out, err = self.init("v", "1", "n", "y", "n")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn(self.KEEP, out)
+        self.assertIn("Not kept.", out)
+        self.assertNotIn("ssh_options", out[out.index("The config for"):])
+        self.assertEqual(self.written(), {"main": "anvil"})
+
+    def test_options_typed_before_are_kept_with_it_after_them(self):
+        env = self.ssh('[[ " $* " == *" ConnectTimeout=10 "* ]] || '
+                       '{ echo "ssh: connect to host anvil: timed out" >&2; exit 255; }\n')
+        code, out, err = self.init("v", "1", "-o ConnectTimeout=10", "", "y", "n", env=env)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("cannot reach anvil: ssh: connect to host anvil: timed out", out)
+        self.assertIn(self.KEEP, out)
+        self.assertEqual(self.written(), {
+            "main": "anvil", "ssh_options": "-o ConnectTimeout=10 -o IdentityAgent=none"})
+
+    def test_an_answer_only_with_the_agent_writes_no_option(self):
+        env = self.ssh('[[ $no_agent ]] && '
+                       '{ echo "someone@anvil: Permission denied (publickey)." >&2; '
+                       'exit 255; }\n')
+        code, out, err = self.init("v", "1", "y", "n", env=env)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Without your ssh agent anvil does not answer (someone@anvil: "
+                      "Permission denied (publickey).), so the calls need it.", out)
+        self.assertIn(self.NEEDS, out)
+        self.assertIn('"The timers and your ssh agent" in the README', out)
+        self.assertNotIn("Keep -o", out)
+        self.assertIn("The config for", out)
+        self.assertEqual(self.written(), {"main": "anvil"})
+
+    def test_another_answer_without_it_is_never_an_error(self):
+        env = self.ssh('[[ $no_agent ]] && { echo "hello there"; exit 0; }\n')
+        code, out, err = self.init("v", "1", "y", "n", env=env)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Without your ssh agent anvil does not answer (it answered, but not "
+                      "as fleetdoctor: it exited 0), so the calls need it.", out)
+        self.assertNotIn("Keep -o", out)
+        self.assertEqual(err, "")
+        self.assertEqual(self.written(), {"main": "anvil"})
+
+    def test_no_answer_in_time_without_it_is_never_an_error(self):
+        env = {**self.ssh("[[ $no_agent ]] && sleep 5\n"),
+               "HOME": str(self.fleet.home("bench")),
+               "XDG_CONFIG_HOME": str(self.fleet.path("bench", ".config"))}
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(first_run, "_REACH_TIMEOUT", 0.5), \
+                mock.patch("sys.stdin", io.StringIO("v\n1\ny\nn\n")), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(["init"])
+        out = out.getvalue()
+        self.assertEqual(code, 0, out + err.getvalue())
+        self.assertIn("anvil answers: fleetdoctor ", out)
+        self.assertIn("Without your ssh agent anvil does not answer (no answer in 0.5s)",
+                      out)
+        self.assertNotIn("Keep -o", out)
+        self.assertEqual(self.written(), {"main": "anvil"})
+
+    def test_options_that_set_it_already_make_no_second_call(self):
+        env = self.ssh('[[ ${*,,} == *identityagent* ]] || '
+                       '{ echo "someone@anvil: Permission denied (publickey)." >&2; '
+                       'exit 255; }\n')
+        for options in ("-o IdentityAgent=none", "-oidentityagent=/run/x",
+                        "-o 'IdentityAgent /run/x'"):
+            with self.subTest(options=options):
+                if self.config.exists():
+                    self.config.unlink()
+                before = len(self.fleet.calls("anvil"))
+                code, out, err = self.init("v", "1", options, "y", "n", env=env)
+                self.assertEqual(code, 0, out + err)
+                self.assertEqual(len(self.fleet.calls("anvil")), before + 1)
+                self.assertNotIn("without your ssh agent", out)
+                self.assertEqual(self.written(), {"main": "anvil", "ssh_options": options})
+
+    def test_a_closed_stdin_at_the_question_takes_the_default_and_writes_nothing(self):
+        before = snapshot(self.fleet.root / "homes")
+        code, out, err = self.init("v", "1")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn(self.KEEP, out)
+        self.assertIn('ssh_options = "-o IdentityAgent=none"\n', out)
+        self.assertIn("Nothing written.", out)
+        self.assertFalse(self.config.exists())
+        self.assertEqual(snapshot(self.fleet.root / "homes"), before)

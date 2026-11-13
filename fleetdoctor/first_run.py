@@ -55,6 +55,7 @@ _NAME = re.compile(r"[^\x00-\x1f\x7f-\x9f:]+")
 # Seconds the main machine has to answer fleetdoctor --version, which an
 # agent that asks before each use of a key can hold up.
 _REACH_TIMEOUT = 60
+_NO_AGENT = "-o IdentityAgent=none"
 
 
 class InitError(Exception):
@@ -501,6 +502,26 @@ def viewer_text(main: str, ssh_options: str = "") -> str:
     return "\n".join(out) + "\n"
 
 
+def _version(cfg: Config) -> tuple[bool | None, str]:
+    """Whether the main machine answered fleetdoctor --version: True and
+    what it said; False and why not, when ssh exited 255 or gave no answer
+    in time; None and why, when it answered as something else. OSError
+    when ssh cannot be run."""
+    try:
+        done = subprocess.run(viewer.command(cfg, ["--version"]), capture_output=True,
+                              stdin=subprocess.DEVNULL, timeout=_REACH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return False, f"no answer in {_REACH_TIMEOUT}s"
+    lines = [show.plain(x).strip()
+             for x in done.stderr.decode(errors="replace").split("\n") if x.strip()]
+    said = show.plain(done.stdout.decode(errors="replace")).strip()
+    if done.returncode == collect.SSH_ERROR_RC:
+        return False, lines[-1] if lines else "ssh exited 255"
+    if done.returncode != 0 or not said.startswith("fleetdoctor "):
+        return None, lines[-1] if lines else f"it exited {done.returncode}"
+    return True, said
+
+
 def reach(cfg: Config) -> tuple[bool, str]:
     """Whether the main machine answered fleetdoctor --version, and what it
     said, or why not.
@@ -510,23 +531,49 @@ def reach(cfg: Config) -> tuple[bool, str]:
     doctor, which they cannot.
     """
     try:
-        done = subprocess.run(viewer.command(cfg, ["--version"]), capture_output=True,
-                              stdin=subprocess.DEVNULL, timeout=_REACH_TIMEOUT)
+        answered, said = _version(cfg)
     except OSError as e:
         raise InitError(f"cannot run ssh: {e.strerror}; nothing written") from None
-    except subprocess.TimeoutExpired:
-        return False, f"no answer in {_REACH_TIMEOUT}s"
-    lines = [show.plain(x).strip()
-             for x in done.stderr.decode(errors="replace").split("\n") if x.strip()]
-    said = show.plain(done.stdout.decode(errors="replace")).strip()
-    if done.returncode == collect.SSH_ERROR_RC:
-        return False, lines[-1] if lines else "ssh exited 255"
-    if done.returncode != 0 or not said.startswith("fleetdoctor "):
-        why = lines[-1] if lines else f"it exited {done.returncode}"
+    if answered is None:
         raise InitError(f"Fleet doctor is not installed on {cfg.main}: nothing answered "
-                        f"as fleetdoctor at {cfg.main_command} ({why}). Install it "
+                        f"as fleetdoctor at {cfg.main_command} ({said}). Install it "
                         "there and run fleetdoctor init again; nothing written")
-    return True, said
+    return answered, said
+
+
+def _without_agent(main: str, options: str, path: Path) -> str:
+    """The options, with IdentityAgent=none added when the main machine
+    answers without the agent too and the user keeps it.
+
+    The first call ran in the user's terminal, with the agent there and
+    unlocked; the notification timer runs under the user manager, which may
+    have the same agent. This call never stops init.
+    """
+    if config.sets_option(config.from_text(viewer_text(main, options), path).ssh_options,
+                          "IdentityAgent"):
+        return options
+    tried = f"{options} {_NO_AGENT}" if options else _NO_AGENT
+    print(f"asking {main} again, without your ssh agent ({_NO_AGENT})...", flush=True)
+    try:
+        answered, said = _version(config.from_text(viewer_text(main, tried), path))
+    except OSError as e:
+        answered, said = False, f"cannot run ssh: {e.strerror}"
+    if answered:
+        print(f"{main} answers without your ssh agent too. The notification timer runs "
+              "under your user manager, which may have the same agent: a locked agent "
+              "would make each call wait, and one that asks before each use of a key "
+              f"would ask every 10 minutes. With {_NO_AGENT} the calls never use it.")
+        if _yes(f"Keep {_NO_AGENT} in the config?", default=True):
+            return tried
+        print("Not kept.")
+        return options
+    if answered is None:
+        said = f"it answered, but not as fleetdoctor: {said}"
+    print(f"Without your ssh agent {main} does not answer ({said}), so the calls need "
+          "it. The notification timer will use it if your user manager has it, "
+          "waiting while it is locked, or asking each time if it asks before each use "
+          'of a key: see "The timers and your ssh agent" in the README.')
+    return options
 
 
 def _main_label() -> str:
@@ -585,6 +632,7 @@ def viewer_init(path: Path) -> int:
         options = _ssh_options(main, path)
         if options is None:
             raise InitError(f"{main} did not answer; nothing written")
+    options = _without_agent(main, options, path)
 
     if cfg.machine is not None:
         print(f"This machine is {cfg.machine} in the hosts file, so a fix that needs your "

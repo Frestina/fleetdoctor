@@ -572,6 +572,25 @@ class SshOptionsTest(ConfigTest):
                 self.assertError(f"ssh_options = {text!r}\n" + MACHINES,
                                  "ssh_options: ", expected)
 
+    def test_whether_they_set_an_option(self):
+        """IdentityAgent in any spelling ssh takes (ticket 035)."""
+        cases = [
+            ("-o IdentityAgent=none", True),
+            ("-oidentityagent=/run/x", True),
+            ("-o 'IdentityAgent none'", True),
+            ("-o ' IDENTITYAGENT = none'", True),
+            ("-4o IdentityAgent=none", True),
+            ("-p 2222 -o IdentityAgent=none", True),
+            ("", False),
+            ("-o IdentityFile=~/.ssh/k", False),
+            ("-o IdentitiesOnly=yes", False),
+            ("-i IdentityAgent", False),
+            ("-o ConnectTimeout=10", False),
+        ]
+        for text, sets in cases:
+            with self.subTest(text=text):
+                self.assertIs(config.sets_option(self.options(text), "IdentityAgent"), sets)
+
     def test_options_that_stop_the_remote_command_are_refused(self):
         cases = [
             ("-N", "N"), ("-n", "n"), ("-f", "f"), ("-G", "G"), ("-V", "V"),
