@@ -90,15 +90,6 @@ Paths already ruled out are not here; they are under
   same drift then gets a new fingerprint once the clone fetches: an as-is
   rule re-reports it, and it is news once more. Only with merges, so it
   waits. Found in 030.
-- **A flaky stow test.**
-  `test_stow.StowedTest.test_paths_asked_one_by_one_give_the_same_answers`
-  fails about one full `./tests/run` in six (found in 009, seen again on
-  main in 020), finding nothing where it expects four findings, and passes
-  on its own. Its second run sends every `readlink` through a bash wrapper
-  written just before. Two likely causes, neither verified: a per-check
-  timeout under load, or "text file busy" from running a script written a
-  moment earlier while another thread forks. Look at the machines' unknown
-  reasons when it fails next.
 - **Backups before destructive fixes.** Copy a file to
   `~/.local/state/fleet/doctor/backup/` on its machine before deleting or
   overwriting it. Not in the spec. Since 014, `stow.replace` already moves

@@ -91,6 +91,7 @@ fixed.
 | 031 | [News on every viewer](031-news-on-every-viewer.md) | 019 | done |
 | 032 | [Dangling links in ~/.local/bin](032-dangling-commands.md) | 009, 013 | done |
 | 035 | [init on a viewer tries the main machine without the agent](035-viewer-init-without-agent.md) | 021 | done |
+| 036 | [Why the stow test that asks paths one by one fails now and then](036-flaky-stow-test.md) | 006 | todo |
 
 ### M6 On its own
 
@@ -127,6 +128,7 @@ graph LR
   009 & 013 --> 032
   007 & 020 --> 033
   021 --> 035
+  006 --> 036
   017 & 019 & 023 --> 034
 ```
 
