@@ -696,7 +696,11 @@ classed by default.
   one is never read. A launcher that exits 0 gets 5 seconds for its window
   to start. A window that does not start in that time, or that is closed
   while the command runs, is `failed` without the wait, "the terminal
-  window closed before it finished". Ctrl-C while Fleet doctor waits does
+  window closed before it finished". The window runs the command only while
+  Fleet doctor still waits for it: the window claims its start, and Fleet
+  doctor, giving up on a window that has not started, claims it first, so
+  of the two only one succeeds, and a window that starts late runs nothing
+  and says so. Ctrl-C while Fleet doctor waits does
   nothing, as while a command runs in its own terminal: closing the window
   ends the wait. `fleetdoctor` lists a needs-key fix
   of an open or failed finding as "waiting for you".
@@ -1204,7 +1208,10 @@ fetching a diff or running its fixes, `uninstall` removing), stops it with
 one line saying it was stopped and what it had done by then, exit 2, with
 no traceback: it is not a result. A fix that was running is logged as it
 ended, and `uninstall` stopped part way says so and carries on when run
-again.
+again. The one exception is a needs-key fix while its command runs, in
+this terminal or a window (see Classes): Ctrl-C there goes to the command,
+or does nothing while Fleet doctor waits for a window, so the machine's
+lock is never let go while the command may still change it.
 
 ### Removing it
 

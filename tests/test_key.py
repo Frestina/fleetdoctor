@@ -404,6 +404,62 @@ class WindowTest(KeyTest):
         self.assertEqual(code, 1, out + err)
         self.assertIn(f"failed {PULL}: no exit code from the window", out)
 
+    def ran_marker(self):
+        """An ssh in front of the fake one whose command in the window (ssh
+        -t) only leaves a marker, a second on. Returns the marker's path."""
+        ran = self.fleet.root / "ran"
+        (self.bin / "ssh").write_text(
+            '#!/usr/bin/env bash\n[[ $1 == -t ]] || exec '
+            f'{shlex.quote(str(BIN / "ssh"))} "$@"\nsleep 1\n: >{shlex.quote(str(ran))}\n')
+        (self.bin / "ssh").chmod(0o755)
+        return ran
+
+    def test_a_window_that_starts_after_the_grace_runs_nothing(self):
+        said = self.fleet.root / "window-said"
+        self.terminal("xdg-terminal-exec",
+                      body=f'(sleep 1; "$@") >{shlex.quote(str(said))} 2>&1 &\nexit 0')
+        ran = self.ran_marker()
+        lock = self.state / "locks" / "crate.lock"
+        with mock.patch.object(key, "_WINDOW_START", 0.2), mock.patch.object(key, "_POLL", 0.05):
+            code, out, err, _ = self.fix(PULL, stdin=io.StringIO("y\n"))
+        self.assertEqual(code, 1, out + err)
+        self.assertIn(f"failed {PULL}: the terminal window closed before it finished "
+                      "(xdg-terminal-exec exited 0)", out)
+        self.assertEqual(self.states(), {PULL: "failed"})
+        with locks.held(lock, wait=0) as got:
+            self.assertTrue(got)
+        # The window starts now, with Fleet doctor gone.
+        deadline = time.monotonic() + 10
+        while "nothing was run" not in (said.read_text() if said.exists() else ""):
+            self.assertLess(time.monotonic(), deadline, "the window said nothing")
+            time.sleep(0.05)
+        self.assertIn("Fleet doctor stopped waiting for this window; nothing was run.",
+                      said.read_text())
+        self.assertFalse(ran.exists())
+
+    def test_a_window_that_starts_as_the_grace_ends_is_waited_for(self):
+        # The window claims its start just before Fleet doctor would: the
+        # grace ends with the window started, though not seen to.
+        self.terminal("xdg-terminal-exec", body=self.EARLY)
+        ran = self.ran_marker()
+        until = key._until
+        calls = []
+
+        def grace_lost(done, deadline):
+            calls.append(deadline)
+            if len(calls) == 1:
+                self.assertTrue(until(done, time.monotonic() + 10))
+                return False
+            return until(done, deadline)
+        with mock.patch.object(key, "_until", grace_lost):
+            code, out, err, _ = self.fix(PULL, stdin=io.StringIO("y\n"))
+        self.assertEqual(code, 1, out + err)  # the marker pulls nothing
+        self.assertIn("waiting for the window to finish\n", out)
+        # Its exit code was read: 0, and the re-check decided.
+        self.assertIn(f"failed {PULL}: the re-check still finds it", out)
+        self.assertTrue(ran.exists())
+        self.assertEqual(len(calls), 2)
+
     def test_a_window_closed_while_the_command_runs_is_failed_at_once(self):
         # The command in the window hangs up its window's shell, as closing
         # the window would, and ends as ssh would on the hangup.
@@ -418,6 +474,35 @@ class WindowTest(KeyTest):
         self.assertEqual(code, 1, out + err)
         self.assertIn(f"failed {PULL}: the terminal window closed before it finished "
                       "(xdg-terminal-exec exited 0)", out)
+
+
+class WindowScriptTest(unittest.TestCase):
+    """key._WINDOW, run here as a terminal would run it."""
+
+    def run_window(self, tmp, *argv):
+        status = Path(tmp) / "status"
+        done = subprocess.run(["bash", "-c", key._WINDOW, "fleetdoctor", str(status), "",
+                               *argv], stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=10)
+        return status, done
+
+    def test_its_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            status, done = self.run_window(tmp, "bash", "-c", "exit 3")
+            self.assertEqual(status.read_text().split(), ["3"])
+            self.assertIn("exited 3", done.stdout)
+            self.assertEqual(sorted(os.listdir(tmp)), ["status", "status.started"])
+
+    def test_a_start_claimed_already_runs_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "status.started").touch()
+            ran = Path(tmp) / "ran"
+            status, done = self.run_window(tmp, "touch", str(ran))
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("Fleet doctor stopped waiting for this window; nothing was run.",
+                          done.stdout)
+            self.assertFalse(ran.exists())
+            self.assertFalse(status.exists())
 
 
 class ScratchTest(unittest.TestCase):

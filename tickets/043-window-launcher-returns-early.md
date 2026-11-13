@@ -47,6 +47,18 @@ its re-check is done.
 - A launcher that waits for its window, as now, changes nothing: the codes
   are there when it returns.
 - From a viewer: the same wait on the viewer, before its second call.
+- Review follow-ups: a window that starts after the 5-second grace must
+  run nothing. Today Fleet doctor reads it `failed`, lets go of the lock
+  and removes the scratch directory; the late window's
+  `: >"$status.started"` then fails, and the script runs the command
+  anyway, with no lock. Make the start a claim only one side can win:
+  the window creates `$status.started` exclusively (`set -C`, or
+  `mkdir`) and runs the command only when that worked, else prints
+  "Fleet doctor stopped waiting for this window; nothing was run" and
+  waits for Enter. Fleet doctor, when the grace passes with no start,
+  creates the same marker exclusively (`os.open` with `O_CREAT |
+  O_EXCL`); if that fails, the window has started, so it goes on to the
+  10-minute wait. SPEC Classes, needs key, now says this.
 
 ## Not in this ticket
 
@@ -67,3 +79,10 @@ its re-check is done.
       short), and the lock is released then.
 - [x] A status file written half-way is never read as an exit code.
 - [x] The existing needs-key tests pass unchanged.
+- [x] A test with a fake terminal that exits 0 at once and starts the
+      window's script after the grace (patched short): the command never
+      runs (a marker it would write is absent), the window says why, and
+      the fix reads `failed` with the lock released.
+- [x] A test where the window starts just as the grace ends (the claim
+      made by the window first): Fleet doctor's claim fails, and it waits
+      for the codes as for any started window.

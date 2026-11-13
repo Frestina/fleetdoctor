@@ -50,16 +50,20 @@ from fleetdoctor.fix import Step, Then
 
 # Decodes the script, $0, and runs it. Nothing runs when it does not decode.
 UNPACK = 's=$(printf %s "$0" | base64 -d) && eval "$s"'
-# In a new window: mark $1.started, run the command, and when it exited 0 the
+# In a new window: claim $1.started, made only if it is not there, and run
+# nothing when that fails: Fleet doctor stopped waiting and claimed it first,
+# or removed the directory. Else run the command, and when it exited 0 the
 # command line $2, if any. Then put their exit codes, spaced, at $1, whole:
 # written beside it and renamed in, so a reader never sees half of it. A
 # window closed meanwhile (SIGHUP) puts the codes it has so far, none while
 # the command still ran. Then wait for Enter, so the window stays open until
 # the user has read it.
 _WINDOW = ('status=$1 then=$2; shift 2; codes=; '
+           'set -C; if ! : >"$status.started" 2>/dev/null; then '
+           'printf "Fleet doctor stopped waiting for this window; nothing was run.\\n'
+           'press Enter to close "; read -r _; exit 1; fi; set +C; '
            'put() { printf %s "$codes" >"$status.part" && mv -f -- "$status.part" "$status"; }; '
            "trap 'put; exit 129' HUP; "
-           ': >"$status.started"; '
            '"$@"; rc=$?; codes="$rc "; '
            'if ((rc == 0)) && [[ -n $then ]]; then '
            'bash -c "$then"; rc=$?; codes+="$rc "; fi; '
@@ -245,11 +249,16 @@ def _in_window(argv: list[str], then: list[str] | None, status: Path) -> list[in
     if isinstance(rc, str):
         return rc
     started = status.with_name(status.name + ".started")
+    closed = (f"the terminal window closed before it finished "
+              f"({Path(term[0]).name} exited {rc})")
     if rc == 0:
         # The launcher may have handed the window on before its script started.
-        _until(lambda: started.exists() or status.exists(),
-               time.monotonic() + _WINDOW_START)
-    if started.exists() and not status.exists():
+        _until(started.exists, time.monotonic() + _WINDOW_START)
+    if _claim(started):
+        # Not started, and now it never will: a window that starts later
+        # finds the start claimed and runs nothing.
+        return closed
+    if not status.exists():
         print("waiting for the window to finish", flush=True)
         if not _until(status.exists, opened + _WINDOW_LIMIT):
             (status.parent / _OPEN).touch()
@@ -258,10 +267,17 @@ def _in_window(argv: list[str], then: list[str] | None, status: Path) -> list[in
         rcs = [int(x) for x in status.read_text().split()]
     except (OSError, ValueError):
         rcs = []
-    if not rcs:
-        return (f"the terminal window closed before it finished "
-                f"({Path(term[0]).name} exited {rc})")
-    return rcs
+    return rcs or closed
+
+
+def _claim(started: Path) -> bool:
+    """Claim a window's start before it does: whether that worked. When it
+    did not, the window claimed it first, and runs."""
+    try:
+        os.close(os.open(started, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        return False
+    return True
 
 
 def _until(done, deadline: float) -> bool:
