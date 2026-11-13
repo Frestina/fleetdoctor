@@ -12,6 +12,9 @@ machine, otherwise those of the last call that did. Only the machines this
 run reached get new findings; the others keep theirs. Every finding is then
 open or left as the config's "leave it" rules say.
 
+Each judge runs in a child process with a time limit (judging.py), so the
+results lock is held for no longer than the judges' limits allow.
+
 Ctrl-C while the calls are out stops them all (stop.calls), and the run
 then raises KeyboardInterrupt, writing nothing, as a run stopped by its
 time limit does.
@@ -23,7 +26,7 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from fleetdoctor import collect, locks, results, stop
+from fleetdoctor import collect, judging, locks, results, stop
 from fleetdoctor.checks import Check
 from fleetdoctor.config import Leave, Machine
 from fleetdoctor.findings import Finding, Judgement, leave
@@ -166,32 +169,31 @@ def judge(
     checks: Sequence[Check],
     facts: dict[str, dict[str, tuple[str, ...]]],
 ) -> tuple[list[Finding], dict[str, dict[str, str]]]:
-    """Run every check's judge on the facts it has.
+    """Run every check's judge on the facts it has, each in a child process
+    with a time limit (judging.py).
 
     Returns the findings, and machine name to check id to why that check is
-    unknown there. A judge that fails, or a check without one, makes each
-    machine it would have judged unknown (rule 1).
+    unknown there. A judge that fails or passes its limit, or a check
+    without one, makes each machine it would have judged unknown (rule 1).
     """
-    findings: list[Finding] = []
-    unknown: dict[str, dict[str, str]] = {}
+    asked: list[tuple[Check, dict[str, tuple[str, ...]]]] = []
+    verdicts: list[Judgement] = []
     for check in checks:
         given = {
             m.name: facts[m.name][check.id]
             for m in machines
             if check.applies_to(m) and check.id in facts.get(m.name, {})
         }
-        if not given:
-            continue
+        if given:
+            asked.append((check, given))
+    judged = iter(judging.judge_all([(c.judge, g) for c, g in asked if c.judge is not None]))
+    findings: list[Finding] = []
+    unknown: dict[str, dict[str, str]] = {}
+    for check, given in asked:
         if check.judge is None:
             verdict = Judgement(unknown={m: "has no judge" for m in given})
         else:
-            try:
-                verdict = check.judge(given)
-                if not isinstance(verdict, Judgement):
-                    raise TypeError(f"returned {type(verdict).__name__}, not a Judgement")
-            except Exception as e:  # noqa: BLE001: any failure is "unknown"
-                why = f"judge failed: {type(e).__name__}: {e}"
-                verdict = Judgement(unknown={m: why for m in given})
+            verdict = next(judged)
         for machine, reason in verdict.unknown.items():
             if machine in given:
                 unknown.setdefault(machine, {})[check.id] = reason

@@ -243,3 +243,20 @@ Paths already ruled out are not here; they are under
   2.3 KB; the next helpers of any size use it up, and the file-copy tests
   are then the first to say so. Then: send each script only the helpers it
   calls, or raise the cap toward Linux's 128 KiB per argument. Found in 046.
+- **One machine's slow ignore list costs the stow check everywhere.** The
+  stow judge judges every machine in one call, so when one machine's
+  ignore list passes the 30s limit, stow is unknown on every machine, not
+  that one only. Safe under rule 1, and the other checks still report.
+  Stow judges each machine on its own stow dir, so judging it per machine
+  would keep the cost to that machine; so would the file check, which
+  reads the same ignore lists. Found in 048.
+- **A long judging holds the results lock past another run's wait.** A run
+  judges with the results lock held, and since 048 that is at most 30s for
+  each batch of as many checks as there are CPUs: a minute or more where
+  ignore lists make the stow and many file checks slow. A run waiting for
+  the lock waits only the 60s call deadline, then stops with nothing
+  written ("another run is still writing the results"). Safe; worth
+  judging outside the lock if it is ever seen. Found in 048.
+- **init says nothing about a judge that could not tell.** Where the stow
+  judge in `init` is unknown (since 048, also past its time limit), the
+  stow packages are not asked about and no note says why. Found in 048.

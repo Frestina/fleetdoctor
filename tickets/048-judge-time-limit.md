@@ -51,12 +51,12 @@ the judging done where it can be stopped.
 
 ## Done when
 
-- [ ] A test: one machine's `.stow-local-ignore` holds `(a+)+b` and the
+- [x] A test: one machine's `.stow-local-ignore` holds `(a+)+b` and the
       package a file of 40 `a`s; with the limit patched to 1 second, the
       run ends within a few seconds, the stow check is unknown on that
       machine with the reason, and the file, repo and other checks report
       as usual on every machine.
-- [ ] A judge that raises is unknown as before.
-- [ ] The before and after timings are in the handover.
-- [ ] The whole suite passes, with no test slower by more than a second
+- [x] A judge that raises is unknown as before.
+- [x] The before and after timings are in the handover.
+- [x] The whole suite passes, with no test slower by more than a second
       or so (say any that is).

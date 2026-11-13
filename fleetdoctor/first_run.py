@@ -34,6 +34,7 @@ is.
 """
 
 import contextlib
+import functools
 import os
 import re
 import subprocess
@@ -42,7 +43,8 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fleetdoctor import ask, checks, collect, config, run, show, stop, timers, viewer
+from fleetdoctor import (ask, checks, collect, config, judging, run, show, stop,
+                         timers, viewer)
 from fleetdoctor.checks import fields, shown
 from fleetdoctor.checks.stow import judge as stow_judge
 from fleetdoctor.config import Config, Machine, Stow
@@ -345,7 +347,9 @@ def _stow_questions(p: Proposal, stow: Stow, seen: Seen, names: Sequence[str],
     union = {name for name in union if config.is_package(name)}
     # Every package any machine has, expected everywhere, so a machine
     # without it in its stow dir says so.
-    verdict = stow_judge.judge(Stow(stow.dir, tuple(sorted(union))), lines)
+    verdict = judging.judge_one(
+        functools.partial(stow_judge.judge, Stow(stow.dir, tuple(sorted(union)))),
+        lines)
     no_dir = [m for m in lines if any(f.machine == m and f.subject == stow.dir
                                       for f in verdict.findings)]
     notes += [f"{m}: no {stow.dir} there, so it is not asked about" for m in no_dir]

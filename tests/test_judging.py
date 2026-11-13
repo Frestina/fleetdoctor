@@ -1,0 +1,199 @@
+"""Each judge in a child process with a time limit (ticket 048)."""
+
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fleetdoctor import first_run, judging, run
+from fleetdoctor.checks import Check, file, repo, stow, tool
+from fleetdoctor.config import Config, File, Repo, Stow, Tool
+from fleetdoctor.findings import Finding, Fix, Judgement
+from tests.fleet import FleetTest
+
+# Built to backtrack: against 40 "a"s, Python's re takes hours.
+SLOW_IGNORE = "(a+)+b\n"
+SLOW_NAME = "a" * 40
+
+
+class SlowIgnoreTest(FleetTest):
+    """One machine's .stow-local-ignore holds a pattern that never ends."""
+
+    def setUp(self):
+        super().setUp()
+        self.state = self.fleet.root / "state"
+        for n in self.names:
+            self.fleet.write(n, "dotfiles/bash/.bashrc", "alias ll='ls -l'\n")
+            self.fleet.write(n, "dotfiles/starship/.config/starship.toml", "x = 1\n")
+            subprocess.run(["git", "init", "-q", str(self.fleet.path(n, "dotfiles"))],
+                           check=True)
+        self.stow = Stow("~/dotfiles")
+        self.checks = [
+            stow.check(self.stow),
+            repo.check(Repo("~/dotfiles"), "anvil"),
+            file.check(File("~/dotfiles/starship/.config/starship.toml", self.names),
+                       self.stow, "anvil"),
+            tool.check(Tool("git")),
+        ]
+
+    def run_(self):
+        return run.run(self.fleet.machines, self.checks, state_dir=self.state)
+
+    def others(self, r):
+        """What the checks but stow said: unknowns and findings."""
+        return (
+            {n: {c: why for c, why in m.unknown.items() if c != "stow"}
+             for n, m in r.machines.items()},
+            sorted(f.id for f in r.findings if f.check != "stow"),
+        )
+
+    def test_the_slow_judge_is_unknown_and_the_others_report(self):
+        with mock.patch.object(judging, "LIMIT", 1):
+            before = self.others(self.run_())
+            self.fleet.write("bench", "dotfiles/bash/.stow-local-ignore", SLOW_IGNORE)
+            self.fleet.write("bench", f"dotfiles/bash/{SLOW_NAME}", "\n")
+            started = time.monotonic()
+            r = self.run_()
+            took = time.monotonic() - started
+        self.assertLess(took, 10)
+        # The stow judge judges every machine at once, so it says nothing
+        # about any of them.
+        for m in r.machines.values():
+            self.assertEqual(m.unknown["stow"], "judging took over 1s")
+            self.assertNotEqual(m.state, "clean")
+        self.assertEqual([f for f in r.findings if f.check == "stow"], [])
+        self.assertEqual(self.others(r), before)
+        self.assertTrue(r.machines["anvil"].facts["file:~/dotfiles/starship/.config/"
+                                                  "starship.toml"])
+
+    def test_init_asks_nothing_it_could_not_judge(self):
+        # Starship is stowed on two machines and not in crate's stow dir, so
+        # init asks about it.
+        for n in ("anvil", "bench"):
+            self.fleet.link(n, ".config/starship.toml",
+                            "../dotfiles/starship/.config/starship.toml")
+        shutil.rmtree(self.fleet.path("crate", "dotfiles/starship"))
+        cfg = Config(self.fleet.root / "config.toml", machines=self.fleet.machines,
+                     stow=self.stow)
+
+        def asked():
+            p = first_run.Proposal(self.fleet.machines)
+            return [q.what for q in first_run.questions(p, cfg, first_run.look(cfg))[0]]
+
+        with mock.patch.object(judging, "LIMIT", 1):
+            self.assertEqual(asked(), ["starship is stowed"])
+            self.fleet.write("bench", "dotfiles/bash/.stow-local-ignore", SLOW_IGNORE)
+            self.fleet.write("bench", f"dotfiles/bash/{SLOW_NAME}", "\n")
+            started = time.monotonic()
+            self.assertEqual(asked(), [])
+        self.assertLess(time.monotonic() - started, 10)
+
+
+def finding(machine, n=1):
+    return Finding("value", machine, f"~/v{n}", "differs", {"n": [n, "x"]},
+                   fix=Fix("file.copy", "normal", "copy it"))
+
+
+class JudgeAllTest(unittest.TestCase):
+    given = {"anvil": ("a",), "bench": ("b",)}
+
+    def test_findings_and_unknowns_come_back(self):
+        def judge(facts):
+            return Judgement(findings=[finding(m) for m in sorted(facts)],
+                             unknown={"bench": "could not say"})
+        [v] = judging.judge_all([(judge, self.given)])
+        self.assertEqual(v.findings, [finding("anvil"), finding("bench")])
+        self.assertEqual(v.unknown, {"bench": "could not say"})
+
+    def test_in_a_child_with_the_same_nice(self):
+        def judge(facts):
+            return Judgement(unknown={"anvil": f"{os.getpid()} {os.nice(0)}"})
+        [v] = judging.judge_all([(judge, self.given)])
+        pid, nice = v.unknown["anvil"].split()
+        self.assertNotEqual(int(pid), os.getpid())
+        self.assertEqual(int(nice), os.nice(0))
+
+    def test_a_judge_that_raises(self):
+        def judge(facts):
+            raise KeyError("x")
+        self.assertEqual(judging.judge_one(judge, self.given).unknown,
+                         dict.fromkeys(self.given, "judge failed: KeyError: 'x'"))
+
+    def test_a_judge_that_returns_something_else(self):
+        self.assertEqual(
+            judging.judge_one(lambda facts: [], self.given).unknown,
+            dict.fromkeys(self.given, "judge failed: TypeError: returned list, "
+                                      "not a Judgement"))
+
+    def test_a_judge_that_dies(self):
+        def killed(facts):
+            os.kill(os.getpid(), signal.SIGKILL)
+        def exits(facts):
+            os._exit(0)
+        killed_v, exits_v = judging.judge_all([(killed, self.given), (exits, self.given)])
+        self.assertEqual(killed_v.unknown,
+                         dict.fromkeys(self.given, "judge failed: killed by signal 9"))
+        self.assertTrue(all(why.startswith("judge failed: its answer did not read")
+                            for why in exits_v.unknown.values()), exits_v.unknown)
+
+    def test_a_slow_judge_is_stopped_and_the_others_answer(self):
+        def slow(facts):
+            time.sleep(60)
+        def quick(facts):
+            return Judgement(findings=[finding("anvil")])
+        started = time.monotonic()
+        slow_v, quick_v = judging.judge_all([(slow, self.given), (quick, self.given)],
+                                            limit=0.5)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(slow_v, Judgement(
+            unknown=dict.fromkeys(self.given, "judging took over 0.5s")))
+        self.assertEqual(quick_v.findings, [finding("anvil")])
+
+    def test_no_more_at_once_than_cpus(self):
+        times = Path(self.enterContext(_tempdir()))
+        def judge(n):
+            def one(facts):
+                start = time.monotonic()
+                time.sleep(0.3)
+                (times / str(n)).write_text(f"{start} {time.monotonic()}")
+                return Judgement()
+            return one
+        with mock.patch.object(judging, "at_once", return_value=2):
+            judging.judge_all([(judge(n), self.given) for n in range(5)])
+        spans = [tuple(map(float, p.read_text().split())) for p in times.iterdir()]
+        self.assertEqual(len(spans), 5)
+        most = max(sum(1 for s, e in spans if s <= t < e) for t, _ in spans)
+        self.assertEqual(most, 2)
+
+    def test_ctrl_c_kills_the_children(self):
+        pids = Path(self.enterContext(_tempdir()))
+        def slow(facts):
+            (pids / str(os.getpid())).touch()
+            time.sleep(60)
+        def ctrl_c(signum, frame):
+            raise KeyboardInterrupt
+        # An alarm, not a thread: forking with threads running is what the
+        # judges never do. Children do not inherit it.
+        before = signal.signal(signal.SIGALRM, ctrl_c)
+        self.addCleanup(signal.signal, signal.SIGALRM, before)
+        signal.setitimer(signal.ITIMER_REAL, 0.5)
+        with self.assertRaises(KeyboardInterrupt):
+            judging.judge_all([(slow, self.given)] * 2)
+        children = [int(p.name) for p in pids.iterdir()]
+        self.assertEqual(len(children), 2)
+        for pid in children:
+            with self.assertRaises(ChildProcessError):
+                os.waitpid(pid, os.WNOHANG)  # reaped already
+
+
+def _tempdir():
+    return tempfile.TemporaryDirectory(prefix="fleetdoctor-test-")
+
+
+if __name__ == "__main__":
+    unittest.main()

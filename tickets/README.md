@@ -135,7 +135,7 @@ the tests and the code.
 | 045 | [--json where it does nothing, and an approval that will not cover the copy](045-say-what-was-not-done.md) | 040 | done |
 | 046 | [Two more shared far-side helpers](046-two-more-shared-helpers.md) | 041 | done |
 | 047 | [CI on Python 3.11, and the hosts format in the README](047-ci-and-hosts-format.md) | 039 | done |
-| 048 | [A time limit on each judge](048-judge-time-limit.md) | 040 | todo |
+| 048 | [A time limit on each judge](048-judge-time-limit.md) | 040 | done |
 | 049 | [Tests that measure loosely](049-tests-that-measure-loosely.md) | 039 | todo |
 | 050 | [Small Python cleanups](050-small-python-cleanups.md) | 041, 048 | todo |
 
