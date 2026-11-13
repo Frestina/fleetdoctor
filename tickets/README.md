@@ -15,6 +15,10 @@ later are in [BACKLOG.md](BACKLOG.md).
 - **Statuses:** `todo`, `in progress`, `done`, `blocked`.
 - New work found along the way goes to the backlog or a new ticket, never into
   the current one.
+- **Numbers are never reused.** 022, a Fleet doctor section in Fleetwatch
+  and later findings in fleetlog's panel, was removed when merging into
+  fleetlog was turned down (see [Rejected](../SPEC.md#rejected)), so it has
+  no file or row.
 
 Every ticket has the same parts: front matter (`id`, `title`, `milestone`,
 `depends_on`), then Goal, Spec, Scope, sometimes Not in this ticket, and Done
@@ -103,6 +107,20 @@ removes itself when asked.
 | 033 | [Where work was left is a setting](033-local-work-setting.md) | 007, 020 | done |
 | 034 | [fleetdoctor uninstall](034-uninstall.md) | 017, 019, 023 | done |
 
+### M7 After the audit
+
+At the end, what the audit of 2026-11-13 found is fixed: no way left to
+read clean without knowing, a README a viewer can follow, the fixes' last
+checks tested, and a hostile checked machine held to what it can do now.
+
+| # | Ticket | Depends on | Status |
+| --- | --- | --- | --- |
+| 037 | [Two ways a machine reads clean without knowing](037-audit-rule-one-holes.md) | 003, 008 | todo |
+| 038 | [The README for a viewer, and a too-old Python](038-audit-readme.md) | 023 | todo |
+| 039 | [Tests for the checks a fix makes before it changes anything](039-audit-tests.md) | 014, 016, 032 | todo |
+| 040 | [What a hostile checked machine can still do](040-audit-far-side.md) | 014, 016, 017 | todo |
+| 041 | [One copy of the shell preamble and the stow dir logic, one prompt](041-audit-shared-helpers.md) | 034, 039 | todo |
+
 ## Dependency graph
 
 ```mermaid
@@ -130,6 +148,11 @@ graph LR
   021 --> 035
   006 --> 036
   017 & 019 & 023 --> 034
+  003 & 008 --> 037
+  023 --> 038
+  014 & 016 & 032 --> 039
+  014 & 016 & 017 --> 040
+  034 & 039 --> 041
 ```
 
 006 to 011 are independent of each other and can be done in any order or in

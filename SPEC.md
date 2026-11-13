@@ -181,9 +181,17 @@ it closely.
 - Each unit starts with a line saying `timers install` wrote it. `install`
   will not overwrite a unit without it, and `remove` takes away only units
   with it. `remove` leaves lingering as it is.
+- Each service has a time limit (`TimeoutStartSec`): 30 minutes for the
+  hourly run, 4 minutes for the retry, so the retry ends before the next one
+  is due. systemd stops a run that passes it, with whatever it started. A
+  run stopped there writes no results, so its machines keep their last
+  results and, if no later run finishes, the results go stale: never clean.
 - A lock (`flock`) keeps runs, retries and fixes from overlapping on the same
   machine. A run that finds the lock held waits up to the call deadline and
-  then reports that machine as unknown for this run, never as clean.
+  then reports that machine as unknown for this run, never as clean. Writing
+  the results takes a lock of its own, which a run or fix waits for up to
+  the call deadline too; one that does not get it stops with an error, exit
+  2, writing nothing, rather than waiting on a run that hangs.
 
 ### Where things live
 
@@ -246,6 +254,12 @@ The nonce is random and new for every call, and collectors cannot see it. A
 fact that happens to look like a frame line (a file name, a line of a file)
 therefore cannot end a frame early or fake another check's. Each collector
 reads stdin from `/dev/null`, so it cannot swallow the rest of the script.
+A collector's output ends with it: when it exits, the processes it started
+and left running (a background job in a user check) are stopped, and its
+frame closes only once nothing it started can still print into it. One
+that cannot close before the call's deadline is cut off, unknown, so
+nothing a check left behind can print into the next check's frame and make
+it read complete. The same holds for each fix, framed like a collector.
 
 Every collector prints at least one line, even when it has nothing to report
 (a built-in collector starts with a line saying what it looked at), so an
@@ -529,7 +543,10 @@ Notes on the table:
   there, or nothing, to the source's; for `git.push` and `git.pull-ff`, the
   commits they would move as the machine last fetched its upstream; for a
   user fix, its snippet and subject, since what a snippet changes cannot be
-  known. A file over 1 MiB or not UTF-8 text is described by its size and
+  known. `fleetdoctor fix` also shows it before asking about a `file.copy`
+  to a machine without the file, which destroys nothing but puts another
+  machine's file there, so what is copied is seen first (see Permission
+  modes). A file over 1 MiB or not UTF-8 text is described by its size and
   hash. What was read must still be what the check found (the same hash, the
   same HEAD), or the diff is refused with "check again first". Contents are
   shown with control characters other than tab written `\xNN`.
@@ -722,6 +739,14 @@ In detail:
   were not there, with a warning on stderr naming the finding, each time
   approved fixes are applied. When the finding offers a normal fix that an
   approval covers after it, that one runs.
+- A `file.copy` runs without asking only when its source is the main
+  machine. The main machine holds the config, whose code already runs on
+  every machine, so its files are trusted as the config is. A copy from any
+  other machine would let that machine write onto the others, a shell rc
+  file or a line that starts a program included, with nobody looking, so an
+  approval of `file.copy` is ignored for it, with a warning, as for a
+  destructive fix; `fleetdoctor fix` naming it still asks, showing the
+  content first (see Diffs at fix time).
 - `fix --approve` writes an `[[approve]]` table (the same append rules as
   "leave it") for each kind said yes to, on its finding's machine, once the
   answers are in and before any fix runs, so a config that cannot take it
@@ -909,7 +934,7 @@ same = false               # not compared
 
 [[tool]]
 name = "fleetwatch"
-command = "fleetwatch"     # resolved on the PATH, links followed
+command = "fleetwatch"     # in ~/.local/bin, else the PATH; links followed
 path = "~/.config/omarchy/plugins/io.github.frestina.fleetwatch"   # where it should resolve to
 version_file = "VERSION"
 process = "fleetwatch"     # match running processes
@@ -1112,10 +1137,12 @@ Omarchy or `gum`.
 | `fleetdoctor check --scheduled` / `--unreachable` | What the timers run: the hourly run (applies approved fixes only when `unattended` is on), and the retry of unreachable machines only, which never applies a fix. |
 | `--json` | Machine-readable output for any of the above that prints results. |
 
-On a viewer every command but `uninstall` and `timers --notify` is passed to
-the main machine over ssh with the same fixed options as checks, plus the viewer's own `ssh_options`. Commands
-that ask (`fix` naming findings, which asks about each, `edit`, `init` on
-the main machine) use `ssh -t` when the viewer has a terminal, so the
+On a viewer every command but `init`, `uninstall`, `news --notify` and
+`timers --notify` is passed to the main machine over ssh with the same fixed
+options as checks, plus the viewer's own `ssh_options`. So `timers` without
+`--notify` on a viewer manages the main machine's timers. Commands that ask
+(`fix` naming findings, which asks about each, and `edit`) use `ssh -t`
+when the viewer has a terminal, so the
 question appears in the user's terminal; without one they use `-T`, and a
 destructive fix refuses there as it would on the main machine. The path to
 `fleetdoctor` on the main machine is a config setting, `main_command`
@@ -1221,7 +1248,8 @@ only grows in backwards-compatible ways within one version:
 - `approved` is true when an approval covers the fix's kind on the finding's
   machine and the fix is normal, for the first such fix only: the one a fix
   applied without asking would run (see Carrying out a fix). Destructive and
-  needs-key fixes are never approved (see Classes).
+  needs-key fixes are never approved (see Classes), nor is a `file.copy`
+  from a machine other than the main one (see Permission modes).
 - `alternatives` lists other fixes for the same finding, shaped like `fix`,
   such as `stow.adopt` beside `stow.replace`. `fix` is the one proposed
   first. It is empty when there is no other fix.
@@ -1335,7 +1363,9 @@ that wants one reads `fleetdoctor news --json`.
 - **Tests:** judges are tested with recorded collector output. Collectors are
   tested by running them locally (`bash -s`) against throwaway `$HOME`
   fixtures built in a temp directory: stow trees, git repos with remotes,
-  dangling links. No test needs ssh or a second machine.
+  dangling links. No test needs ssh or a second machine. `./tests/run`
+  fails when a test is skipped or shellcheck is missing, unless it is run
+  with `--allow-skips`, so "all passed" means every test ran.
 - **Fixtures and examples** use fictional machine names, users and
   documentation addresses (192.0.2.0/24), never real ones.
 
@@ -1349,7 +1379,16 @@ that wants one reads `fleetdoctor news --json`.
   the user and not writable by group or others.
 - Nothing runs as root, and no fix uses sudo.
 - Text from checked machines is shown as plain text: notifications escape
-  markup, and anything that displays the JSON must render it as text.
+  markup, and anything that displays the JSON must render it as text. In
+  the terminal, control characters are escaped wherever such text is
+  printed, error messages included, and so are Unicode's bidi and other
+  format characters, which can reorder or hide what is shown.
+- A checked machine's file reaches another machine only when the user saw
+  it, or when it comes from the main machine (see Permission modes).
+- A checked machine's stow ignore lists are regular expressions Fleet
+  doctor runs. One built to take hours to match ends with the run's time
+  limit (see When it runs): checking stops and the results go stale, never
+  clean.
 
 ## Acceptance scenarios
 

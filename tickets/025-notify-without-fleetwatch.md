@@ -13,8 +13,8 @@ News reaches every viewer whose timer is installed, Fleetwatch or not.
 
 019 made `notify = "auto"` a badge wherever Fleetwatch's plugin directory
 is, for the section 022 was to add to Fleetwatch. That section will not be
-built: Fleetwatch shows machine health only, and findings go to fleetlog's
-panel after the merge. On a viewer with Fleetwatch, such as the author's
+built: Fleetwatch shows machine health only, and nothing else displays
+Fleet doctor's findings. On a viewer with Fleetwatch, such as the author's
 laptop, `auto` now raises nothing and marks nothing, so the live run (023)
 would hear no news there.
 

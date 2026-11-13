@@ -147,9 +147,6 @@ Paths already ruled out are not here; they are under
 - **A web UI.** Out of scope for the first version.
 - **Fixes for tool versions.** Out of the spec's line: updating is
   installing.
-- **Two Fleetwatch hosts lines for one machine.** 010 reports a machine
-  missing or a line extra, not one watched twice. Harmless beyond a doubled
-  row in Fleetwatch, so it waits for someone to hit it.
 - **"Leave it" rules whose finding is gone.** A rule stays in the config
   after its finding is fixed or its machine removed, and nothing says so.
   Harmless (a finding that comes back is left again, which an `as-is` rule
@@ -213,3 +210,40 @@ Paths already ruled out are not here; they are under
   is safe under rule 1, but the reason is only "exit 1", so neither the user
   nor a test can tell which path failed. A line on stderr at each `|| exit
   1` would say. Found in 036, where it hid the cause.
+- **A time limit on each judge.** A checked machine's stow ignore lines are
+  regular expressions, and one built to backtrack takes hours to match.
+  040 bounds the damage with the units' time limits and a wait limit on
+  the results lock: checking stops and goes stale, never clean. Turning one
+  slow judge into unknown on its machine alone would need each judge run in
+  a child process with a deadline. Found in the audit of 2026-11-13.
+- **Before publishing.** Both repos are private, so the README's clone URL,
+  its Fleet link and the HOSTS.md link (also in every hosts file `init`
+  writes, `config.HOSTS_TEMPLATE`) are 404 for anyone else: publish Fleet
+  too, or describe the hosts format in the README. Nothing runs
+  `./tests/run` on Python 3.11, the minimum, or with shellcheck: a small CI
+  workflow on 3.11 and the latest Python, with skips failing (039), would.
+  Found in the audit of 2026-11-13.
+- **A needs-key fix in a terminal whose launcher returns at once.**
+  gnome-terminal and `kitty --single-instance` return before the command
+  ends, so the fix reads failed, which is safe, but `key.py` then releases
+  the machine's lock and removes the status directory while the push is
+  still running in the window. Polling the status file for the rc line
+  before returning would do. Found in the audit of 2026-11-13.
+- **Tests that measure loosely.** `test_memory_stays_bounded` reads the
+  process high-water mark, which an earlier test may already have raised;
+  a child process would measure it alone. The bash inside Python strings
+  (`key.py`'s window and unpack scripts, the fake systemd scripts) is never
+  shellchecked. Found in the audit of 2026-11-13.
+- **Small Python cleanups.** Judge helpers (`_finding`, `_known`, `_line`,
+  `_path`/`_rel`, the sha regexes) copied across the check modules; the
+  main machine's name computed inline 5 times (a `Config.local_machine`);
+  lock plus collect repeated in `run.py` and `fix.py`, and the lock path
+  spelled again in `uninstall.py`; `cli.py` building the current report six
+  times; needs-key script building in both `cli._to_hand_back` and
+  `key.py`; unreachable "not supported yet" branches, and
+  `("git.push", "git.pull-ff")` spelled out 3 times beside `_ACTIONS`;
+  stale comments at `findings.py` ("Carried out in 013") and `show.py`;
+  unused imports in `tests/test_leave.py`, f-strings without placeholders
+  in `tests/test_bin.py` and `tests/test_show.py`, `states()` and `log()`
+  copied across test files, and `# noqa: BLE001:` comments ruff does not
+  read. None changes behaviour. Found in the audit of 2026-11-13.
