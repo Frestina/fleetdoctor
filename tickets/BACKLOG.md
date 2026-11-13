@@ -124,7 +124,10 @@ Paths already ruled out are not here; they are under
   author's machines are single-user. Found in 013.
 - **`--json` for `fleetdoctor fix`.** It prints one line per outcome; the
   results, `--json` included, show `fixed` and `failed` afterwards. Worth it
-  if a script wants the outcomes themselves. Found in 013.
+  if a script wants the outcomes themselves. Until then, the global `--json`
+  before a command without one (`fleetdoctor --json fix <id>`) is ignored
+  rather than refused, so such a script gets text; refusing it, exit 2,
+  would say so. Found in 013, the ignoring in 038.
 - **Notifications on the main machine itself.** The notification timer and
   `news --notify` run only on a viewer, as 019's scope says. A user who sits
   at the main machine, too, gets no notifications there. Running the news
