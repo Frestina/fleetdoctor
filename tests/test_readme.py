@@ -39,7 +39,8 @@ def blocks(text: str, lang: str = "") -> list[str]:
 
 
 def hosts_example() -> str:
-    return blocks(section("First run on the main machine"))[0]
+    [text] = blocks(section("The hosts file"))
+    return text
 
 
 def config_example() -> str:
@@ -64,11 +65,24 @@ class ExamplesTest(unittest.TestCase):
         return mock.patch("socket.gethostname", return_value=hostname)
 
     def test_the_hosts_example_is_the_three_machines(self):
-        self.assertIn("anvil  anvil", hosts_example())
         self.assertNotIn("local", hosts_example())
         with self.on("anvil"):
             machines = config.hosts()
-        self.assertEqual([m.name for m in machines], ["anvil", "bench", "crate"])
+        self.assertEqual([(m.name, m.ssh_target) for m in machines],
+                         [("anvil", "anvil"), ("bench", "bench.lan"),
+                          ("crate", "me@192.0.2.30")])
+
+    def test_the_hosts_example_has_what_the_format_says_is_skipped(self):
+        lines = hosts_example().splitlines()
+        self.assertTrue(lines[0].startswith("#"), "a comment line")
+        self.assertIn("", lines, "a blank line")
+        self.assertTrue(any("#" in line and not line.startswith("#") for line in lines),
+                        "a comment after a machine")
+
+    def test_the_first_run_points_to_the_format(self):
+        self.assertIn("[The hosts file](#the-hosts-file)",
+                      section("First run on the main machine"))
+        self.assertIn("HOSTS.md", section("The hosts file"))
 
     def test_on_the_main_machine_anvil_is_this_machine(self):
         for hostname in ("anvil", "anvil.example.org"):

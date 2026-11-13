@@ -47,10 +47,10 @@ private, so for anyone else the link is a 404.
 
 ## Done when
 
-- [ ] The workflow runs on a push and passes on both Pythons, with no
+- [x] The workflow runs on a push and passes on both Pythons, with no
       skips; a link to the passing run is in the commit message or the
       handover.
-- [ ] The run fails when a test is broken on purpose in a throwaway branch
+- [x] The run fails when a test is broken on purpose in a throwaway branch
       (checked once, said in the handover).
-- [ ] The README describes the hosts format well enough to write one
+- [x] The README describes the hosts format well enough to write one
       without the link, and test_readme checks its example loads.

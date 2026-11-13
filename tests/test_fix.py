@@ -602,7 +602,8 @@ class StowFixTest(FixTest):
             if not os.path.isdir(d) or d == str(BIN):
                 continue
             for name in os.listdir(d):
-                if name != "stow" and not (tools / name).exists():
+                # lexists: a dangling link in two PATH dirs is linked once.
+                if name != "stow" and not os.path.lexists(tools / name):
                     (tools / name).symlink_to(os.path.join(d, name))
         with mock.patch.dict(os.environ, {"PATH": f"{BIN}{os.pathsep}{tools}"}):
             code, out, _ = self.fix("stow:bench:bash")

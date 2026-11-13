@@ -279,10 +279,17 @@ class ProcessTest(ToolTest):
                                    "path": PLUGIN})
         self.assertIsNone(proc.poll(), "the process must still be running")
 
-    def test_a_binary_started_from_a_copy(self):
+    def binary(self):
+        """A binary copied to the temp dir as the tool, started. bash, not
+        sleep: where coreutils is one multi-call binary (Ubuntu 26.04) a
+        copy of sleep goes by its new name and exits at once. The `:` keeps
+        bash from replacing itself with sleep."""
         copy = self.tmp / NAME
-        shutil.copy(shutil.which("sleep"), copy)
-        proc = self.start(copy, "60")
+        shutil.copy(shutil.which("bash"), copy)
+        return copy, self.start(copy, "-c", "sleep 60; :")
+
+    def test_a_binary_started_from_a_copy(self):
+        copy, proc = self.binary()
         r = self.run_(process=NAME)
         self.assertIn(f"{copy} (pid {proc.pid}",
                       self.finding(r, f"tool:anvil:process:{NAME}").summary)
@@ -297,9 +304,7 @@ class ProcessTest(ToolTest):
                       r.machines["anvil"].facts[ID])
 
     def test_a_process_whose_file_was_replaced(self):
-        copy = self.tmp / NAME
-        shutil.copy(shutil.which("sleep"), copy)
-        proc = self.start(copy, "60")
+        copy, proc = self.binary()
         copy.unlink()
         r = self.run_(Tool(NAME, process=NAME))
         self.assertEqual(self.found(r), {f"tool:{n}:process:{NAME}": [] for n in self.names})

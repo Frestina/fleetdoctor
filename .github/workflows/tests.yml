@@ -1,0 +1,33 @@
+# ./tests/run on Python 3.11, the oldest the spec supports, and on the
+# newest stable, with every tool the tests use installed, so nothing is
+# skipped. tests/run fails on a skip, so it runs without --allow-skips.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.x"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install stow, shellcheck and the login shells the tests read
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends stow shellcheck dash zsh fish
+      - run: python3 --version
+      - run: ./tests/run

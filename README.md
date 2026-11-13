@@ -82,25 +82,11 @@ absolute path, so after a move both lead to nothing. To move it:
 ## First run on the main machine
 
 1. **List your machines** in `~/.config/fleet/hosts`, one a line, as
-   `<label> <ssh target> [<hostname>]`
-   ([HOSTS.md](https://github.com/Frestina/fleet/blob/main/HOSTS.md)):
-
-   ```
-   anvil  anvil         anvil
-   bench  bench.lan     bench
-   crate  me@192.0.2.30
-   ```
-
-   The label is what Fleet doctor calls the machine everywhere; the target is
-   whatever you would type after `ssh`. The line whose hostname is this
-   machine's `uname -n` (in full, or up to the first dot) is this machine,
-   checked without ssh, so the same file works copied to a viewer: there,
-   the viewer's own line is that machine. Give every machine you sit at its
-   hostname. A target of `local` also means this machine, wherever the file
-   is read, so use it only in a hosts file that is never copied to another
-   machine. If another Fleet tool already wrote the file, use it as it is.
-   If there is none, `init` writes one with this machine in it, by its
-   hostname, and you add the others.
+   `<label> <ssh target> [<hostname>]`, the format
+   [The hosts file](#the-hosts-file) gives in full; its example is the whole
+   file for the three machines in [How it works](#how-it-works). If another
+   Fleet tool already wrote the file, use it as it is. If there is none, `init` writes one with this
+   machine in it, by its hostname, and you add the others.
 
 2. **Run `fleetdoctor init`.** It asks whether this is the main machine (yes),
    names the machines it found, finds your dotfiles directory from where the
@@ -245,6 +231,51 @@ Destructive and needs-key fixes are never applied without you, even when
 approved: the approval is ignored, with a warning. So is an approval of
 `file.copy` when the copy would come from a machine other than the main one.
 `fix` shows the file before it asks about any copy to a machine without it.
+
+## The hosts file
+
+`~/.config/fleet/hosts` lists your machines, and every Fleet tool reads the
+same file. The format's home is the Fleet repo's
+[HOSTS.md](https://github.com/Frestina/fleet/blob/main/HOSTS.md); this is
+all of it that Fleet doctor reads:
+
+```
+# label  ssh target     hostname
+anvil    anvil          anvil
+bench    bench.lan      bench
+
+crate    me@192.0.2.30            # no hostname: never this machine
+```
+
+- **One machine a line**, as `<label> <ssh target> [<hostname>]`, separated
+  by spaces or tabs.
+  - The **label** is what Fleet doctor calls the machine everywhere: in
+    rules, `skip`, finding ids and `fleetdoctor check <machine>`. Letters,
+    digits, `.`, `_` and `-`, starting with a letter or a digit.
+  - The **ssh target** is whatever you would type after `ssh`: a `Host`
+    from `~/.ssh/config`, a hostname, or `user@address`. Your ssh config
+    still decides the user, port and key.
+  - The **hostname**, optional, is the machine's `uname -n`. Give it for
+    every machine you sit at.
+- **This machine** is the line whose hostname is this machine's `uname -n`,
+  in full or up to the first dot, and it is checked without ssh. So the same
+  file works copied to a viewer: there, the viewer's own line is that
+  machine. A target of `local` also means this machine, wherever the file is
+  read, so use it only in a hosts file that is never copied to another
+  machine.
+- **Comments** start at `#` and run to the end of the line. Blank lines and
+  comment lines are skipped.
+- **Refused**, with an error that names the line: a line with a label and no
+  target, a label with any other character, a label listed twice, and a
+  target that starts with `-` or holds a control character. Two lines that
+  are each this machine are refused too, by label. The whole file is refused
+  when it is not yours or anyone else can write it, since it says where every
+  check and fix goes (fix it with `chmod go-w ~/.config/fleet/hosts`), and
+  when it is not UTF-8.
+
+Fleet doctor writes the file only when there is none, at the end of `init`,
+and never changes it. To keep a machine in the list but not check it, name
+its label in `skip` in the config.
 
 ## Config reference
 
