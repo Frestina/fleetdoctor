@@ -121,6 +121,24 @@ checks tested, and a hostile checked machine held to what it can do now.
 | 040 | [What a hostile checked machine can still do](040-audit-far-side.md) | 014, 016, 017 | done |
 | 041 | [One copy of the shell preamble and the stow dir logic, one prompt](041-audit-shared-helpers.md) | 034, 039 | done |
 
+### M8 Loose ends
+
+At the end, what the audit and its tickets left in the backlog is done, in
+order of what it protects: the rules first, then what the user sees, then
+the tests and the code.
+
+| # | Ticket | Depends on | Status |
+| --- | --- | --- | --- |
+| 042 | [A copy that does not go ahead leaves the home as it was](042-copy-leaves-no-directories.md) | 039 | todo |
+| 043 | [A needs-key fix in a terminal whose launcher returns at once](043-window-launcher-returns-early.md) | 015 | todo |
+| 044 | [Ctrl-C while a command works](044-ctrl-c-while-working.md) | 041 | todo |
+| 045 | [--json where it does nothing, and an approval that will not cover the copy](045-say-what-was-not-done.md) | 040 | todo |
+| 046 | [Two more shared far-side helpers](046-two-more-shared-helpers.md) | 041 | todo |
+| 047 | [CI on Python 3.11, and the hosts format in the README](047-ci-and-hosts-format.md) | 039 | todo |
+| 048 | [A time limit on each judge](048-judge-time-limit.md) | 040 | todo |
+| 049 | [Tests that measure loosely](049-tests-that-measure-loosely.md) | 039 | todo |
+| 050 | [Small Python cleanups](050-small-python-cleanups.md) | 041, 048 | todo |
+
 ## Dependency graph
 
 ```mermaid
@@ -153,6 +171,11 @@ graph LR
   014 & 016 & 032 --> 039
   014 & 016 & 017 --> 040
   034 & 039 --> 041
+  039 --> 042 & 047 & 049
+  015 --> 043
+  041 --> 044 & 046
+  040 --> 045 & 048
+  041 & 048 --> 050
 ```
 
 006 to 011 are independent of each other and can be done in any order or in

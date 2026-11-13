@@ -686,7 +686,12 @@ classed by default.
   it is `fixed` only when the command exited 0 and the re-check, in Fleet
   doctor's own call, no longer finds it. The machine's lock is held from
   before the command runs until that re-check is done. A window that closes
-  before the command ends is `failed`. `fleetdoctor` lists a needs-key fix
+  before the command ends is `failed`. Some terminals' launchers return
+  while the window is still open (gnome-terminal, `kitty --single-instance`),
+  so Fleet doctor waits for the exit code the window passes back, not for
+  the launcher: up to 10 minutes, still holding the lock, and then reads
+  `failed`, "no exit code from the window", leaving what the window uses in
+  place until it is closed. `fleetdoctor` lists a needs-key fix
   of an open or failed finding as "waiting for you".
 
   From a viewer, the key is on the viewer, so the main machine hands the
@@ -756,7 +761,9 @@ In detail:
   answers are in and before any fix runs, so a config that cannot take it
   stops the command with nothing run. It writes nothing for a kind already
   approved there, and nothing for a fix that is not normal, saying why: such
-  an approval would be ignored.
+  an approval would be ignored. For a `file.copy` from a machine other than
+  the main one it writes the approval and says that it covers only copies
+  from the main machine, so not the one just said yes to.
 - `check --scheduled` always checks every machine, and takes no machine
   names.
 
@@ -787,7 +794,9 @@ In detail:
   hashes to what the check found. It never overwrites: the bytes go to a temp
   file beside the path and a hard link puts them in place, which fails if
   anything is there by then. Missing parent directories are made, inside
-  `$HOME` only. The copy gets the source's read and write bits, less what
+  `$HOME` only, and only once the bytes are known to hash to what the check
+  found; a copy that does not go ahead after that removes the ones it made,
+  so it leaves the home as it was. The copy gets the source's read and write bits, less what
   a new file there would not have (0666 less the umask), so it is never more
   readable than the source and never executable.
 - **A destructive fix destroys only what was shown.** The read behind its
@@ -1143,7 +1152,7 @@ Omarchy or `gum`.
 | `fleetdoctor timers [install\|remove\|status] [--notify]` | Manage the systemd user timers: the hourly run and the 5-minute retry on the main machine, the notification timer on a viewer (`--notify`, which runs on the viewer itself and needs no lingering; `install --notify` needs a viewer's config). `init` offers this; it can also be run later. `status` is the default, and exits 0 when both timers run and lingering is on, 1 when not, 2 when systemd cannot tell. `install` needs the main machine's config to load; `remove` and `status` need none, so a broken config never keeps the timers in place. |
 | `fleetdoctor uninstall` | Remove Fleet doctor from this machine, after asking (see Removing it). On a viewer it acts on the viewer, never on the main machine. |
 | `fleetdoctor check --scheduled` / `--unreachable` | What the timers run: the hourly run (applies approved fixes only when `unattended` is on), and the retry of unreachable machines only, which never applies a fix. |
-| `--json` | Machine-readable output for any of the above that prints results. |
+| `--json` | Machine-readable output for any of the above that prints results. Given with any other command, before it or after, it is refused, exit 2, so a script never takes text for JSON. |
 
 On a viewer every command but `init`, `uninstall`, `news --notify` and
 `timers --notify` is passed to the main machine over ssh with the same fixed
@@ -1182,6 +1191,13 @@ is No too, and the command asks nothing more: it says what it did not
 change (`nothing fixed`, `Nothing written.`, `Not installed`, `nothing
 removed`, `lingering not changed`) and exits as it does for No, with no
 traceback.
+
+Ctrl-C anywhere else, while a command works (`init`'s check, `fix`
+fetching a diff or running its fixes, `uninstall` removing), stops it with
+one line saying it was stopped and what it had done by then, exit 2, with
+no traceback: it is not a result. A fix that was running is logged as it
+ended, and `uninstall` stopped part way says so and carries on when run
+again.
 
 ### Removing it
 
@@ -1388,7 +1404,9 @@ that wants one reads `fleetdoctor news --json`.
   fixtures built in a temp directory: stow trees, git repos with remotes,
   dangling links. No test needs ssh or a second machine. `./tests/run`
   fails when a test is skipped or shellcheck is missing, unless it is run
-  with `--allow-skips`, so "all passed" means every test ran.
+  with `--allow-skips`, so "all passed" means every test ran. CI runs it
+  on every push, on Python 3.11, the oldest supported, and on the newest,
+  with shellcheck and every login shell the tests read installed.
 - **Fixtures and examples** use fictional machine names, users and
   documentation addresses (192.0.2.0/24), never real ones.
 
@@ -1411,9 +1429,12 @@ that wants one reads `fleetdoctor news --json`.
 - A checked machine's file reaches another machine only when the user saw
   it, or when it comes from the main machine (see Permission modes).
 - A checked machine's stow ignore lists are regular expressions Fleet
-  doctor runs. One built to take hours to match ends with the run's time
-  limit (see When it runs): checking stops and the results go stale, never
-  clean.
+  doctor runs. Each check's judge has a time limit of 30 seconds in a run,
+  a fix's re-check, `diff` and `init`; one that passes it is stopped, and
+  every machine it would have judged is unknown for that check, "judging
+  took over 30s", never clean. So an ignore list built to take hours to
+  match costs that one check, and the others still report. The run's own
+  time limit (see When it runs) stays behind it.
 
 ## Acceptance scenarios
 

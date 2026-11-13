@@ -124,10 +124,8 @@ Paths already ruled out are not here; they are under
   author's machines are single-user. Found in 013.
 - **`--json` for `fleetdoctor fix`.** It prints one line per outcome; the
   results, `--json` included, show `fixed` and `failed` afterwards. Worth it
-  if a script wants the outcomes themselves. Until then, the global `--json`
-  before a command without one (`fleetdoctor --json fix <id>`) is ignored
-  rather than refused, so such a script gets text; refusing it, exit 2,
-  would say so. Found in 013, the ignoring in 038.
+  if a script wants the outcomes themselves; until then 045 refuses
+  `--json` with it. Found in 013.
 - **Notifications on the main machine itself.** The notification timer and
   `news --notify` run only on a viewer, as 019's scope says. A user who sits
   at the main machine, too, gets no notifications there. Running the news
@@ -213,65 +211,8 @@ Paths already ruled out are not here; they are under
   is safe under rule 1, but the reason is only "exit 1", so neither the user
   nor a test can tell which path failed. A line on stderr at each `|| exit
   1` would say. Found in 036, where it hid the cause.
-- **A time limit on each judge.** A checked machine's stow ignore lines are
-  regular expressions, and one built to backtrack takes hours to match.
-  040 bounds the damage with the units' time limits and a wait limit on
-  the results lock: checking stops and goes stale, never clean. Turning one
-  slow judge into unknown on its machine alone would need each judge run in
-  a child process with a deadline. Found in the audit of 2026-11-13.
 - **Before publishing.** Both repos are private, so the README's clone URL,
   its Fleet link and the HOSTS.md link (also in every hosts file `init`
-  writes, `config.HOSTS_TEMPLATE`) are 404 for anyone else: publish Fleet
-  too, or describe the hosts format in the README. Nothing runs
-  `./tests/run` on Python 3.11, the minimum, or with shellcheck: a small CI
-  workflow on 3.11 and the latest Python, with skips failing (039), would.
-  Found in the audit of 2026-11-13.
-- **A needs-key fix in a terminal whose launcher returns at once.**
-  gnome-terminal and `kitty --single-instance` return before the command
-  ends, so the fix reads failed, which is safe, but `key.py` then releases
-  the machine's lock and removes the status directory while the push is
-  still running in the window. Polling the status file for the rc line
-  before returning would do. Found in the audit of 2026-11-13.
-- **Tests that measure loosely.** `test_memory_stays_bounded` reads the
-  process high-water mark, which an earlier test may already have raised;
-  a child process would measure it alone. The bash inside Python strings
-  (`key.py`'s window and unpack scripts, the fake systemd scripts) is never
-  shellchecked. Found in the audit of 2026-11-13.
-- **Small Python cleanups.** Judge helpers (`_finding`, `_known`, `_line`,
-  `_path`/`_rel`, the sha regexes) copied across the check modules; the
-  main machine's name computed inline 5 times (a `Config.local_machine`);
-  lock plus collect repeated in `run.py` and `fix.py`, and the lock path
-  spelled again in `uninstall.py`; `cli.py` building the current report six
-  times; needs-key script building in both `cli._to_hand_back` and
-  `key.py`; unreachable "not supported yet" branches, and
-  `("git.push", "git.pull-ff")` spelled out 3 times beside `_ACTIONS`;
-  stale comments at `findings.py` ("Carried out in 013") and `show.py`;
-  unused imports in `tests/test_leave.py`, f-strings without placeholders
-  in `tests/test_bin.py` and `tests/test_show.py`, `states()` and `log()`
-  copied across test files, and `# noqa: BLE001:` comments ruff does not
-  read. None changes behaviour. Found in the audit of 2026-11-13.
-- **file.copy leaves the directories it made when it then refuses.** Where
-  `~/.config/app` is missing, `fix-copy.sh` makes it with `mkdir -p` before
-  it writes the temp file and checks its hash, so a refusal after that (the
-  copy does not hash to the source's, or the file appeared meanwhile) leaves
-  an empty directory behind: nothing the user had is lost, but the home has
-  changed with no fix done. Checking the decoded bytes before `mkdir`, and
-  removing what it made on failure, would do. 039's tests make the parent
-  first so they test the guard alone. Found in 039.
-- **`fix --approve` on a copy from another machine.** Saying yes to a
-  `file.copy` whose source is not the main machine, with `--approve`,
-  writes an approval of `file.copy` on that machine as for any normal fix.
-  It covers later copies from the main machine, but not the one just said
-  yes to, and nothing says so. Saying "it does not cover copies from
-  <source>" beside "approved file.copy on <m>" would do. Found in 040.
-- **Two more far-side copies.** `stow/collect.sh`'s `found()` and the find
-  loop in `bin/collect.sh` read find's paths and exit code the same way, and
-  `bin/collect.sh`'s `follow()` and `fix-remove-dangling-link.sh` sort
-  stat's errors into "leads to nothing" the same way. Each pair agrees
-  today; an `fd_found` and an `fd_follow` in `sh/helpers.sh` would keep
-  them so. Found in 041.
-- **Ctrl-C between questions.** 041 makes Ctrl-C at a question No. Ctrl-C
-  while `init` checks the machines, while `fix` fetches a diff, or while
-  `uninstall` removes still ends in a traceback and exit 130 (`cli.main`
-  catches `Exception`, not `KeyboardInterrupt`). `uninstall` already
-  catches it while it waits for the locks. Found in 041.
+  writes) are 404 for anyone else. 047 describes the hosts format in the
+  README, so only making the repos public is left, which is the user's
+  call. Found in the audit of 2026-11-13.
