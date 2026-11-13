@@ -81,19 +81,19 @@ installed with, and then every viewer command exits 1 and reads as drift.
 
 ## Done when
 
-- [ ] A test: `bin/fleetdoctor` run by a Python that reports itself older
+- [x] A test: `bin/fleetdoctor` run by a Python that reports itself older
       than 3.11 (a patched `sys.version_info`, or a stub interpreter) exits
       2 with its one line on stderr and nothing on stdout.
-- [ ] The README's hosts example, copied to a throwaway `$HOME` on a
+- [x] The README's hosts example, copied to a throwaway `$HOME` on a
       machine whose `uname -n` matches bench's hostname column, loads, with
       bench as this machine and anvil offered as the main machine. A test
       reads the example out of the README so the two cannot drift apart.
-- [ ] The README's config reference, pasted into a throwaway config beside
+- [x] The README's config reference, pasted into a throwaway config beside
       that hosts file, loads. Checked by the same test.
-- [ ] The README gives both forms of `timers remove`, `./install.sh`
+- [x] The README gives both forms of `timers remove`, `./install.sh`
       again, and the main machine's `python3` requirement.
-- [ ] Every command and flag in `fleetdoctor --help` and its subcommands'
+- [x] Every command and flag in `fleetdoctor --help` and its subcommands'
       `--help` appears in the README, and `--json` is listed only where it
       works.
-- [ ] The manual removal steps have `daemon-reload` and the stow link
+- [x] The manual removal steps have `daemon-reload` and the stow link
       warning.

@@ -52,7 +52,8 @@ class CommandTest(TempHome):
             f"runpy.run_path({str(COMMAND)!r}, run_name='__main__')\n"
         )
         result = run([sys.executable, "-c", pretend])
-        self.assertEqual(result.returncode, 1)
+        # An error, never 1, which reads as drift.
+        self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, "")
         self.assertEqual(
             result.stderr, "fleetdoctor: needs Python 3.11 or newer, this is 3.10\n"

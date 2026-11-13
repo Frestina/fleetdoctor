@@ -32,7 +32,13 @@ changes on any machine until you approve it.
 ## Requirements
 
 - Python 3.11 or newer, standard library only, on the main machine and on
-  every viewer.
+  every viewer. On the main machine that means the `python3` a
+  non-interactive ssh shell finds, which is what a viewer's commands run
+  under: check with `ssh <main> python3 --version` from a viewer. If it is
+  older than the one you installed with, point the viewer's `main_command`
+  at a wrapper that runs the right one (see
+  [Config reference](#config-reference)). An older Python is an error,
+  exit 2, never drift.
 - bash on every checked machine, plus `git` for repo checks and `stow` for
   stow checks and fixes. A machine without them reads "unknown" for that
   check, never clean.
@@ -56,9 +62,22 @@ cd ~/Projects/fleetdoctor
 fleetdoctor --version
 ```
 
-`install.sh` changes nothing else. The timers it may install later run this
-checkout by its absolute path, so move the checkout only after
-`fleetdoctor timers remove`, and install them again afterwards.
+`install.sh` changes nothing else.
+
+### Moving the checkout
+
+The link in `~/.local/bin` and the timers' units name this checkout by its
+absolute path, so after a move both lead to nothing. To move it:
+
+1. Remove this machine's timers while the old checkout still runs. On the
+   main machine: `fleetdoctor timers remove`. On a viewer:
+   `fleetdoctor timers remove --notify`. On a viewer, `timers` without
+   `--notify` is passed to the main machine, so it would remove the main
+   machine's hourly run and retry instead, and checking would stop.
+2. Move the checkout, and run `./install.sh` again from the new place, so
+   the link leads there.
+3. Install the timers again from there: `fleetdoctor timers install` on the
+   main machine, `fleetdoctor timers install --notify` on a viewer.
 
 ## First run on the main machine
 
@@ -67,16 +86,21 @@ checkout by its absolute path, so move the checkout only after
    ([HOSTS.md](https://github.com/Frestina/fleet/blob/main/HOSTS.md)):
 
    ```
-   anvil  local
-   bench  bench.lan   bench
+   anvil  anvil         anvil
+   bench  bench.lan     bench
    crate  me@192.0.2.30
    ```
 
    The label is what Fleet doctor calls the machine everywhere; the target is
-   whatever you would type after `ssh`. The line whose target is `local`, or
-   whose hostname is this machine's `uname -n`, is this machine. If another
-   Fleet tool already wrote the file, use it as it is. If there is none, `init`
-   writes one with this machine in it, and you add the others.
+   whatever you would type after `ssh`. The line whose hostname is this
+   machine's `uname -n` (in full, or up to the first dot) is this machine,
+   checked without ssh, so the same file works copied to a viewer: there,
+   the viewer's own line is that machine. Give every machine you sit at its
+   hostname. A target of `local` also means this machine, wherever the file
+   is read, so use it only in a hosts file that is never copied to another
+   machine. If another Fleet tool already wrote the file, use it as it is.
+   If there is none, `init` writes one with this machine in it, by its
+   hostname, and you add the others.
 
 2. **Run `fleetdoctor init`.** It asks whether this is the main machine (yes),
    names the machines it found, finds your dotfiles directory from where the
@@ -86,6 +110,12 @@ checkout by its absolute path, so move the checkout only after
    others get a finding until they have it too) or only on these machines.
    It shows the config and writes it only when you say yes. Enter takes the
    default, which is no for everything that does something.
+
+   That one-off check uses no `ssh_options`: `init` does not ask for any.
+   A machine reached only with them (such as `-o IdentityAgent=none`) reads
+   unreachable there and is not asked about, and a locked ssh agent makes
+   each call wait. Say no to the check in that case, put `ssh_options` in
+   the config it writes, and run `fleetdoctor check`.
 
 3. **Run `fleetdoctor check`.** It checks every machine now and shows the
    results. The first run usually reports a few things: read them, then fix
@@ -108,6 +138,8 @@ checkout by its absolute path, so move the checkout only after
    your ssh agent, and when that answers offers to keep
    `-o IdentityAgent=none`, so the notification timer never waits on the
    agent (see [The timers and your ssh agent](#the-timers-and-your-ssh-agent)).
+   If the main machine answers that it needs a newer Python, see
+   [Requirements](#requirements).
 3. Say yes to the notification timer: every 10 minutes it asks the main
    machine for news and raises a desktop notification for each new finding,
    once on each viewer.
@@ -119,18 +151,43 @@ config and results, and asks its questions in your terminal.
 
 ```
 fleetdoctor                       # the latest results; exit 0 clean, 1 needs attention, 2 error
-fleetdoctor check [machine...]    # check now, all machines or some
+fleetdoctor --all                 # also show what you left, and what was just fixed
+fleetdoctor check [machine...]    # check now, all machines or some; takes --all too
 fleetdoctor diff <id>             # what a fix would change
 fleetdoctor fix <id>...           # fix, asking first; --use <kind> picks one of several fixes
 fleetdoctor fix <id> --approve    # fix, and from now on fix this kind on that machine without asking (auto mode)
 fleetdoctor fix --approved        # apply every fix you approved, without asking
 fleetdoctor leave <id>            # it is on purpose: stop reporting it until it changes
 fleetdoctor leave <id> --always   # stop reporting it whatever it becomes
-fleetdoctor --all                 # also show what you left, and what was just fixed
+fleetdoctor leave <id> --note "why"   # either, with a note kept beside the rule in the config
 fleetdoctor news                  # what has not been shown to you yet
+fleetdoctor news --mark-shown [key...]   # record it as shown: those keys only, when given
 fleetdoctor edit                  # open the config in $EDITOR
-fleetdoctor --json                # any of the above, for scripts
+fleetdoctor --version
 ```
+
+For scripts, `--json` works with the results (`fleetdoctor --json`),
+`fleetdoctor check --json` and `fleetdoctor news --json`, which gives each
+item the key `--mark-shown` takes. The other commands have no `--json`.
+
+Setting up, the timers, and what they run:
+
+```
+fleetdoctor init                  # first run: propose a config, and write it when you say yes
+fleetdoctor timers status         # the default: whether the timers run; exit 0 yes, 1 no, 2 systemd cannot tell
+fleetdoctor timers install        # the hourly run and the 5-minute retry, on the main machine
+fleetdoctor timers remove         # take them away again; lingering stays as it is
+fleetdoctor timers install --notify   # on a viewer: the notification timer; remove and status take --notify too
+fleetdoctor check --scheduled     # what the hourly run runs: applies approved fixes only with unattended = true
+fleetdoctor check --unreachable   # what the retry runs: only the machines unreachable now, never a fix
+fleetdoctor news --notify         # on a viewer, what the notification timer runs
+fleetdoctor uninstall             # remove Fleet doctor from this machine, after asking
+```
+
+On a viewer every command runs on the main machine except `init`,
+`uninstall`, `news --notify` and `timers` with `--notify`. So `fleetdoctor
+timers` without `--notify` on a viewer shows, installs or removes the main
+machine's timers, not the viewer's.
 
 A finding's id is `<check>:<machine>:<subject>`, such as
 `stow:crate:starship` or `repo:bench:~/dotfiles`. A machine reads `clean`,
@@ -190,7 +247,11 @@ approved: the approval is ignored, with a warning.
 
 `~/.config/fleet/doctor/config.toml` on the main machine. It holds code that
 runs on every machine, so Fleet doctor refuses it when anyone but you can write
-it (or the hosts file). Every key is optional; an unknown key is an error.
+it (or the hosts file). Every key at the top and in `[stow]` is optional;
+an unknown key is an error. In the tables, a `[[repo]]` or `[[file]]` needs
+`path`, a `[[tool]]` needs `name` and one of `command`, `path` or
+`process`, a `[[check]]` needs `name` and `run`, and one with `fix` needs
+`fix_class`. `leave` and `fix --approve` write the last two kinds for you.
 
 ```toml
 mode = "manual"            # manual | auto
@@ -198,7 +259,7 @@ unattended = false         # the hourly run applies approved fixes; mode = "auto
 notify = "auto"            # auto | notification | badge | both; auto means notifications
 stale_after = "2h"         # results older than this say "hasn't run since"; s, m, h, d
 ssh_options = ""           # extra ssh options for every call, such as "-o IdentityAgent=none"
-skip = ["pi"]              # labels in the hosts file not to check
+# skip = ["pi"]            # labels in the hosts file not to check
 
 [stow]
 dir = "~/dotfiles"
@@ -266,8 +327,12 @@ added = 2026-10-28
   rewrite what you wrote.
 
 A viewer's config holds only `main = "<label>"`, and optionally
-`ssh_options` and `main_command` (where `fleetdoctor` is on the main machine,
-default `~/.local/bin/fleetdoctor`).
+`ssh_options` and `main_command`: where `fleetdoctor` is on the main machine,
+default `~/.local/bin/fleetdoctor`. A viewer's commands run it there under a
+non-interactive shell; when that shell's `python3` is older than 3.11,
+make `main_command` a wrapper on the main machine that runs the checkout with
+the right one, such as
+`exec /opt/python3.12/bin/python3 ~/Projects/fleetdoctor/bin/fleetdoctor "$@"`.
 
 The [spec](SPEC.md#config) has every rule in full.
 
@@ -369,6 +434,7 @@ When the checkout will not run, by hand, on the main machine:
 ```
 systemctl --user disable --now fleetdoctor-check.timer fleetdoctor-retry.timer
 rm ~/.config/systemd/user/fleetdoctor-{check,retry}.{service,timer}
+systemctl --user daemon-reload
 rm ~/.local/bin/fleetdoctor
 rm -r ~/.config/fleet/doctor ~/.local/state/fleet/doctor
 ```
@@ -377,6 +443,14 @@ On a viewer, the same with `fleetdoctor-notify` for the timers. Check each
 unit starts with the line `# Written by fleetdoctor timers install` before you
 remove it, and leave `~/.config/fleet/hosts` while another Fleet tool's folder
 is in `~/.config/fleet/`. Then delete the checkout.
+
+Look before the `rm -r`: `~/.config/fleet` may be a stow link into your
+dotfiles (`ls -ld ~/.config/fleet ~/.config/fleet/doctor`), and then
+deleting inside it deletes the dotfiles' own files. When
+`~/.config/fleet` is the link, leave `fleet/doctor` there, or delete it
+in the dotfiles on purpose. When `~/.config/fleet/doctor` is the link,
+remove only the link: `rm ~/.config/fleet/doctor`, with no `-r` and no
+trailing slash.
 
 ## More
 

@@ -1354,7 +1354,10 @@ that wants one reads `fleetdoctor news --json`.
 ## Stack and repository
 
 - **Language:** Python 3.11 or newer, standard library only, on the main machine
-  and viewers (`tomllib` needs 3.11). Plain bash on checked machines. This is
+  and viewers (`tomllib` needs 3.11). An older one is an error, exit 2 with
+  one line on stderr, never exit 1, which would read as drift; on the main
+  machine that means the `python3` of a non-interactive ssh shell too, which
+  is what a viewer's commands run under. Plain bash on checked machines. This is
   the familiar choice and also the right one: the pattern was built for this
   job in Fleetwatch. Its cost is that bash checks fail silently easily, which
   is why the check contract above makes "unknown" the framework's job.
