@@ -22,6 +22,12 @@ PATH, and never drops tests/bin from it. Should one do so anyway, the guard
 loginctl or notify-send, in the test process and, through PYTHONPATH, in every
 bin/fleetdoctor started inside the fake fleet.
 
+No test sees the caller's GIT_* or SSH_* variables either: GIT_SSH_COMMAND
+or GIT_DIR would send a git inside a fixture to a real ssh or another repo,
+and SSH_AUTH_SOCK would hand it the caller's agent. $EDITOR is
+tests/bin/editor, which opens nothing and fails, for the same reason as the
+terminal. A test that needs any of these sets its own after the fleet's.
+
     class MyTest(FleetTest):
         def test_something(self):
             self.fleet.write("bench", ".config/x/hosts", "a\\n")
@@ -31,6 +37,7 @@ bin/fleetdoctor started inside the fake fleet.
 
 import os
 import shutil
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -56,6 +63,7 @@ class FakeFleet:
             "PATH": f"{BIN}{os.pathsep}{os.environ.get('PATH', '')}",
             "FD_FAKE_FLEET": str(self.root),
             "TERMINAL": str(BIN / "xdg-terminal-exec"),
+            "EDITOR": str(BIN / "editor"),
             "PYTHONPATH": os.pathsep.join(
                 p for p in (str(GUARD), os.environ.get("PYTHONPATH", "")) if p),
         }
@@ -65,7 +73,8 @@ class FakeFleet:
 
     def __enter__(self):
         self._env.start()
-        for key in [k for k in os.environ if k.startswith("XDG_") and k.endswith("_HOME")]:
+        for key in [k for k in os.environ if k.startswith(("GIT_", "SSH_"))
+                    or k.startswith("XDG_") and k.endswith("_HOME")]:
             del os.environ[key]  # the patch puts them back when it stops
         return self
 
@@ -138,6 +147,30 @@ class FakeFleet:
             if alias is None or ("--" in args and args[args.index("--") + 1] == alias):
                 calls.append(args)
         return calls
+
+
+def snapshot(root: Path, times: bool = False) -> dict[str, tuple]:
+    """Every path under root, .git included: its kind, its target or content,
+    and its permission bits, without following links. With times, each
+    path's modification time too, in nanoseconds."""
+    seen = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in dirnames + filenames:
+            path = Path(dirpath, name)
+            st = path.lstat()
+            if stat.S_ISLNK(st.st_mode):
+                what = ("link", os.readlink(path))
+            elif stat.S_ISDIR(st.st_mode):
+                what = ("dir",)
+            elif stat.S_ISREG(st.st_mode):
+                what = ("file", path.read_bytes())
+            else:
+                what = ("other", stat.S_IFMT(st.st_mode))
+            what += (stat.S_IMODE(st.st_mode),)
+            if times:
+                what += (st.st_mtime_ns,)
+            seen[str(path.relative_to(root))] = what
+    return seen
 
 
 class FleetTest(unittest.TestCase):

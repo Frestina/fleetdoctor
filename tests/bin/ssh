@@ -10,10 +10,27 @@ fleet=${FD_FAKE_FLEET:?fake ssh: FD_FAKE_FLEET is not set}
 call=$(mktemp "$fleet/calls/call.XXXXXX") || exit 255
 printf '%s\0' "$@" >"$call"
 
-# Fleet doctor always ends its options with --, then the alias.
+# Fleet doctor always ends its options with --, then the alias. Its own
+# calls, -T, never forward the agent and never ask (rule 3), so one made
+# without -o ForwardAgent=no and -o BatchMode=yes fails here as it would
+# fail the user. Calls with -t are the user's own, in front of them.
+own='' forward='' batch=''
 while (($#)) && [[ $1 != -- ]]; do
+  case $1 in
+    -T) own=1 ;;
+    -o)
+      case ${2:-} in
+        ForwardAgent=no) forward=1 ;;
+        BatchMode=yes) batch=1 ;;
+      esac
+      ;;
+  esac
   shift
 done
+if [[ $own && ! ($forward && $batch) ]]; then
+  echo "fake ssh: a -T call without -o ForwardAgent=no and -o BatchMode=yes" >&2
+  exit 255
+fi
 if (($# < 2)); then
   echo "fake ssh: no -- followed by an alias" >&2
   exit 255

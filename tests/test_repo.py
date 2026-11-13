@@ -23,8 +23,10 @@ from fleetdoctor.config import Config, Machine, Repo
 from tests.fleet import FleetTest
 
 # No global or system git config: the user's own (signing, hooks, default
-# branch) must not change what the fixtures do.
+# branch) must not change what the fixtures do. Tests read git's messages in
+# English, so git speaks no other language.
 GIT_ENV = {
+    "LC_ALL": "C",
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
     "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",

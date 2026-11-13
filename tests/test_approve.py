@@ -21,7 +21,9 @@ from fleetdoctor.findings import Finding, Fix
 from fleetdoctor.results import Results
 from tests.test_destructive import Terminal
 from tests.test_fix import GONE, STOW, FixTest
+from tests.fleet import snapshot
 from tests.test_key import CONFIG as REPO, KeyTest, screen
+from tests.test_repo import GIT_ENV, git
 from tests.test_show import CommandTest
 
 KIND = "stow.remove-stale-link"
@@ -114,6 +116,78 @@ class DefaultsTest(StaleLinksTest):
         before = self.homes()
         self.assertEqual(self.main("check")[0], 1)
         self.assertEqual(self.homes(), before)
+
+
+class EveryRuleDefaultsTest(StaleLinksTest):
+    """Scenario 9 with every built-in rule and a [[check]], each with a
+    finding whose normal fix is approved on every machine: the hourly run
+    changes nothing, down to modes and modification times, .git included."""
+
+    KINDS = {"stow.remove-stale-link", "stow.link", "git.pull-ff", "file.copy",
+             "bin.remove-dangling-link", "user.marker"}
+    config_text = STOW + """
+[[repo]]
+path = "~/notes"
+
+[[file]]
+path = "~/.config/app/hosts"
+
+[[tool]]
+name = "fleetwidget"
+command = "fleetwidget"
+
+[[check]]
+name = "marker"
+run = '[ -e ~/marker ] && echo ok || printf "finding\\tmarker\\tno marker\\n"'
+fix = 'touch ~/marker'
+fix_class = "normal"
+""" + "".join(approval("anvil", "bench", "crate", kind=k) for k in sorted(KINDS))
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.dict(os.environ, GIT_ENV))
+        # crate: a stow link missing, a dangling command, and two commits
+        # behind bench in ~/notes. bench: no ~/.config/app/hosts.
+        self.fleet.path("crate", ".config/fleetdrop/hosts").unlink()
+        self.fleet.link("crate", ".local/bin/python3.12", self.fleet.root / "gone" / "python3.12")
+        root = self.fleet.root
+        remote = root / "notes.git"
+        git(root, "init", "-q", "--bare", "-b", "main", remote)
+        for name in self.names:
+            git(root, "clone", "-q", remote, self.fleet.path(name, "notes"))
+        bench = self.fleet.path("bench", "notes")
+        for n in range(3):
+            (bench / "a").write_text(f"{n}\n")
+            git(bench, "add", "a")
+            git(bench, "commit", "-q", "-m", f"note {n}")
+            git(bench, "push", "-q", "origin", "main")
+            if n == 0:
+                git(self.fleet.path("crate", "notes"), "pull", "-q")
+        git(self.fleet.path("anvil", "notes"), "pull", "-q")
+        for name in ("anvil", "crate"):
+            self.fleet.write(name, ".config/app/hosts", "192.0.2.10 anvil\n")
+
+    def everything(self):
+        return {path: what for path, what in snapshot(self.fleet.root, times=True).items()
+                if path.split(os.sep)[0] not in ("calls", "state")}
+
+    def test_a_scheduled_run_changes_nothing(self):
+        for mode in ("", 'mode = "auto"\n'):
+            with self.subTest(mode=mode):
+                self.use(mode + self.config_text)
+                before = self.everything()
+                code, out, err = self.scheduled()
+                self.assertEqual(code, 1, out + err)
+                self.assertEqual(self.everything(), before)
+                self.assertEqual(self.log(), [])
+                _, data = self.json()
+                kinds = {f["fix"]["kind"] for f in data["findings"] if f["fix"]}
+                self.assertEqual(kinds & self.KINDS, self.KINDS)
+                for f in data["findings"]:
+                    if f["fix"] and f["fix"]["kind"] in self.KINDS:
+                        self.assertEqual((f["id"], f["state"], f["fix"]["approved"]),
+                                         (f["id"], "open", True))
+                self.assertNotIn("fixed", out)
 
 
 class AutoTest(StaleLinksTest):

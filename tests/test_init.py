@@ -24,26 +24,10 @@ from unittest import mock
 
 from fleetdoctor import cli, config, first_run
 from fleetdoctor.config import Machine
-from tests.fleet import BIN, FleetTest
+from tests.fleet import BIN, FleetTest, snapshot
 from tests.test_stow import DOTFILES
 from tests.test_timers import FakeSystemd
 from tests.test_viewer import ViewerTest
-
-def snapshot(root: Path) -> dict[str, tuple]:
-    """Every path under root, with what it is and holds."""
-    seen = {}
-    for dirpath, dirnames, filenames in os.walk(root):
-        for name in dirnames + filenames:
-            path = Path(dirpath, name)
-            st = path.lstat()
-            if path.is_symlink():
-                what = ("link", os.readlink(path))
-            elif path.is_dir():
-                what = ("dir",)
-            else:
-                what = ("file", path.read_bytes())
-            seen[str(path.relative_to(root))] = (*what, stat.S_IMODE(st.st_mode))
-    return seen
 
 
 class InitTest(FleetTest):
@@ -584,8 +568,19 @@ class ViewerWithoutAgentTest(ViewerInitTest):
                "HOME": str(self.fleet.home("bench")),
                "XDG_CONFIG_HOME": str(self.fleet.path("bench", ".config"))}
         out, err = io.StringIO(), io.StringIO()
+        # The first call, with the agent, answers at once and has the usual
+        # limit, so a slow start under load cannot run it out. Only the
+        # second, without the agent, gets 0.5s.
+        version = first_run._version
+
+        def limited(cfg):
+            if not config.sets_option(cfg.ssh_options, "IdentityAgent"):
+                return version(cfg)
+            with mock.patch.object(first_run, "_REACH_TIMEOUT", 0.5):
+                return version(cfg)
+
         with mock.patch.dict(os.environ, env), \
-                mock.patch.object(first_run, "_REACH_TIMEOUT", 0.5), \
+                mock.patch.object(first_run, "_version", limited), \
                 mock.patch("sys.stdin", io.StringIO("v\n1\ny\nn\n")), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main(["init"])

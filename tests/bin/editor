@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# A stand-in editor for tests. tests/fleet.py names it in $EDITOR, so a test
+# that reaches fleetdoctor edit without an editor of its own fails loudly
+# here, and never opens the person's real editor on a fixture.
+echo "a test reached a real editor: set EDITOR to a fake of its own" >&2
+exit 1

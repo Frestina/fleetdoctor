@@ -8,6 +8,7 @@ change to the output, write it again with:
 """
 
 import contextlib
+import dataclasses
 import datetime
 import io
 import json
@@ -175,6 +176,25 @@ class ExitCodeTest(CommandTest):
         code, out, _ = self.main("check")
         self.assertEqual(code, 1)
         self.assertIn("crate  unknown\n  unknown broken: exit 3\n", out)
+
+    def test_a_check_that_times_out_or_prints_nothing_is_unknown(self):
+        # Scenario 6: the machine reads unknown, never clean.
+        for check, why in (
+            (Check("slow", "echo partial; sleep 30", timeout=1, judge=nothing),
+             "timed out after 1s"),
+            (Check("silent", "true", judge=nothing), "printed nothing"),
+        ):
+            with self.subTest(why=why):
+                self.checks[:] = [value_check(),
+                                  dataclasses.replace(check, machines=("crate",))]
+                code, out, _ = self.main("check")
+                self.assertEqual(code, 1)
+                self.assertIn(f"crate  unknown\n  unknown {check.id}: {why}\n", out)
+                code, data = self.json()
+                self.assertEqual(code, 1)
+                self.assertEqual({m["name"]: m["state"] for m in data["machines"]},
+                                 {"anvil": "clean", "bench": "clean", "crate": "unknown",
+                                  "dock": "clean"})
 
     def test_unreachable(self):
         self.main("check")

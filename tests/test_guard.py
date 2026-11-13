@@ -15,7 +15,7 @@ import tempfile
 from unittest import mock
 
 from tests import guard
-from tests.fleet import BIN, FleetTest
+from tests.fleet import BIN, FakeFleet, FleetTest
 from tests.test_show import COMMAND
 from tests.test_viewer import ID, MAIN
 
@@ -110,3 +110,50 @@ class GuardTest(FleetTest):
         fake = self.fleet.write("anvil", "bin/xdg-terminal-exec", "", mode=0o755)
         self.assertIsNone(guard.check([str(fake)]))
         self.assertIsNone(guard.check(["git", "status"]))
+
+
+class FakeFleetTest(FleetTest):
+    """What the fake fleet keeps from the person running the tests, and what
+    the fake ssh refuses that the real one would make dangerous."""
+
+    def ssh(self, *args):
+        return subprocess.run(["ssh", *args, "--", "bench", "echo", "reached"],
+                              capture_output=True, text=True)
+
+    def test_no_caller_git_or_ssh_variables(self):
+        caller = {"GIT_SSH_COMMAND": "ssh -A", "GIT_DIR": "/elsewhere/.git",
+                  "SSH_AUTH_SOCK": "/run/agent.sock", "SSH_ASKPASS": "/usr/bin/askpass"}
+        with mock.patch.dict(os.environ, caller):
+            with FakeFleet() as fleet:
+                # Here, and on the far side of the fake ssh.
+                far = subprocess.run(
+                    ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ForwardAgent=no",
+                     "--", "bench", "env"], capture_output=True, text=True, check=True)
+                for env in (dict(os.environ),
+                            dict(line.split("=", 1)
+                                 for line in far.stdout.splitlines() if "=" in line)):
+                    self.assertEqual([k for k in env if k.startswith(("GIT_", "SSH_"))],
+                                     [])
+                    self.assertEqual(env["EDITOR"], str(BIN / "editor"))
+                self.assertEqual(fleet.calls("bench")[0][-1], "env")
+            # Back as they were once the fleet is gone.
+            self.assertEqual(os.environ["GIT_SSH_COMMAND"], "ssh -A")
+
+    def test_the_editor_opens_nothing(self):
+        done = subprocess.run([os.environ["EDITOR"], "x"], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("a test reached a real editor", done.stderr)
+
+    def test_its_own_calls_never_forward_the_agent_or_ask(self):
+        for args in ((), ("-o", "BatchMode=yes"), ("-o", "ForwardAgent=no"),
+                     ("-o", "ForwardAgent=yes", "-o", "BatchMode=yes")):
+            with self.subTest(args=args):
+                done = self.ssh("-T", *args)
+                self.assertEqual(done.returncode, 255)
+                self.assertIn("a -T call without -o ForwardAgent=no and -o BatchMode=yes",
+                              done.stderr)
+        self.assertEqual(self.ssh("-T", "-o", "ForwardAgent=no", "-o", "BatchMode=yes",
+                                  "-o", "IdentityAgent=none").stdout, "reached\n")
+
+    def test_the_users_own_calls_are_theirs(self):
+        self.assertEqual(self.ssh("-t").stdout, "reached\n")

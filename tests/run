@@ -1,13 +1,42 @@
 #!/usr/bin/env bash
 # Runs the unit tests, then checks every shell script with bash -n and,
-# when it is installed, shellcheck. Exits non-zero if anything fails.
+# with shellcheck, for its warnings. Exits non-zero if anything fails. A
+# skipped test, or no shellcheck to run, fails it too, so "all passed" means
+# everything ran; with --allow-skips those are listed and pass.
 set -uo pipefail
+
+allow_skips=''
+case ${1:-} in
+  '') ;;
+  --allow-skips) allow_skips=1 ;;
+  *)
+    echo "usage: tests/run [--allow-skips]" >&2
+    exit 2
+    ;;
+esac
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$root" || exit 1
 status=0
+skipped=0
 
-python3 -m unittest discover -s tests -t . || status=1
+# Exits 3 when every test that ran passed and some were skipped, after
+# naming each on stderr.
+# shellcheck disable=SC2016
+runner='
+import sys, unittest
+suite = unittest.defaultTestLoader.discover("tests", top_level_dir=".")
+result = unittest.TextTestRunner().run(suite)
+for test, why in result.skipped:
+    print(f"skipped {test.id()}: {why}", file=sys.stderr)
+sys.exit(1 if not result.wasSuccessful() else 3 if result.skipped else 0)
+'
+python3 -c "$runner"
+case $? in
+  0) ;;
+  3) skipped=1 ;;
+  *) status=1 ;;
+esac
 
 # Shell scripts, and the fakes in tests/bin (such as ssh), which have no .sh.
 mapfile -d '' scripts < <(find . -name .git -prune -o -type f \
@@ -21,12 +50,18 @@ done
 if command -v shellcheck >/dev/null; then
   shellcheck -s bash "${scripts[@]}" || status=1
 else
-  echo "shellcheck not installed, skipped" >&2
+  echo "skipped shellcheck: it is not installed" >&2
+  skipped=1
 fi
 
-if ((status == 0)); then
-  echo "all passed"
-else
+if ((status != 0)); then
   echo "FAILED" >&2
+elif ((skipped == 0)); then
+  echo "all passed"
+elif [[ $allow_skips ]]; then
+  echo "passed, with the skips above"
+else
+  echo "FAILED: something was skipped (above); ./tests/run --allow-skips lets that pass" >&2
+  status=1
 fi
 exit "$status"

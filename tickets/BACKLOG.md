@@ -250,3 +250,11 @@ Paths already ruled out are not here; they are under
   in `tests/test_bin.py` and `tests/test_show.py`, `states()` and `log()`
   copied across test files, and `# noqa: BLE001:` comments ruff does not
   read. None changes behaviour. Found in the audit of 2026-11-13.
+- **file.copy leaves the directories it made when it then refuses.** Where
+  `~/.config/app` is missing, `fix-copy.sh` makes it with `mkdir -p` before
+  it writes the temp file and checks its hash, so a refusal after that (the
+  copy does not hash to the source's, or the file appeared meanwhile) leaves
+  an empty directory behind: nothing the user had is lost, but the home has
+  changed with no fix done. Checking the decoded bytes before `mkdir`, and
+  removing what it made on failure, would do. 039's tests make the parent
+  first so they test the guard alone. Found in 039.

@@ -572,9 +572,9 @@ class CommandLineTest(unittest.TestCase):
     def test_every_login_shell_reads_it_alike(self):
         remote = key.command(Machine("crate"), self.step())[4]
         for shell in ("sh", "bash", "dash", "zsh", "fish"):
-            if shutil.which(shell) is None:
-                continue
             with self.subTest(shell=shell), tempfile.TemporaryDirectory() as tmp:
+                if shutil.which(shell) is None:
+                    self.skipTest(f"{shell} is not installed")
                 # As sshd runs the command: through the login shell, with -c.
                 done = subprocess.run([shell, "-c", remote], cwd=tmp, capture_output=True,
                                       text=True)

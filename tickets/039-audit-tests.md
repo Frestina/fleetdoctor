@@ -78,17 +78,17 @@ user switched to since the check, with nobody asked.
 
 ## Done when
 
-- [ ] Each refusal branch listed in Goal has a test that asserts the
+- [x] Each refusal branch listed in Goal has a test that asserts the
       reason and that the fixture is unchanged, and each test fails when
       its guard is removed from the template (checked by hand once, said
       in the commit message).
-- [ ] A fix cut off at its deadline reads `failed`.
-- [ ] A timed-out check and a silent check each make their machine unknown.
-- [ ] Scenario 9 runs with every built-in rule and a `[[check]]`, and
+- [x] A fix cut off at its deadline reads `failed`.
+- [x] A timed-out check and a silent check each make their machine unknown.
+- [x] Scenario 9 runs with every built-in rule and a `[[check]]`, and
       compares modes and modification times, `.git` included.
-- [ ] The init test passes 20 times running concurrently.
-- [ ] `./tests/run` exits non-zero with a skipped test or no shellcheck,
+- [x] The init test passes 20 times running concurrently.
+- [x] `./tests/run` exits non-zero with a skipped test or no shellcheck,
       and zero with `--allow-skips`; a missing login shell shows as a skip.
-- [ ] The fake ssh refuses a `-T` call without `ForwardAgent=no` or
+- [x] The fake ssh refuses a `-T` call without `ForwardAgent=no` or
       `BatchMode=yes`, and the whole suite passes with it.
-- [ ] No test sees the caller's `GIT_*` or `SSH_*` variables.
+- [x] No test sees the caller's `GIT_*` or `SSH_*` variables.
