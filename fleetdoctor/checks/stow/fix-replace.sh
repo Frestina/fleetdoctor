@@ -25,17 +25,8 @@ set -u
 fd_need stow
 fd_need sha256sum
 
-home=${HOME:-}
-home=${home%/}
-if [[ $home != /* ]]; then
-  echo "HOME is not an absolute path: '${HOME:-}'" >&2
-  exit 1
-fi
-case $FD_DIR in
-  "~") dir=$home ;;
-  "~/"*) dir=$home/${FD_DIR#"~/"} ;;
-  *) dir=$FD_DIR ;;
-esac
+fd_home
+dir=$(fd_expand "$FD_DIR")
 dir=${dir%/}
 
 IFS=/ read -r -a parts <<<"$FD_AT"
@@ -90,17 +81,11 @@ if [[ $real != "$chome" && $real != "$chome"/* ]]; then
   echo "$shown is outside \$HOME once links are followed, in $real; left alone" >&2
   exit 1
 fi
-roots=("$(readlink -f -- "$dir")") || exit 1
-for pkgdir in "$dir"/*/; do
-  [[ -d $pkgdir ]] || continue
-  roots+=("$(readlink -f -- "$pkgdir")") || exit 1
-done
-for r in "${roots[@]}"; do
-  if [[ $real == "$r" || $real == "$r"/* ]]; then
-    echo "$shown is inside $FD_DIR; left alone" >&2
-    exit 1
-  fi
-done
+fd_stow_roots "$dir"
+if fd_owned "$real"; then
+  echo "$shown is inside $FD_DIR; left alone" >&2
+  exit 1
+fi
 if [[ ! -e $path && ! -L $path ]]; then
   echo "$shown is gone since it was shown; nothing was changed" >&2
   exit 1

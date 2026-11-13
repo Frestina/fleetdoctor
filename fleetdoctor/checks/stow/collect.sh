@@ -48,18 +48,8 @@
 set -u
 fd_need sha256sum
 
-home=${HOME:-}
-home=${home%/}
-if [[ $home != /* ]]; then
-  echo "HOME is not an absolute path: '${HOME:-}'" >&2
-  exit 1
-fi
-
-case $FD_DIR in
-  "~") dir=$home ;;
-  "~/"*) dir=$home/${FD_DIR#"~/"} ;;
-  *) dir=$FD_DIR ;;
-esac
+fd_home
+dir=$(fd_expand "$FD_DIR")
 dir=${dir%/}
 
 # found <array> <find arguments>: the paths find prints, into the array. A
@@ -84,38 +74,6 @@ found() {
   fi
 }
 
-# owned <path>: whether a resolved path is in the stow dir, or in a
-# directory one of its packages links to.
-owned() {
-  local r
-  for r in "${roots[@]}"; do
-    [[ $1 == "$r" || $1 == "$r"/* ]] && return 0
-  done
-  return 1
-}
-
-# stow_hop: the first of fd_hops in the stow dir, into hop. False with none.
-stow_hop() {
-  for hop in "${fd_hops[@]}"; do
-    owned "$hop" && return 0
-  done
-  return 1
-}
-
-# lines <file> <field>...: one line of facts per line of the file, after the
-# fields given.
-lines() {
-  local file=$1 line
-  shift
-  if [[ ! -f $file || ! -r $file ]]; then
-    echo "cannot read $file" >&2
-    exit 1
-  fi
-  while IFS= read -r line || [[ -n $line ]]; do
-    fd_put "$@" "$line"
-  done <"$file"
-}
-
 if [[ ! -e $dir ]]; then
   fd_put dir missing "$dir"
   exit 0
@@ -125,17 +83,11 @@ if [[ ! -d $dir ]]; then
   exit 0
 fi
 fd_put dir ok "$dir"
-cdir=$(readlink -f -- "$dir") || exit 1
-roots=("$cdir")
-for pkgdir in "$dir"/*/; do
-  [[ -d $pkgdir ]] || continue
-  r=$(readlink -f -- "$pkgdir") || exit 1
-  owned "$r" || roots+=("$r")
-done
+fd_stow_roots "$dir"
 
 if [[ -e $home/.stow-global-ignore ]]; then
   fd_put global-ignore
-  lines "$home/.stow-global-ignore" global-ignore-line
+  fd_lines "$home/.stow-global-ignore" global-ignore-line
 fi
 
 declare -A watch=()    # links to look at for the stale scan, besides those found
@@ -149,7 +101,7 @@ for pkgdir in "$dir"/*/; do
   fd_put package "$pkg"
   if [[ -e $pkgdir/.stow-local-ignore ]]; then
     fd_put local-ignore "$pkg"
-    lines "$pkgdir/.stow-local-ignore" local-ignore-line "$pkg"
+    fd_lines "$pkgdir/.stow-local-ignore" local-ignore-line "$pkg"
   fi
   cpkg=$(readlink -f -- "$pkgdir") || exit 1
 
@@ -180,6 +132,7 @@ for pkgdir in "$dir"/*/; do
     got=${gots[i]-$(readlink -m -- "$t")}
     # A path that is no link leads only to itself, and one that ends at a
     # plain entry went through it: neither needs walking, link by link.
+    # shellcheck disable=SC2034 # fd_reaches and fd_stow_hop read it
     fd_hops=("$got")
     if [[ -L $t && (-L $f || $got != "$want") ]]; then
       fd_chain "$t"
@@ -188,8 +141,8 @@ for pkgdir in "$dir"/*/; do
       fd_put file "$pkg" "$rel" linked "$rel" ""
       continue
     fi
-    if stow_hop && [[ -e $hop || -L $hop ]]; then
-      fd_put file "$pkg" "$rel" other-package "$rel" "$hop"
+    if fd_stow_hop && [[ -e $fd_hop || -L $fd_hop ]]; then
+      fd_put file "$pkg" "$rel" other-package "$rel" "$fd_hop"
       continue
     fi
 
@@ -203,7 +156,7 @@ for pkgdir in "$dir"/*/; do
         watch[$p]=1
         # Another package's folded directory: stow unfolds it itself.
         fd_chain "$p"
-        stow_hop && continue
+        fd_stow_hop && continue
         state=link at=$pre target=$(readlink -- "$p")
         break
       fi
@@ -266,9 +219,9 @@ for l in "${links[@]}" "${!watch[@]}"; do
   seen[$l]=1
   [[ -L $l && ! -e $l ]] || continue
   fd_chain "$l"
-  stow_hop || continue
+  fd_stow_hop || continue
   # A link inside the stow dir, seen through a folded directory or reached
   # from $HOME, is the dotfiles' own, not a stale link in $HOME.
-  [[ -L $hop ]] && continue
+  [[ -L $fd_hop ]] && continue
   fd_put stale "${l#"$home"/}" "$(readlink -- "$l")"
 done

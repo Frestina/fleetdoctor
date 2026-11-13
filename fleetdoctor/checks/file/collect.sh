@@ -40,21 +40,7 @@
 set -u
 fd_need sha256sum
 
-home=${HOME:-}
-home=${home%/}
-if [[ $home != /* ]]; then
-  echo "HOME is not an absolute path: '${HOME:-}'" >&2
-  exit 1
-fi
-
-# expand <path>: the path with a leading ~ made $HOME.
-expand() {
-  case $1 in
-    "~") printf '%s' "$home" ;;
-    "~/"*) printf '%s' "$home/${1#"~/"}" ;;
-    *) printf '%s' "$1" ;;
-  esac
-}
+fd_home
 
 # kind <path>: what is at the path, links followed.
 kind() {
@@ -69,37 +55,7 @@ kind() {
   fi
 }
 
-# seen <stat option>... <path>: nothing when stat can look at the path or it
-# is not there; else ends the collector with stat's error, since the path may
-# be hidden behind a directory it may not enter.
-seen() {
-  local err
-  if ! err=$(LC_ALL=C stat -c %n "$@" 2>&1); then
-    case $err in
-      *"No such file or directory"* | *"Not a directory"*) ;;
-      *)
-        echo "${err##*$'\n'}" >&2
-        exit 1
-        ;;
-    esac
-  fi
-}
-
-# lines <file> <field>...: one line of facts per line of the file, after the
-# fields given.
-lines() {
-  local file=$1 line
-  shift
-  if [[ ! -f $file || ! -r $file ]]; then
-    echo "cannot read $file" >&2
-    exit 1
-  fi
-  while IFS= read -r line || [[ -n $line ]]; do
-    fd_put "$@" "$line"
-  done <"$file"
-}
-
-path=$(expand "$FD_PATH")
+path=$(fd_expand "$FD_PATH")
 
 if [[ -L $path ]]; then
   fd_put path link "$path"
@@ -110,11 +66,11 @@ if [[ -L $path ]]; then
     target="~/${target#"$home"/}"
   fi
   resolves=$(kind "$path")
-  [[ $resolves == missing ]] && seen -L -- "$path"
+  [[ $resolves == missing ]] && fd_seen -L -- "$path"
   fd_put link "$target" "$resolves"
 else
   resolves=$(kind "$path")
-  [[ $resolves == missing ]] && seen -- "$path"
+  [[ $resolves == missing ]] && fd_seen -- "$path"
   fd_put path "$resolves" "$path"
 fi
 
@@ -139,14 +95,14 @@ for p in "${parts[@]}"; do
   # A path such as ~/a/../b is not one stow would link.
   [[ -n $p && $p != . && $p != .. ]] || exit 0
 done
-dir=$(expand "$FD_STOW")
+dir=$(fd_expand "$FD_STOW")
 dir=${dir%/}
 [[ -d $dir ]] || exit 0
 fd_put stow "$rel"
 
 if [[ -e $home/.stow-global-ignore ]]; then
   fd_put global-ignore
-  lines "$home/.stow-global-ignore" global-ignore-line
+  fd_lines "$home/.stow-global-ignore" global-ignore-line
 fi
 fd_chain "$path"
 for pkgdir in "$dir"/*/; do
@@ -175,7 +131,7 @@ for pkgdir in "$dir"/*/; do
     fi
     if [[ -e $pkgdir/.stow-local-ignore ]]; then
       fd_put local-ignore "$pkg"
-      lines "$pkgdir/.stow-local-ignore" local-ignore-line "$pkg"
+      fd_lines "$pkgdir/.stow-local-ignore" local-ignore-line "$pkg"
     fi
   fi
 done

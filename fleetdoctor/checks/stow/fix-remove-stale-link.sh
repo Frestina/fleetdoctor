@@ -9,17 +9,8 @@
 # left alone and the fix fails. A link already gone is nothing to do.
 set -u
 
-home=${HOME:-}
-home=${home%/}
-if [[ $home != /* ]]; then
-  echo "HOME is not an absolute path: '${HOME:-}'" >&2
-  exit 1
-fi
-case $FD_DIR in
-  "~") dir=$home ;;
-  "~/"*) dir=$home/${FD_DIR#"~/"} ;;
-  *) dir=$FD_DIR ;;
-esac
+fd_home
+dir=$(fd_expand "$FD_DIR")
 dir=${dir%/}
 
 IFS=/ read -r -a parts <<<"$FD_LINK"
@@ -57,36 +48,18 @@ if [[ ! -d $dir ]]; then
   echo "$FD_DIR is not here" >&2
   exit 1
 fi
-roots=("$(readlink -f -- "$dir")") || exit 1
-for pkgdir in "$dir"/*/; do
-  [[ -d $pkgdir ]] || continue
-  roots+=("$(readlink -f -- "$pkgdir")") || exit 1
-done
-owned() {
-  local r
-  for r in "${roots[@]}"; do
-    [[ $1 == "$r" || $1 == "$r"/* ]] && return 0
-  done
-  return 1
-}
+fd_stow_roots "$dir"
 
-if owned "$parent"; then
+if fd_owned "$parent"; then
   echo "$shown is inside $FD_DIR; left alone" >&2
   exit 1
 fi
 fd_chain "$link"
-into=
-for hop in "${fd_hops[@]}"; do
-  if owned "$hop"; then
-    into=$hop
-    break
-  fi
-done
-if [[ -z $into ]]; then
+if ! fd_stow_hop; then
   echo "$shown no longer points into $FD_DIR; left alone" >&2
   exit 1
 fi
-if [[ -L $into ]]; then
+if [[ -L $fd_hop ]]; then
   echo "$shown leads to a link in $FD_DIR, so it is not stale; left alone" >&2
   exit 1
 fi

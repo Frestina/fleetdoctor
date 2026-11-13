@@ -13,17 +13,8 @@ set -u
 fd_need git
 export GIT_OPTIONAL_LOCKS=0
 
-home=${HOME:-}
-home=${home%/}
-if [[ $home != /* ]]; then
-  echo "HOME is not an absolute path: '${HOME:-}'" >&2
-  exit 1
-fi
-case $FD_PATH in
-  "~") dir=$home ;;
-  "~/"*) dir=$home/${FD_PATH#"~/"} ;;
-  *) dir=$FD_PATH ;;
-esac
+fd_home
+dir=$(fd_expand "$FD_PATH")
 case $FD_RANGE in
   push) range='@{upstream}..HEAD' ;;
   pull) range='HEAD..@{upstream}' ;;

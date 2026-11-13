@@ -11,19 +11,12 @@
 set -u
 fd_need base64
 
-home=${HOME:-}
-home=${home%/}
-if [[ $home != /* ]]; then
-  echo "HOME is not an absolute path: '${HOME:-}'" >&2
+fd_home
+if [[ $FD_PATH != "~/"* ]]; then
+  echo "not a path in \$HOME: $FD_PATH" >&2
   exit 1
 fi
-case $FD_PATH in
-  "~/"*) path=$home/${FD_PATH#"~/"} ;;
-  *)
-    echo "not a path in \$HOME: $FD_PATH" >&2
-    exit 1
-    ;;
-esac
+path=$(fd_expand "$FD_PATH")
 
 if [[ ! -f $path ]]; then
   echo "$FD_PATH is not a file here" >&2

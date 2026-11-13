@@ -39,12 +39,7 @@
 # the collector with an error, so the check reads unknown and never clean.
 set -u
 
-home=${HOME:-}
-home=${home%/}
-if [[ $home != /* ]]; then
-  echo "HOME is not an absolute path: '${HOME:-}'" >&2
-  exit 1
-fi
+fd_home
 bin=$home/.local/bin
 
 # follow <path>: where following the path ends, into state: resolves,
@@ -69,31 +64,12 @@ follow() {
   esac
 }
 
-# The stow dir, and the directories its packages link to, as the stow check
-# sees them.
-roots=()
-owned() {
-  local r
-  for r in "${roots[@]}"; do
-    [[ $1 == "$r" || $1 == "$r"/* ]] && return 0
-  done
-  return 1
-}
+# The stow dir, as the stow check sees it, when it is there.
+fd_roots=()
 if [[ -n $FD_STOW ]]; then
-  case $FD_STOW in
-    "~") dir=$home ;;
-    "~/"*) dir=$home/${FD_STOW#"~/"} ;;
-    *) dir=$FD_STOW ;;
-  esac
+  dir=$(fd_expand "$FD_STOW")
   dir=${dir%/}
-  if [[ -d $dir ]]; then
-    roots=("$(readlink -f -- "$dir")") || exit 1
-    for pkgdir in "$dir"/*/; do
-      [[ -d $pkgdir ]] || continue
-      r=$(readlink -f -- "$pkgdir") || exit 1
-      owned "$r" || roots+=("$r")
-    done
-  fi
+  [[ -d $dir ]] && fd_stow_roots "$dir"
 fi
 
 if [[ ! -d $bin ]]; then
@@ -110,15 +86,15 @@ if [[ ! -d $bin ]]; then
 fi
 
 inside=
-if ((${#roots[@]})); then
+if ((${#fd_roots[@]})); then
   cbin=$(readlink -f -- "$bin") || exit 1
-  owned "$cbin" && inside=stow
+  fd_owned "$cbin" && inside=stow
 fi
 fd_put bin there "$inside"
 
 # Whether the stow check's stale-link scan covers ~/.local/bin, as above.
 scanned=
-if ((${#roots[@]})) && [[ $FD_DEPTH =~ ^[0-9]+$ ]] && ((FD_DEPTH >= 2)) &&
+if ((${#fd_roots[@]})) && [[ $FD_DEPTH =~ ^[0-9]+$ ]] && ((FD_DEPTH >= 2)) &&
   [[ ! -L $bin ]]; then
   dev_local=$(stat -L -c %d -- "$home/.local") || exit 1
   dev_bin=$(stat -c %d -- "$bin") || exit 1
@@ -151,18 +127,15 @@ for l in "${links[@]}"; do
   target=${target%$'\n'x}
   follow "$l"
   stow=
-  if [[ $state == nothing ]] && ((${#roots[@]})); then
+  if [[ $state == nothing ]] && ((${#fd_roots[@]})); then
     fd_chain "$l"
-    for hop in "${fd_hops[@]}"; do
-      if owned "$hop"; then
-        if [[ -L $hop ]]; then
-          stow=dotfiles
-        elif [[ -n $scanned ]]; then
-          stow=stale
-        fi
-        break
+    if fd_stow_hop; then
+      if [[ -L $fd_hop ]]; then
+        stow=dotfiles
+      elif [[ -n $scanned ]]; then
+        stow=stale
       fi
-    done
+    fi
   fi
   fd_put link "${l##*/}" "$target" "$state" "$stow" "$why"
 done

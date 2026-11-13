@@ -14,7 +14,7 @@ from fleetdoctor.checks import Check
 from fleetdoctor.checks.bin import judge
 from fleetdoctor.config import Config
 from fleetdoctor.findings import Finding, Fix
-from fleetdoctor.fix import HELPERS, Refused, Step
+from fleetdoctor.fix import Refused, Step
 
 _HERE = Path(__file__).resolve().parent
 _COLLECTOR = _HERE / "collect.sh"
@@ -43,7 +43,7 @@ def fix(finding: Finding, fix: Fix, config: Config) -> Step:
     if fix.kind != judge.KIND:
         raise Refused(f"{fix.kind} is not supported yet")
     name = _name(finding)
-    return Step(HELPERS.read_text() + _FIX.read_text(),
+    return Step(_FIX.read_text(),
                 {"FD_NAME": name, "FD_SHOWN": finding.subject,
                  "FD_STOW": config.stow.dir if config.stow else ""},
                 recheck=judge.CHECK)

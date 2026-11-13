@@ -1,6 +1,7 @@
 # shellcheck shell=bash
-# Helpers every collector can use. collect.py puts this at the top of each
-# collector, before its variables.
+# Helpers every far-side script can use: collectors, fixes and the reads
+# behind diffs. collect.prepared() puts this at the top of each, before its
+# variables, so each script gets it once and none keeps a copy of its own.
 
 # fd_need <tool>: ends the check as unknown, "<tool> not installed", when the
 # tool is not on the PATH. Call it at the top level of the collector, not
@@ -55,6 +56,100 @@ fd_reaches() {
   local hop
   for hop in "${fd_hops[@]}"; do
     [[ $hop == "$1" ]] && return 0
+  done
+  return 1
+}
+
+# fd_home: $HOME, without a trailing /, into home. Ends the script when it is
+# not an absolute path, so no path is built on it. Call it at the top level,
+# as fd_need.
+fd_home() {
+  home=${HOME:-}
+  home=${home%/}
+  if [[ $home != /* ]]; then
+    echo "HOME is not an absolute path: '${HOME:-}'" >&2
+    exit 1
+  fi
+}
+
+# fd_expand <path>: the path as the config writes it, with a leading ~ made
+# $home (after fd_home). Any other path is printed as it is.
+fd_expand() {
+  case $1 in
+    "~") printf '%s' "$home" ;;
+    "~/"*) printf '%s' "$home/${1#"~/"}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# fd_seen <stat option>... <path>: nothing when stat can look at the path or
+# it is not there; else ends the script with stat's error, since the path may
+# be hidden behind a directory it may not enter.
+fd_seen() {
+  local err
+  if ! err=$(LC_ALL=C stat -c %n "$@" 2>&1); then
+    case $err in
+      *"No such file or directory"* | *"Not a directory"*) ;;
+      *)
+        echo "${err##*$'\n'}" >&2
+        exit 1
+        ;;
+    esac
+  fi
+}
+
+# fd_lines <file> <field>...: one line of facts per line of the file, after
+# the fields given. A file it cannot read ends the script.
+fd_lines() {
+  local file=$1 line
+  shift
+  if [[ ! -f $file || ! -r $file ]]; then
+    echo "cannot read $file" >&2
+    exit 1
+  fi
+  while IFS= read -r line || [[ -n $line ]]; do
+    fd_put "$@" "$line"
+  done <"$file"
+}
+
+# fd_stow_roots <dir>: what "in the stow dir" means, into the array fd_roots:
+# the stow dir (a directory, ~ expanded) resolved, then each directory one of
+# its packages resolves to that is not already in one of those. A path is in
+# the stow dir when fd_owned says so. Every collector and fix of the stow and
+# bin checks takes it from here, so a fix acts on the stow dir its check saw.
+# A path it cannot resolve ends the script.
+fd_stow_roots() {
+  local pkgdir r
+  r=$(readlink -f -- "$1") || exit 1
+  fd_roots=("$r")
+  for pkgdir in "$1"/*/; do
+    [[ -d $pkgdir ]] || continue
+    r=$(readlink -f -- "$pkgdir") || exit 1
+    fd_owned "$r" || fd_roots+=("$r")
+  done
+}
+
+# fd_owned <path>: whether a resolved path is in the stow dir, as
+# fd_stow_roots set it. False before it, or with no stow dir.
+fd_owned() {
+  local r
+  for r in ${fd_roots[@]+"${fd_roots[@]}"}; do
+    [[ $1 == "$r" || $1 == "$r"/* ]] && return 0
+  done
+  return 1
+}
+
+# fd_stow_hop: the first of fd_hops (fd_chain) in the stow dir, into fd_hop:
+# where a path first steps into it. False, with fd_hop empty, when none is.
+fd_stow_hop() {
+  local hop
+  fd_hop=
+  for hop in "${fd_hops[@]}"; do
+    if fd_owned "$hop"; then
+      # shellcheck disable=SC2034 # for the script that called it
+      fd_hop=$hop
+      return 0
+    fi
   done
   return 1
 }

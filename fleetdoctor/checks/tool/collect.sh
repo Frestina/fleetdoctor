@@ -50,23 +50,9 @@
 # collector with an error, so the check reads unknown and never missing.
 set -u
 
-home=${HOME:-}
-home=${home%/}
-if [[ $home != /* ]]; then
-  echo "HOME is not an absolute path: '${HOME:-}'" >&2
-  exit 1
-fi
+fd_home
 # $HOME itself may be a link, and readlink -f gives the path behind it.
 real_home=$(readlink -f -- "$home") || real_home=$home
-
-# expand <path>: the path with a leading ~ made $HOME.
-expand() {
-  case $1 in
-    "~") printf '%s' "$home" ;;
-    "~/"*) printf '%s' "$home/${1#"~/"}" ;;
-    *) printf '%s' "$1" ;;
-  esac
-}
 
 # tilde <path>: an absolute path, written ~/... when inside $HOME.
 tilde() {
@@ -89,22 +75,6 @@ resolve() {
   tilde "$(readlink -m -- "$1")"
 }
 
-# seen <stat option>... <path>: nothing when stat can look at the path or it
-# is not there; else ends the collector with stat's error, since the path may
-# be hidden behind a directory it may not enter.
-seen() {
-  local err
-  if ! err=$(LC_ALL=C stat -c %n "$@" 2>&1); then
-    case $err in
-      *"No such file or directory"* | *"Not a directory"*) ;;
-      *)
-        echo "${err##*$'\n'}" >&2
-        exit 1
-        ;;
-    esac
-  fi
-}
-
 fd_put tool "$FD_NAME"
 
 if [[ -n $FD_COMMAND ]]; then
@@ -122,7 +92,7 @@ if [[ -n $FD_COMMAND ]]; then
       at=$f
       break
     fi
-    seen -L -- "$f"
+    fd_seen -L -- "$f"
   done
   if [[ -z $at ]]; then
     fd_put command missing
@@ -130,7 +100,7 @@ if [[ -n $FD_COMMAND ]]; then
     if [[ -e $at ]]; then
       state=found
     else
-      seen -L -- "$at"
+      fd_seen -L -- "$at"
       state=dangling
     fi
     fd_put command "$state" "$(tilde "$at")" "$(resolve "$at")"
@@ -138,7 +108,7 @@ if [[ -n $FD_COMMAND ]]; then
 fi
 
 if [[ -n $FD_PATH ]]; then
-  path=$(expand "$FD_PATH")
+  path=$(fd_expand "$FD_PATH")
   path=${path%/}
   if [[ -d $path ]]; then
     own=$(readlink -f -- "$(dirname -- "$path")") || exit 1
@@ -147,7 +117,7 @@ if [[ -n $FD_PATH ]]; then
     if [[ -n $FD_VERSION_FILE ]]; then
       vf=$path/$FD_VERSION_FILE
       if [[ ! -e $vf ]]; then
-        seen -- "$vf"
+        fd_seen -- "$vf"
         fd_put version-missing
       elif ! version=$(head -c 1024 -- "$vf" 2>&1); then
         fd_put version-unreadable "${version##*$'\n'}"
@@ -158,10 +128,10 @@ if [[ -n $FD_PATH ]]; then
   elif [[ -e $path ]]; then
     fd_put path other "$(tilde "$path")" "$(resolve "$path")"
   elif [[ -L $path ]]; then
-    seen -L -- "$path"
+    fd_seen -L -- "$path"
     fd_put path dangling "$(tilde "$path")" "$(resolve "$path")"
   else
-    seen -- "$path"
+    fd_seen -- "$path"
     fd_put path missing "$(tilde "$path")"
   fi
 fi

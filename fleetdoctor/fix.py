@@ -65,7 +65,6 @@ COPY_MAX = 64 * 1024
 _MODE = re.compile(r"[0-7]{1,4}")
 # fd_lost and fd_show, for destructive fixes and the reads behind diffs.
 SHOWN = Path(collect.__file__).resolve().parent / "sh" / "shown.sh"
-HELPERS = SHOWN.with_name("helpers.sh")
 # What it takes to run a needs-key fix in front of the user (key.run): its
 # machine, finding, fix and step. Returns None when it exited 0, else why not.
 InFront = Callable[[Machine, Finding, "Fix", "Step"], str | None]

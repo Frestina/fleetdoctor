@@ -608,12 +608,14 @@ class ViewerWithoutAgentTest(ViewerInitTest):
                 self.assertNotIn("without your ssh agent", out)
                 self.assertEqual(self.written(), {"main": "anvil", "ssh_options": options})
 
-    def test_a_closed_stdin_at_the_question_takes_the_default_and_writes_nothing(self):
+    def test_a_closed_stdin_at_the_question_is_no_and_writes_nothing(self):
+        # Enter keeps the option ([Y/n]); the end of input is No (ticket 041).
         before = snapshot(self.fleet.root / "homes")
         code, out, err = self.init("v", "1")
         self.assertEqual(code, 0, out + err)
         self.assertIn(self.KEEP, out)
-        self.assertIn('ssh_options = "-o IdentityAgent=none"\n', out)
+        self.assertIn("Not kept.", out)
+        self.assertNotIn("ssh_options", out)
         self.assertIn("Nothing written.", out)
         self.assertFalse(self.config.exists())
         self.assertEqual(snapshot(self.fleet.root / "homes"), before)

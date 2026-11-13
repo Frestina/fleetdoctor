@@ -11,17 +11,8 @@ set -u
 fd_need sha256sum
 fd_need base64
 
-home=${HOME:-}
-home=${home%/}
-if [[ $home != /* ]]; then
-  echo "HOME is not an absolute path: '${HOME:-}'" >&2
-  exit 1
-fi
-case $FD_DIR in
-  "~") dir=$home ;;
-  "~/"*) dir=$home/${FD_DIR#"~/"} ;;
-  *) dir=$FD_DIR ;;
-esac
+fd_home
+dir=$(fd_expand "$FD_DIR")
 dir=${dir%/}
 
 IFS=/ read -r -a parts <<<"$FD_AT"

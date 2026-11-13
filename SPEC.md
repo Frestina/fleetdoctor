@@ -404,7 +404,10 @@ Notes on the table:
   nothing at all where the package does not belong. A path whose first thing
   in the stow dir is not the package's entry is another package's file, even
   when that thing is a link leading out of the stow dir. A package directory
-  may be a link, and where it points counts as part of the stow dir. Files
+  may be a link, and where it points counts as part of the stow dir. The
+  stow check's collector and every stow and `bin` fix take what is in the
+  stow dir, and `$HOME`, from one copy on the checked machine
+  (`sh/helpers.sh`), so a fix acts on the stow dir its check saw. Files
   stow would ignore are
   skipped, with stow's own rules: the package's `.stow-local-ignore`, else
   `~/.stow-global-ignore`, else stow's built-in list. Not stowed and partly
@@ -776,7 +779,8 @@ In detail:
   with a message before any call is made, never cut short.
 - `fleetdoctor fix` asks about every finding named first, and then carries
   out those it was told yes to, so each machine's fixes go in one call. Only
-  `y` or `yes` is yes. Every finding named must be current, not already
+  `y` or `yes` is yes. Ctrl-C at any of its questions is No to every
+  finding, those already told yes too: nothing runs. Every finding named must be current, not already
   fixed, and have a fix it supports, or nothing runs.
 - `file.copy` to a machine without the file reads it from the source in a
   call of its own, which changes nothing, and copies it only when it still
@@ -1061,9 +1065,12 @@ On the main machine, in detail:
   one with no stow dir in a note; neither counts either way. Other drift
   is not asked about; init says how much the first `fleetdoctor check`
   will report.
-- **Answers**: Enter takes the default shown (`[Y/n]`, `[y/N]`, `[S/o]`),
-  and no more input takes it too, so a closed stdin writes nothing. The
-  check, writing and the timers default to no; "shared" is the default
+- **Answers**: Enter takes the default shown (`[Y/n]`, `[y/N]`, `[S/o]`).
+  No more input is No to a yes-or-no question, even where Enter is yes, and
+  takes the default of any other, so a closed stdin writes nothing. Ctrl-C
+  at any question before the config is written ends `init` with nothing
+  written, exit 0; at the timers, it is No (see [Questions](#questions)).
+  The check, writing and the timers default to no; "shared" is the default
   answer to a difference, as it is the config's.
 - **Writing**: the config is a new file, mode 600, written only when it
   loads, never over anything already at its path, not even a link to
@@ -1165,6 +1172,17 @@ Exit codes, the same on the main machine and on a viewer:
   that cannot reach the main machine. Nothing is printed on stdout, and
   whoever called the command must show it as an error, never as clean.
 
+### Questions
+
+Every question Fleet doctor asks (`fix`, `init`, `uninstall`, and the
+lingering offer of `timers install`) is asked the same way (rule 2). Only `y`
+or `yes` is yes to a `[y/N]` or `[Y/n]` question, and Enter takes the default
+shown. The end of input is No, even where Enter is yes. Ctrl-C at a question
+is No too, and the command asks nothing more: it says what it did not
+change (`nothing fixed`, `Nothing written.`, `Not installed`, `nothing
+removed`, `lingering not changed`) and exits as it does for No, with no
+traceback.
+
 ### Removing it
 
 `install.sh` adds only the link `~/.local/bin/fleetdoctor`; everything else
@@ -1179,7 +1197,8 @@ conventions ask of every tool:
   only when no other Fleet tool's folder is left in `~/.config/fleet/`; and
   `~/.local/bin/fleetdoctor` when it links to this checkout's
   `bin/fleetdoctor`. What is not there is not listed.
-- It asks once, `[y/N]`, and only `y` or `yes` removes anything. With no
+- It asks once, `[y/N]`, and only `y` or `yes` removes anything; Ctrl-C
+  there is No (see [Questions](#questions)). With no
   terminal to ask on, it refuses, exit 2, and removes nothing; there is no
   flag that answers for the user (rule 2).
 - The timers go first, stopped and disabled, so no run starts after; when

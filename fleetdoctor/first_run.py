@@ -32,13 +32,12 @@ is.
 import os
 import re
 import subprocess
-import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fleetdoctor import checks, collect, config, run, show, timers, viewer
+from fleetdoctor import ask, checks, collect, config, run, show, timers, viewer
 from fleetdoctor.checks import fields, shown
 from fleetdoctor.checks.stow import judge as stow_judge
 from fleetdoctor.config import Config, Machine, Stow
@@ -381,23 +380,8 @@ def _tool_question(rule: ToolRule, found, unknown, seen: Seen,
         lambda: setattr(rule, "machines", have))]
 
 
-# Asking.
-
-
-def _answer(prompt: str) -> str | None:
-    """The line typed, stripped, or None when there is no more input."""
-    print(prompt, end="", flush=True)
-    line = sys.stdin.readline()
-    if not line.endswith("\n"):
-        print()  # no line was typed, so end the prompt's
-    return line.strip() if line else None
-
-
-def _yes(prompt: str, default: bool = False) -> bool:
-    answer = _answer(f"{prompt} {'[Y/n]' if default else '[y/N]'} ")
-    if not answer:
-        return default
-    return answer.lower() in ("y", "yes")
+# Asking, through ask: Ctrl-C at any question before the config is written
+# ends init there, with nothing written (init and viewer_init).
 
 
 def _stow_dir(home: Path) -> str | None:
@@ -405,10 +389,10 @@ def _stow_dir(home: Path) -> str | None:
     if found is not None:
         why = (f"{links} link{'s' if links != 1 else ''} in your home lead there"
                if links else "nothing links into it yet")
-        if _yes(f"Your dotfiles look to be in {show.plain(found)} ({why}). "
+        if ask.yes(f"Your dotfiles look to be in {show.plain(found)} ({why}). "
                 "Check them as a stow dir?", default=True):
             return found
-    answer = _answer("Stow dir, such as ~/dotfiles, or Enter for none: ")
+    answer = ask.answer("Stow dir, such as ~/dotfiles, or Enter for none: ")
     if not answer:
         return None
     if not (answer.startswith(("~/", "/")) and expand(answer, home).is_dir()):
@@ -438,7 +422,7 @@ def _ask(q: Question) -> bool:
     print(f"  s) shared: {'; '.join(promised)}")
     print(f"  o) only on {', '.join(q.have)}: {show.plain(q.rule)}")
     while True:
-        answer = _answer("Shared or only? [S/o] ")
+        answer = ask.answer("Shared or only? [S/o] ")
         if not answer or answer.lower() in ("s", "shared"):
             return False
         if answer.lower() in ("o", "only"):
@@ -461,7 +445,7 @@ def _check(p: Proposal) -> None:
     """With the user's permission, check once and ask about each difference."""
     if len(p.machines) < 2:
         return
-    if not _yes(f"\nCheck {', '.join(p.machines)} once now, to ask about what differs "
+    if not ask.yes(f"\nCheck {', '.join(p.machines)} once now, to ask about what differs "
                 "between them? One read-only call to each; it changes nothing."):
         return
     cfg = p.config()
@@ -563,7 +547,7 @@ def _without_agent(main: str, options: str, path: Path) -> str:
               "under your user manager, which may have the same agent: a locked agent "
               "would make each call wait, and one that asks before each use of a key "
               f"would ask every 10 minutes. With {_NO_AGENT} the calls never use it.")
-        if _yes(f"Keep {_NO_AGENT} in the config?", default=True):
+        if ask.yes(f"Keep {_NO_AGENT} in the config?", default=True):
             return tried
         print("Not kept.")
         return options
@@ -593,7 +577,7 @@ def _main_label() -> str:
     for i, name in enumerate(names, 1):
         print(f"  {i}) {name}")
     while True:
-        answer = _answer("Which one is the main machine? Number: ")
+        answer = ask.answer("Which one is the main machine? Number: ")
         if answer is None:
             raise InitError("no main machine given; nothing written")
         if answer.isdigit() and 1 <= int(answer) <= len(names):
@@ -605,7 +589,7 @@ def _main_label() -> str:
 def _ssh_options(main: str, path: Path) -> str | None:
     """Options to try, which the config takes; None to stop."""
     while True:
-        answer = _answer("ssh options to try, such as -o IdentityAgent=none, or Enter "
+        answer = ask.answer("ssh options to try, such as -o IdentityAgent=none, or Enter "
                          "to stop: ")
         if not answer:
             return None
@@ -640,15 +624,15 @@ def viewer_init(path: Path) -> int:
     text = viewer_text(main, options)
     print(f"\nThe config for {path}:\n")
     print(text)
-    if not _yes(f"Write it to {path}?"):
+    if not ask.yes(f"Write it to {path}?"):
         print("Nothing written.")
         return 0
     config.create(text, path)
     print(f"Written to {path}; every fleetdoctor command here now goes to {main}.")
 
-    if _yes("\nInstall the notification timer, which raises "
-            f"{main}'s news here as desktop notifications every 10 minutes?",
-            default=True):
+    if _after_writing("\nInstall the notification timer, which raises "
+                      f"{main}'s news here as desktop notifications every 10 "
+                      "minutes?", default=True):
         try:
             timers.install(timers.NOTIFY)
         except timers.TimersError as e:
@@ -694,7 +678,7 @@ def _machines() -> tuple[Machine, ...]:
 
 def _is_viewer() -> bool:
     while True:
-        answer = _answer("Is this the main machine, which holds the config and checks "
+        answer = ask.answer("Is this the main machine, which holds the config and checks "
                          "the others, or a viewer, which asks the main machine? [M/v] ")
         if not answer or answer.lower() in ("m", "main"):
             return False
@@ -703,13 +687,28 @@ def _is_viewer() -> bool:
         print("  m or v")
 
 
+def _after_writing(prompt: str, default: bool = False) -> bool:
+    """ask.yes, for a question after the config is written: Ctrl-C is No."""
+    try:
+        return ask.yes(prompt, default)
+    except ask.Stopped:
+        return False
+
+
 def init() -> int:
     path = config.config_path()
     if os.path.lexists(path):
         raise InitError(f"there is a config at {path} already, and init never replaces "
                         "one; fleetdoctor edit changes it")
-    if _is_viewer():
-        return viewer_init(path)
+    try:
+        return viewer_init(path) if _is_viewer() else _main_init(path)
+    except ask.Stopped:
+        print("Nothing written.")
+        return 0
+
+
+def _main_init(path: Path) -> int:
+    """First run on the main machine."""
     print()
     home = Path.home()
     print("Fleet doctor looks around this machine and proposes a config for you to "
@@ -733,7 +732,7 @@ def init() -> int:
     hosts = config.hosts_path()
     new_hosts = not os.path.lexists(hosts)
     also = f", and the list of machines to {hosts}" if new_hosts else ""
-    if not _yes(f"Write it to {path}{also}?"):
+    if not ask.yes(f"Write it to {path}{also}?"):
         print("Nothing written.")
         return 0
     if new_hosts:
@@ -745,8 +744,8 @@ def init() -> int:
     config.create(text, path)
     print(f"Written to {path}; fleetdoctor edit changes it, fleetdoctor check checks.")
 
-    if _yes("\nInstall the timers: the hourly run, and the retry of unreachable "
-            "machines every 5 minutes?"):
+    if _after_writing("\nInstall the timers: the hourly run, and the retry of "
+                      "unreachable machines every 5 minutes?"):
         try:
             timers.install()
         except timers.TimersError as e:

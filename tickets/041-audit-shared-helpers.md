@@ -57,12 +57,12 @@ audit of 2026-11-13.
 
 ## Done when
 
-- [ ] No far-side script holds its own copy of the HOME check, the `~`
+- [x] No far-side script holds its own copy of the HOME check, the `~`
       expansion, or the stow roots and `owned()` logic; a grep in a test
       or the commit shows it.
-- [ ] Each difference found between the stow copies is named in the commit
+- [x] Each difference found between the stow copies is named in the commit
       message, with the test that settles it.
-- [ ] `helpers.sh` appears once in a stow and a bin fix script.
-- [ ] A test for each of the four prompts: Ctrl-C and a closed stdin are
+- [x] `helpers.sh` appears once in a stow and a bin fix script.
+- [x] A test for each of the four prompts: Ctrl-C and a closed stdin are
       No, with no traceback and nothing changed.
-- [ ] 039's tests pass unchanged.
+- [x] 039's tests pass unchanged.

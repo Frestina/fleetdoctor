@@ -17,17 +17,8 @@
 set -u
 fd_need stow
 
-home=${HOME:-}
-home=${home%/}
-if [[ $home != /* ]]; then
-  echo "HOME is not an absolute path: '${HOME:-}'" >&2
-  exit 1
-fi
-case $FD_DIR in
-  "~") dir=$home ;;
-  "~/"*) dir=$home/${FD_DIR#"~/"} ;;
-  *) dir=$FD_DIR ;;
-esac
+fd_home
+dir=$(fd_expand "$FD_DIR")
 dir=${dir%/}
 if [[ $FD_PACKAGE == */* || $FD_PACKAGE == -* || $FD_PACKAGE == . || $FD_PACKAGE == .. ]]; then
   echo "not a stow package name: $FD_PACKAGE" >&2

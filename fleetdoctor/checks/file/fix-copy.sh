@@ -23,19 +23,13 @@ set -u
 fd_need base64
 fd_need sha256sum
 
-home=${HOME:-}
-home=${home%/}
-if [[ $home != /* ]]; then
-  echo "HOME is not an absolute path: '${HOME:-}'" >&2
+fd_home
+if [[ $FD_PATH != "~/"* ]]; then
+  echo "not a path in \$HOME: $FD_PATH" >&2
   exit 1
 fi
-case $FD_PATH in
-  "~/"*) rel=${FD_PATH#"~/"} ;;
-  *)
-    echo "not a path in \$HOME: $FD_PATH" >&2
-    exit 1
-    ;;
-esac
+path=$(fd_expand "$FD_PATH")
+rel=${path#"$home"/}
 IFS=/ read -r -a parts <<<"$rel"
 for p in "${parts[@]}"; do
   if [[ -z $p || $p == . || $p == .. ]]; then
@@ -43,7 +37,6 @@ for p in "${parts[@]}"; do
     exit 1
   fi
 done
-path=$home/$rel
 if [[ ! $FD_MODE =~ ^[0-7]{1,4}$ ]]; then
   echo "not a file mode: $FD_MODE" >&2
   exit 1

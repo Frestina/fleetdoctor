@@ -15,7 +15,7 @@ from fleetdoctor.checks import CONTROL, Check, fields, shown
 from fleetdoctor.checks.stow import judge
 from fleetdoctor.config import Config, Stow
 from fleetdoctor.findings import Finding, Fix
-from fleetdoctor.fix import HELPERS, SHOWN, Refused, Step, in_home
+from fleetdoctor.fix import SHOWN, Refused, Step, in_home
 
 _HERE = Path(__file__).resolve().parent
 _COLLECTOR = _HERE / "collect.sh"
@@ -50,7 +50,7 @@ def fix(finding: Finding, fix: Fix, config: Config) -> Step:
     if stow is None:
         raise Refused("the config has no [stow] now")
     if fix.kind == "stow.remove-stale-link":
-        return Step(HELPERS.read_text() + _FIX_STALE.read_text(),
+        return Step(_FIX_STALE.read_text(),
                     {"FD_DIR": stow.dir, "FD_LINK": in_home(finding.subject)},
                     recheck=judge.CHECK)
     if fix.kind in _IN_THE_WAY:

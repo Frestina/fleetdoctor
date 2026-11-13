@@ -27,7 +27,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from fleetdoctor import config, results
+from fleetdoctor import ask, config, results
 from fleetdoctor.show import EXIT_ATTENTION, EXIT_CLEAN, EXIT_ERROR
 
 MARK = "# Written by fleetdoctor timers install; fleetdoctor timers remove removes it."
@@ -157,7 +157,7 @@ def ours(path: Path) -> bool:
         return False
 
 
-def _there(path: Path) -> bool:
+def there(path: Path) -> bool:
     """Whether anything is at path, a broken link included."""
     return path.exists() or path.is_symlink()
 
@@ -209,15 +209,6 @@ def linger() -> tuple[bool | None, str]:
     return answer == "yes", ""
 
 
-def _yes(prompt: str) -> bool:
-    """Ask; only y or yes is a yes, and no answer is No."""
-    print(f"{prompt} [y/N] ", end="", flush=True)
-    answer = sys.stdin.readline()
-    if not answer.endswith("\n"):
-        print()  # no line was typed, so end the prompt's
-    return answer.strip().lower() in ("y", "yes")
-
-
 def install(which: Sequence[Timer] = TIMERS) -> int:
     """Write the units, start the timers, and offer to turn lingering on
     (not for the notification timer)."""
@@ -225,7 +216,7 @@ def install(which: Sequence[Timer] = TIMERS) -> int:
     where = unit_dir()
     for name in files(which):
         path = where / name
-        if _there(path) and not ours(path):
+        if there(path) and not ours(path):
             raise TimersError(f"{path} is there and fleetdoctor did not write it; "
                               "nothing was installed")
     where.mkdir(parents=True, exist_ok=True)
@@ -247,7 +238,11 @@ def install(which: Sequence[Timer] = TIMERS) -> int:
         return 0
     print("lingering is off. " + WHY if on is False else
           f"cannot tell whether lingering is on: {why}. " + WHY)
-    if not _yes("Turn lingering on now, with loginctl enable-linger?"):
+    try:
+        said = ask.yes("Turn lingering on now, with loginctl enable-linger?")
+    except ask.Stopped:
+        said = False
+    if not said:
         print("lingering not changed; loginctl enable-linger turns it on later")
         return 0
     done = _run("loginctl", "enable-linger")
@@ -264,7 +259,7 @@ def found(which: Sequence[Timer] = TIMERS) -> tuple[list[Path], list[Path]]:
     where = unit_dir()
     mine = [where / n for n in files(which) if ours(where / n)]
     others = [where / n for n in files(which) if where / n not in mine
-              and _there(where / n)]
+              and there(where / n)]
     return mine, others
 
 
@@ -311,7 +306,7 @@ def status(which: Sequence[Timer] = TIMERS) -> int:
             ready = False
             missing = "partly installed" if any(installed) else "not installed"
             foreign = [str(where / n) for n, mine in zip((t.service, t.timer), installed)
-                       if not mine and _there(where / n)]
+                       if not mine and there(where / n)]
             also = f"; fleetdoctor did not write {', '.join(foreign)}" if foreign else ""
             print(f"{label}: {missing}{also}")
             continue

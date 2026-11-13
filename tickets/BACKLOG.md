@@ -264,3 +264,14 @@ Paths already ruled out are not here; they are under
   It covers later copies from the main machine, but not the one just said
   yes to, and nothing says so. Saying "it does not cover copies from
   <source>" beside "approved file.copy on <m>" would do. Found in 040.
+- **Two more far-side copies.** `stow/collect.sh`'s `found()` and the find
+  loop in `bin/collect.sh` read find's paths and exit code the same way, and
+  `bin/collect.sh`'s `follow()` and `fix-remove-dangling-link.sh` sort
+  stat's errors into "leads to nothing" the same way. Each pair agrees
+  today; an `fd_found` and an `fd_follow` in `sh/helpers.sh` would keep
+  them so. Found in 041.
+- **Ctrl-C between questions.** 041 makes Ctrl-C at a question No. Ctrl-C
+  while `init` checks the machines, while `fix` fetches a diff, or while
+  `uninstall` removes still ends in a traceback and exit 130 (`cli.main`
+  catches `Exception`, not `KeyboardInterrupt`). `uninstall` already
+  catches it while it waits for the locks. Found in 041.

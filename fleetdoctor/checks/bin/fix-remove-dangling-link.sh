@@ -13,12 +13,7 @@
 # A link already gone is nothing to do.
 set -u
 
-home=${HOME:-}
-home=${home%/}
-if [[ $home != /* ]]; then
-  echo "HOME is not an absolute path: '${HOME:-}'" >&2
-  exit 1
-fi
+fd_home
 if [[ -z $FD_NAME || $FD_NAME == */* || $FD_NAME == . || $FD_NAME == .. ]]; then
   echo "not a name directly in ~/.local/bin" >&2
   exit 1
@@ -49,29 +44,15 @@ case $err in
 esac
 
 if [[ -n $FD_STOW ]]; then
-  case $FD_STOW in
-    "~") dir=$home ;;
-    "~/"*) dir=$home/${FD_STOW#"~/"} ;;
-    *) dir=$FD_STOW ;;
-  esac
+  dir=$(fd_expand "$FD_STOW")
   dir=${dir%/}
   if [[ -d $dir ]]; then
-    roots=("$(readlink -f -- "$dir")") || exit 1
-    for pkgdir in "$dir"/*/; do
-      [[ -d $pkgdir ]] || continue
-      roots+=("$(readlink -f -- "$pkgdir")") || exit 1
-    done
+    fd_stow_roots "$dir"
     fd_chain "$link"
-    for hop in "${fd_hops[@]}"; do
-      for r in "${roots[@]}"; do
-        [[ $hop == "$r" || $hop == "$r"/* ]] || continue
-        if [[ -L $hop ]]; then
-          echo "$shown is the dotfiles' link; left alone" >&2
-          exit 1
-        fi
-        break 2
-      done
-    done
+    if fd_stow_hop && [[ -L $fd_hop ]]; then
+      echo "$shown is the dotfiles' link; left alone" >&2
+      exit 1
+    fi
   fi
 fi
 

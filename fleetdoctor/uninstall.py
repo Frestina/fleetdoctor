@@ -34,7 +34,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fleetdoctor import config, locks, news, results, timers
+from fleetdoctor import ask, config, locks, news, results, timers
 from fleetdoctor.show import EXIT_ATTENTION, EXIT_CLEAN
 
 # Seconds between tries while a run, retry or fix holds a lock.
@@ -71,11 +71,6 @@ def tilde(path: Path | str) -> str:
     return "~" + path[len(home):] if path.startswith(home + "/") else path
 
 
-def _there(path: Path) -> bool:
-    """Whether anything is at path, a broken link included."""
-    return path.exists() or path.is_symlink()
-
-
 def _through_link(path: Path, base: Path) -> Path | None:
     """The link path is reached through, from its parent up to base, or None."""
     for p in path.parents:
@@ -106,7 +101,7 @@ def other_tools() -> list[Path]:
 
 
 def _folder(plan: Plan, path: Path, base: Path, what: str) -> None:
-    if not _there(path):
+    if not timers.there(path):
         return
     if via := _through_link(path, base):
         plan.left.append(f"{tilde(path)}: it is in {tilde(path.resolve())}, through the "
@@ -123,7 +118,7 @@ def _folder(plan: Plan, path: Path, base: Path, what: str) -> None:
 
 def _hosts(plan: Plan) -> None:
     hosts = config.hosts_path()
-    if not _there(hosts):
+    if not timers.there(hosts):
         return
     if others := other_tools():
         plan.left.append(f"{tilde(hosts)}, for the other Fleet tools here "
@@ -147,7 +142,8 @@ def _main_machine() -> bool:
         return not config.load().is_viewer
     except config.ConfigError:
         pass
-    return _there(results.state_dir() / results.FILE) or bool(timers.found(timers.TIMERS)[0])
+    return (timers.there(results.state_dir() / results.FILE)
+            or bool(timers.found(timers.TIMERS)[0]))
 
 
 def plan() -> Plan:
@@ -230,18 +226,6 @@ def _terminal() -> bool:
         return False
 
 
-def _yes(prompt: str) -> bool:
-    """Ask; only y or yes is a yes, and no answer is No."""
-    print(f"{prompt} [y/N] ", end="", flush=True)
-    try:
-        answer = sys.stdin.readline()
-    except KeyboardInterrupt:
-        answer = ""
-    if not answer.endswith("\n"):
-        print()  # no line was typed, so end the prompt's
-    return answer.strip().lower() in ("y", "yes")
-
-
 def run() -> int:
     """List, ask, remove. 0 when it removed what it listed or the answer was
     No, 1 when something listed could not be removed."""
@@ -263,7 +247,11 @@ def run() -> int:
         _notes(p)
         return EXIT_CLEAN
     print()
-    if not _yes("Remove all of what it added?"):
+    try:
+        said = ask.yes("Remove all of what it added?")
+    except ask.Stopped:
+        said = False
+    if not said:
         print("nothing removed")
         return EXIT_CLEAN
 

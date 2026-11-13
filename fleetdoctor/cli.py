@@ -16,7 +16,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from fleetdoctor import (__version__, approve, checks, collect, config, diff, findings,
+from fleetdoctor import (__version__, approve, ask, checks, collect, config, diff, findings,
                          first_run, fix, key, news, notify, results, run, show, timers,
                          uninstall, viewer)
 from fleetdoctor.show import EXIT_ERROR
@@ -421,10 +421,14 @@ def _fix(args) -> int:
         raise _Error(f"{e}; nothing was run") from None
 
     said_yes = []
-    for finding, fixes in offered:
-        chosen = _ask(finding, fixes, shown.get(finding.id))
-        if chosen is not None:
-            said_yes.append((finding, chosen))
+    try:
+        for finding, fixes in offered:
+            chosen = _ask(finding, fixes, shown.get(finding.id))
+            if chosen is not None:
+                said_yes.append((finding, chosen))
+    except ask.Stopped:
+        # Ctrl-C: No to every finding, those already answered yes too.
+        said_yes = []
     if not said_yes:
         print("nothing fixed")
         return 0
@@ -616,7 +620,8 @@ def _fix_approved(args) -> int:
 
 def _ask(finding: findings.Finding, fixes: Sequence[findings.Fix],
          shown: diff.Diff | None) -> findings.Fix | None:
-    """The fix the user says yes to, or None. Anything not asked for is No.
+    """The fix the user says yes to, or None. Anything not asked for is No,
+    and so is the end of input; Ctrl-C is ask.Stopped.
 
     One fix is yes only with y or yes. Among several, the answer is a fix's
     number or kind.
@@ -630,18 +635,11 @@ def _ask(finding: findings.Finding, fixes: Sequence[findings.Fix],
                 f"({x.kind}, {x.fix_class.replace('_', ' ')})")
 
     if len(fixes) == 1:
-        print(f"fix: {what(fixes[0])}? [y/N] ", end="", flush=True)
-    else:
-        for n, x in enumerate(fixes, 1):
-            print(f"  {n}) {what(x)}")
-        numbers = "/".join(str(n) for n in range(1, len(fixes) + 1))
-        print(f"fix with which? [{numbers}/N] ", end="", flush=True)
-    answer = sys.stdin.readline()
-    if not answer.endswith("\n"):
-        print()  # no line was typed, so end the prompt's
-    answer = answer.strip().lower()
-    if len(fixes) == 1:
-        return fixes[0] if answer in ("y", "yes") else None
+        return fixes[0] if ask.yes(f"fix: {what(fixes[0])}?") else None
+    for n, x in enumerate(fixes, 1):
+        print(f"  {n}) {what(x)}")
+    numbers = "/".join(str(n) for n in range(1, len(fixes) + 1))
+    answer = (ask.answer(f"fix with which? [{numbers}/N] ") or "").lower()
     for n, x in enumerate(fixes, 1):
         if answer in (str(n), x.kind):
             return x
