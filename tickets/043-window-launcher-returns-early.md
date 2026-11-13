@@ -55,15 +55,15 @@ its re-check is done.
 
 ## Done when
 
-- [ ] A test with a fake terminal that starts the window's script in the
+- [x] A test with a fake terminal that starts the window's script in the
       background and exits 0 at once: the fix waits, reads the script's exit
       code, and the re-check runs after the command ended. The machine's
       lock is held the whole time (a second taker waiting on it, as other
       lock tests do).
-- [ ] The same where the command exits 0 and the re-check no longer finds
+- [x] The same where the command exits 0 and the re-check no longer finds
       the finding: `fixed`.
-- [ ] A fake terminal that exits at once and whose script never writes:
+- [x] A fake terminal that exits at once and whose script never writes:
       `failed`, "no exit code from the window", after the limit (patched
       short), and the lock is released then.
-- [ ] A status file written half-way is never read as an exit code.
-- [ ] The existing needs-key tests pass unchanged.
+- [x] A status file written half-way is never read as an exit code.
+- [x] The existing needs-key tests pass unchanged.

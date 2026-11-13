@@ -691,7 +691,14 @@ classed by default.
   so Fleet doctor waits for the exit code the window passes back, not for
   the launcher: up to 10 minutes, still holding the lock, and then reads
   `failed`, "no exit code from the window", leaving what the window uses in
-  place until it is closed. `fleetdoctor` lists a needs-key fix
+  place; a later needs-key fix removes it a day on. The window writes its
+  exit codes to a temp file and renames it into place, so a half-written
+  one is never read. A launcher that exits 0 gets 5 seconds for its window
+  to start. A window that does not start in that time, or that is closed
+  while the command runs, is `failed` without the wait, "the terminal
+  window closed before it finished". Ctrl-C while Fleet doctor waits does
+  nothing, as while a command runs in its own terminal: closing the window
+  ends the wait. `fleetdoctor` lists a needs-key fix
   of an open or failed finding as "waiting for you".
 
   From a viewer, the key is on the viewer, so the main machine hands the

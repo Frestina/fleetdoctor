@@ -18,7 +18,10 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -289,6 +292,160 @@ class WindowTest(KeyTest):
         self.assertEqual(code, 2)
         self.assertIn("no terminal to run it in", err)
         self.assertEqual(len(self.fleet.calls()), calls)
+
+    # A launcher that hands the window on and returns at once (ticket 043).
+
+    EARLY = '"$@" >/dev/null 2>&1 &\nexit 0'
+
+    def slow_ssh(self, exit_with=None):
+        """An ssh in front of the fake one. The command in the window (ssh -t)
+        notes start, starts a second taker of crate's lock, which notes took
+        once it has it, waits a little, runs (or exits exit_with) and notes
+        end. Fleet doctor's own calls note call. Returns the notes' path."""
+        q = shlex.quote
+        notes = self.fleet.root / "notes"
+        lock = self.state / "locks" / "crate.lock"
+        real = q(str(BIN / "ssh"))
+        taker = ("import fcntl, sys; f = open(sys.argv[1], 'a'); "
+                 "fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], 'a').write('took\\n')")
+        run = f'{real} "$@"; rc=$?' if exit_with is None else f"rc={exit_with}"
+        (self.bin / "ssh").write_text(
+            "#!/usr/bin/env bash\n"
+            f"notes={q(str(notes))}\n"
+            "if [[ $1 == -t ]]; then\n"
+            '  echo start >>"$notes"\n'
+            f'  {q(sys.executable)} -c {q(taker)} {q(str(lock))} "$notes" &\n'
+            "  sleep 2\n"
+            f"  {run}\n"
+            '  echo end >>"$notes"\n'
+            '  exit "$rc"\n'
+            "fi\n"
+            'echo call >>"$notes"\n'
+            f'exec {real} "$@"\n')
+        (self.bin / "ssh").chmod(0o755)
+        return notes
+
+    def took(self, notes):
+        """The notes, once the second taker got the lock."""
+        deadline = time.monotonic() + 10
+        while "took" not in notes.read_text().split() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return notes.read_text().split()
+
+    def test_a_launcher_that_returns_at_once_is_waited_for(self):
+        self.terminal("xdg-terminal-exec", body=self.EARLY)
+        notes = self.slow_ssh(exit_with=3)
+        code, out, err, _ = self.fix(PULL, stdin=io.StringIO("y\n"))
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(out.count("waiting for the window to finish\n"), 1, out)
+        # The window's exit code, not the launcher's.
+        self.assertIn(f"failed {PULL}: it exited 3", out)
+        # The re-check ran once the command had ended, and the lock was
+        # held all along: the second taker got it only after the re-check.
+        self.assertEqual(self.took(notes), ["start", "end", "call", "took"])
+        self.assertEqual(self.states(), {PULL: "failed"})
+
+    def test_a_launcher_that_returns_at_once_and_a_command_that_works(self):
+        self.terminal("xdg-terminal-exec", body=self.EARLY)
+        notes = self.slow_ssh()
+        code, out, err, _ = self.fix(PULL, stdin=io.StringIO("y\n"))
+        self.assertEqual(code, 0, out + err)
+        self.assertIn(f"fixed {PULL}", out)
+        self.assertEqual(self.head("crate"), self.head("bench"))
+        self.assertEqual(self.took(notes), ["start", "end", "call", "took"])
+        self.assertEqual(self.states(), {PULL: "fixed"})
+
+    def scratch_here(self):
+        """Puts key's scratch directories in the fleet's root, and returns
+        where."""
+        tmp = self.fleet.root / "tmp"
+        tmp.mkdir()
+        self.enterContext(mock.patch.object(key, "_scratch_parent", lambda: tmp))
+        return tmp
+
+    def test_a_window_that_never_writes_is_failed_at_the_limit(self):
+        tmp = self.scratch_here()
+        # Its script started ($5 is the status file) and never got further.
+        self.terminal("xdg-terminal-exec", body=': >"$5.started"\nexit 0')
+        lock = self.state / "locks" / "crate.lock"
+        free = []
+
+        def looking(seconds):
+            # Each look at the status file while it waits: is the lock held?
+            with locks.held(lock, wait=0) as got:
+                free.append(got)
+            time.sleep(seconds)
+        clock = types.SimpleNamespace(monotonic=time.monotonic, time=time.time, sleep=looking)
+        start = time.monotonic()
+        with mock.patch.object(key, "_WINDOW_LIMIT", 1.5), mock.patch.object(key, "_POLL", 0.2), \
+                mock.patch.object(key, "time", clock):
+            code, out, err, _ = self.fix(PULL, stdin=io.StringIO("y\n"))
+        self.assertGreaterEqual(time.monotonic() - start, 1.5)
+        self.assertEqual(code, 1, out + err)
+        self.assertIn(f"failed {PULL}: no exit code from the window", out)
+        self.assertEqual(self.states(), {PULL: "failed"})
+        # Held while it waited, released after.
+        self.assertTrue(free)
+        self.assertNotIn(True, free)
+        with locks.held(lock, wait=0) as got:
+            self.assertTrue(got)
+        # What the window writes into stays for it.
+        [left] = tmp.iterdir()
+        self.assertTrue((left / "status.started").exists())
+        self.assertTrue((left / key._OPEN).exists())
+
+    def test_a_status_file_written_half_way_is_never_read(self):
+        # The codes as far as written, beside the status file, never renamed in.
+        self.scratch_here()
+        self.terminal("xdg-terminal-exec",
+                      body=': >"$5.started"\nprintf "0 " >"$5.part"\nexit 0')
+        with mock.patch.object(key, "_WINDOW_LIMIT", 1), mock.patch.object(key, "_POLL", 0.1):
+            code, out, err, _ = self.fix(PULL, stdin=io.StringIO("y\n"))
+        self.assertEqual(code, 1, out + err)
+        self.assertIn(f"failed {PULL}: no exit code from the window", out)
+
+    def test_a_window_closed_while_the_command_runs_is_failed_at_once(self):
+        # The command in the window hangs up its window's shell, as closing
+        # the window would, and ends as ssh would on the hangup.
+        self.terminal("xdg-terminal-exec", body=self.EARLY)
+        (self.bin / "ssh").write_text(
+            '#!/usr/bin/env bash\n[[ $1 == -t ]] || exec '
+            f'{shlex.quote(str(BIN / "ssh"))} "$@"\nkill -HUP "$PPID"\nexit 129\n')
+        (self.bin / "ssh").chmod(0o755)
+        start = time.monotonic()
+        code, out, err, _ = self.fix(PULL, stdin=io.StringIO("y\n"))
+        self.assertLess(time.monotonic() - start, 30)
+        self.assertEqual(code, 1, out + err)
+        self.assertIn(f"failed {PULL}: the terminal window closed before it finished "
+                      "(xdg-terminal-exec exited 0)", out)
+
+
+class ScratchTest(unittest.TestCase):
+    """key.scratch: where a window writes its exit codes."""
+
+    def setUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.tmp = Path(tmp)
+        self.enterContext(mock.patch.object(key, "_scratch_parent", lambda: self.tmp))
+
+    def test_removed_after(self):
+        with key.scratch() as path:
+            (path / "status").write_text("0 ")
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_one_left_for_its_window_goes_a_day_on(self):
+        with key.scratch() as old:
+            (old / key._OPEN).touch()
+        with key.scratch() as recent:
+            (recent / key._OPEN).touch()
+        day_ago = time.time() - key._SCRATCH_KEEP - 60
+        os.utime(old, (day_ago, day_ago))
+        other = self.tmp / "something-else"
+        other.mkdir()
+        os.utime(other, (day_ago, day_ago))
+        with key.scratch():
+            pass
+        self.assertEqual(sorted(self.tmp.iterdir()), sorted([recent, other]))
 
 
 class PushTest(KeyTest):

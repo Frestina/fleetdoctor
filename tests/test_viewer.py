@@ -302,6 +302,21 @@ class NeedsKeyFromViewerTest(ViewerTest):
                                     socket.gethostname(), "fixed"])
         self.assertEqual(list((self.state() / cli.HANDED).iterdir()), [])
 
+    def test_a_launcher_that_returns_at_once_is_waited_for_before_the_re_check(self):
+        # The window outlives its launcher; the marker is there only once the
+        # command ended, so the main machine's re-check, in the viewer's
+        # second call, finds it only if the viewer waited for the window.
+        self.main_config(fix_="sleep 2; touch ~/marker", fix_class="needs_key")
+        env = self.window()
+        (self.fleet.root / "viewer-bin" / "xdg-terminal-exec").write_text(
+            '#!/usr/bin/env bash\n"$@" >/dev/null 2>&1 &\nexit 0\n')
+        code, out, err = self.view("fix", ID, input="y\n", env=env)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("waiting for the window to finish\n", out)
+        self.assertTrue(out.endswith(f"fixed {ID}\n"), out)
+        [f] = self.stored().findings
+        self.assertEqual(f.state, "fixed")
+
     def test_it_failed_when_it_exited_non_zero(self):
         self.main_config(fix_="exit 3", fix_class="needs_key")
         code, out, err = self.view("fix", ID, input="y\n", env=self.window())

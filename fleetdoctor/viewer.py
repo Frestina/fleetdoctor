@@ -33,10 +33,8 @@ import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 from collections.abc import Sequence
-from pathlib import Path
 
 from fleetdoctor import collect, key
 from fleetdoctor.config import Config, is_alias
@@ -252,7 +250,7 @@ def _run(cfg: Config, handed: bytes) -> tuple[str, list[list[int | str] | str]]:
                           f"({e}); nothing ran here") from None
 
     ran: list[list[int | str] | str] = []
-    with tempfile.TemporaryDirectory(prefix="fleetdoctor-") as tmp:
+    with key.scratch() as tmp:
         for i, x in enumerate(fixes):
             name = cfg.main if x["main"] else x["machine"]
             # Never the main machine's fixes, whatever machine says.
@@ -276,7 +274,7 @@ def _run(cfg: Config, handed: bytes) -> tuple[str, list[list[int | str] | str]]:
             except ValueError as e:
                 ran.append(f"it does not fit in one command: {e}")
                 continue
-            codes = Path(tmp) / str(i)
+            codes = tmp / str(i)
             codes.mkdir()
             ran.append(key.in_front(argv, then, codes))
     return token, ran

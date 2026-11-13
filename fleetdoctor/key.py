@@ -10,7 +10,10 @@ they are on, the main machine, it runs there without ssh.
 From a terminal it runs in that terminal. Otherwise it opens a new terminal
 window (xdg-terminal-exec, else $TERMINAL -e), which waits for Enter before
 it closes so the user can read what happened, and passes back the exit code
-through a file. fix.apply holds the machine's lock while it runs, then
+through a file. Some launchers return while their window is still open
+(gnome-terminal, kitty --single-instance), so Fleet doctor waits for that
+file, not for the launcher, up to _WINDOW_LIMIT from when the window opened.
+fix.apply holds the machine's lock while it runs, then
 re-checks the machine in its own call: the fix is fixed only when the command
 exited 0 and the re-check no longer finds it.
 
@@ -27,6 +30,7 @@ which every shell reads alike.
 """
 
 import base64
+import contextlib
 import os
 import shlex
 import shutil
@@ -34,6 +38,8 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
+from collections.abc import Iterator
 from pathlib import Path
 
 from fleetdoctor import collect
@@ -44,13 +50,33 @@ from fleetdoctor.fix import Step, Then
 
 # Decodes the script, $0, and runs it. Nothing runs when it does not decode.
 UNPACK = 's=$(printf %s "$0" | base64 -d) && eval "$s"'
-# In a new window: run the command and write its exit code to $1. When it
-# exited 0, run the command line $2, if any, and add its exit code. Then wait
-# for Enter, so the window stays open until the user has read it.
-_WINDOW = ('status=$1 then=$2; shift 2; "$@"; rc=$?; printf "%s\\n" "$rc" >"$status"; '
+# In a new window: mark $1.started, run the command, and when it exited 0 the
+# command line $2, if any. Then put their exit codes, spaced, at $1, whole:
+# written beside it and renamed in, so a reader never sees half of it. A
+# window closed meanwhile (SIGHUP) puts the codes it has so far, none while
+# the command still ran. Then wait for Enter, so the window stays open until
+# the user has read it.
+_WINDOW = ('status=$1 then=$2; shift 2; codes=; '
+           'put() { printf %s "$codes" >"$status.part" && mv -f -- "$status.part" "$status"; }; '
+           "trap 'put; exit 129' HUP; "
+           ': >"$status.started"; '
+           '"$@"; rc=$?; codes="$rc "; '
            'if ((rc == 0)) && [[ -n $then ]]; then '
-           'bash -c "$then"; rc=$?; printf "%s\\n" "$rc" >>"$status"; fi; '
+           'bash -c "$then"; rc=$?; codes+="$rc "; fi; '
+           'trap - HUP; put; '
            'printf "\\nexited %s; press Enter to close " "$rc"; read -r _')
+# Seconds from when the window opened that its exit codes are waited for.
+_WINDOW_LIMIT = 600
+# Seconds after a launcher exited 0 that its window's script may take to start.
+_WINDOW_START = 5
+# Seconds between looks at the status file.
+_POLL = 1
+# What a scratch directory is named, in the temp dir.
+_SCRATCH = "fleetdoctor-key-"
+# In a scratch directory: a window still writing into it, so it stays.
+_OPEN = "window-open"
+# A scratch directory left for its window is removed after this many seconds.
+_SCRATCH_KEEP = 24 * 3600
 # Characters of the then's error kept for the reason.
 _ERROR_KEEP = 300
 # Bytes of the command ssh sends: the far side gets it as one argument, which
@@ -121,11 +147,45 @@ def run(machine: Machine, finding: Finding, fix: Fix, step: Step) -> str | None:
           flush=True)
     if step.then is not None:
         print(f"then {step.then.what} runs here, which can ask for it too", flush=True)
-    with tempfile.TemporaryDirectory(prefix="fleetdoctor-") as tmp:
-        err = Path(tmp) / "error"
+    with scratch() as tmp:
+        err = tmp / "error"
         then = None if step.then is None else ["bash", "-c", collect.prepared(Check(
             "key", step.then.code, {**step.then.variables, "FD_ERR": str(err)}))]
-        return reason(fix, step.then, in_front(argv, then, Path(tmp)), err)
+        return reason(fix, step.then, in_front(argv, then, tmp), err)
+
+
+@contextlib.contextmanager
+def scratch() -> Iterator[Path]:
+    """A new directory for in_front's exit codes, removed after, unless a
+    window that gave none in time may still write into it. Those are removed
+    by a later call, a day on."""
+    _sweep()
+    path = Path(tempfile.mkdtemp(prefix=_SCRATCH, dir=_scratch_parent()))
+    try:
+        yield path
+    finally:
+        if not any(path.rglob(_OPEN)):
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def _scratch_parent() -> Path:
+    return Path(tempfile.gettempdir())
+
+
+def _sweep() -> None:
+    """Remove this user's scratch directories left for a window a day ago."""
+    try:
+        old = list(_scratch_parent().glob(f"{_SCRATCH}*"))
+    except OSError:
+        return
+    for path in old:
+        try:
+            st = path.lstat()
+        except OSError:
+            continue
+        if (path.is_dir() and not path.is_symlink() and st.st_uid == os.getuid()
+                and st.st_mtime < time.time() - _SCRATCH_KEEP):
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def in_front(argv: list[str], then: list[str] | None, tmp: Path) -> list[int | str] | str:
@@ -178,19 +238,49 @@ def _in_window(argv: list[str], then: list[str] | None, status: Path) -> list[in
         return "there is no terminal to run it in: no xdg-terminal-exec, no $TERMINAL"
     print(f"opened a terminal window for it ({Path(term[0]).name}); "
           "waiting for it to close", flush=True)
+    opened = time.monotonic()
     rc = _wait([*term, "bash", "-c", _WINDOW, "fleetdoctor", str(status),
                 shlex.join(then) if then else "", *argv],
                {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL})
     if isinstance(rc, str):
         return rc
+    started = status.with_name(status.name + ".started")
+    if rc == 0:
+        # The launcher may have handed the window on before its script started.
+        _until(lambda: started.exists() or status.exists(),
+               time.monotonic() + _WINDOW_START)
+    if started.exists() and not status.exists():
+        print("waiting for the window to finish", flush=True)
+        if not _until(status.exists, opened + _WINDOW_LIMIT):
+            (status.parent / _OPEN).touch()
+            return "no exit code from the window"
     try:
-        rcs = [int(line) for line in status.read_text().splitlines()]
+        rcs = [int(x) for x in status.read_text().split()]
     except (OSError, ValueError):
         rcs = []
     if not rcs:
         return (f"the terminal window closed before it finished "
                 f"({Path(term[0]).name} exited {rc})")
     return rcs
+
+
+def _until(done, deadline: float) -> bool:
+    """Look at done() every _POLL seconds until it is true or the deadline
+    (time.monotonic) passes. Whether it came true.
+
+    The window runs the command meanwhile, so Ctrl-C here is ignored, as
+    in _wait: closing the window ends the wait.
+    """
+    before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        while not done():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            time.sleep(min(_POLL, left))
+        return True
+    finally:
+        signal.signal(signal.SIGINT, before)
 
 
 def _error(path: Path, rc: int) -> str:
