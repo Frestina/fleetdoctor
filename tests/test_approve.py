@@ -22,7 +22,7 @@ from fleetdoctor.findings import Finding, Fix
 from fleetdoctor.results import Results
 from tests.test_destructive import Terminal
 from tests.test_fix import GONE, STOW, FixTest
-from tests.fleet import snapshot
+from tests.fleet import fix_log, snapshot
 from tests.test_key import CONFIG as REPO, KeyTest, screen
 from tests.test_repo import GIT_ENV, git
 from tests.test_show import CommandTest
@@ -97,7 +97,7 @@ class DefaultsTest(StaleLinksTest):
         code, out, err = self.scheduled()
         self.assertEqual(code, 1, err)
         self.assertEqual(self.homes(), before)
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
         # The check's call and no other.
         self.assertEqual([len(self.fleet.calls(m)) for m in ("bench", "crate")], [1, 1])
         self.assertEqual(self.states()[0],
@@ -111,7 +111,7 @@ class DefaultsTest(StaleLinksTest):
         before = self.homes()
         self.assertEqual(self.scheduled()[0], 1)
         self.assertEqual(self.homes(), before)
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
 
     def test_a_run_the_user_started_applies_nothing_in_manual_mode(self):
         before = self.homes()
@@ -180,7 +180,7 @@ fix_class = "normal"
                 code, out, err = self.scheduled()
                 self.assertEqual(code, 1, out + err)
                 self.assertEqual(self.everything(), before)
-                self.assertEqual(self.log(), [])
+                self.assertEqual(fix_log(self.state), [])
                 _, data = self.json()
                 kinds = {f["fix"]["kind"] for f in data["findings"] if f["fix"]}
                 self.assertEqual(kinds & self.KINDS, self.KINDS)
@@ -209,7 +209,7 @@ class AutoTest(StaleLinksTest):
         self.assertEqual(found, {**dict.fromkeys(self.ids["bench"], "fixed"),
                                  **dict.fromkeys(self.ids["crate"], "open")})
         self.assertEqual(machines, {"anvil": "clean", "bench": "clean", "crate": "drift"})
-        self.assertEqual([line[1:] for line in self.log()],
+        self.assertEqual([line[1:] for line in fix_log(self.state)],
                          [["bench", KIND, i.split(":", 2)[2], "anvil", "fixed"]
                           for i in self.sorted["bench"]])
         # The check's call, then the fixes' with their re-check.
@@ -232,7 +232,7 @@ class AutoTest(StaleLinksTest):
         self.assertEqual(code, 1)
         self.assertNotIn("fixed", out)
         self.assertEqual(len(self.fleet.calls("bench")), calls + 1)
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
         self.assertEqual(self.states()[0][self.ids["bench"][0]], "open")
 
     def test_with_json_the_outcomes_go_to_stderr(self):
@@ -271,7 +271,7 @@ class AutoTest(StaleLinksTest):
         self.assertEqual(self.states()[0][self.ids["bench"][0]], "failed")
         self.assertEqual(self.main("fix", "--approved")[1],
                          "nothing fixed: no open finding has an approved fix\n")
-        self.assertEqual(len(self.log()), 3)
+        self.assertEqual(len(fix_log(self.state)), 3)
 
 
 class RetryTest(CommandTest):
@@ -340,7 +340,7 @@ class FixApprovedTest(StaleLinksTest):
                 self.assertEqual((code, out), (2, ""))
                 self.assertIn(why, err)
         self.assertEqual(self.homes(), before)
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
 
 
 class ApproveTest(StaleLinksTest):
@@ -394,7 +394,7 @@ class ApproveTest(StaleLinksTest):
         self.assertEqual(code, 2)
         self.assertIn("cannot write", err)
         self.assertEqual(self.linked("bench"), [True] * 3)
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
 
 
 class UserKindsTest(CommandTest):
@@ -698,7 +698,7 @@ class NeedsKeyTest(KeyTest):
         self.assertIn("ignored for repo:crate:~/dotfiles: it needs your key, so it waits "
                       "for you\n", err)
         self.assertEqual(self.states(), {"repo:crate:~/dotfiles": "open"})
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
 
     def test_a_pull_that_needs_no_key_is_applied(self):
         self.git("crate", "remote", "set-url", "origin", str(self.remote))

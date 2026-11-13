@@ -17,7 +17,7 @@ import sys
 from unittest import mock
 
 from fleetdoctor import results, timers
-from tests.fleet import BIN
+from tests.fleet import BIN, fix_log
 from tests.test_approve import NoOneThere, StaleLinksTest, approval
 from tests.test_fix import STOW
 from tests.test_show import COMMAND, CommandTest
@@ -447,7 +447,7 @@ class RetryFixesNothingTest(StaleLinksTest):
         self.assertEqual(code, 1, err)
         self.assertNotIn("fixed", out + err)
         self.assertEqual(self.homes(), before)
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
         self.assertEqual(len(self.fleet.calls("bench")), calls + 1)  # the check only
         found, machines = self.states()
         self.assertEqual(machines["bench"], "drift")

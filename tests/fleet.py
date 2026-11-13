@@ -43,6 +43,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from fleetdoctor import fix
 from fleetdoctor.config import Machine
 
 BIN = Path(__file__).resolve().parent / "bin"
@@ -171,6 +172,20 @@ def snapshot(root: Path, times: bool = False) -> dict[str, tuple]:
                 what += (st.st_mtime_ns,)
             seen[str(path.relative_to(root))] = what
     return seen
+
+
+def machine_states(stored) -> dict[str, str]:
+    """Machine name to its state, in results a run wrote."""
+    return {n: m.state for n, m in stored.machines.items()}
+
+
+def fix_log(state: Path) -> list[list[str]]:
+    """The fix log in the state dir, each line split into its fields; none
+    when there is no log."""
+    path = state / fix.LOG
+    if not path.exists():
+        return []
+    return [line.split("\t") for line in path.read_text().splitlines()]
 
 
 class FleetTest(unittest.TestCase):

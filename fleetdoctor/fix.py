@@ -185,13 +185,12 @@ def step(finding: Finding, fix: Fix, config: Config) -> Step:
         return stow.fix(finding, fix, config)
     if fix.kind == "file.copy":
         return file.fix(finding, fix, config)
-    if fix.kind in ("git.push", "git.pull-ff"):
+    if fix.kind in repo.KINDS:
         return repo.fix(finding, fix, config)
     if fix.kind.startswith("bin."):
         return bin_check.fix(finding, fix, config)
-    if fix.kind.startswith(user.judge.PREFIX):
-        return user.fix(finding, fix, config)
-    raise Refused(f"{fix.kind} is not supported yet")
+    # Fix holds no other kind: what is left is user.<name>.
+    return user.fix(finding, fix, config)
 
 
 def prepare(config: Config, checks: Sequence[Check], finding: Finding, fix: Fix) -> Step:
@@ -235,8 +234,7 @@ def apply(
     diffs = {} if diffs is None else diffs
     state_dir = results.state_dir() if state_dir is None else state_dir
     if requested_from is None:
-        requested_from = next((m.name for m in config.machines if m.local),
-                              socket.gethostname())
+        requested_from = config.local_machine or socket.gethostname()
     machines = {m.name: m for m in config.machines}
     outcomes: dict[int, Outcome] = {}
     steps: dict[int, Step] = {}
@@ -324,10 +322,10 @@ def _calls(
         call.steps = {i: s for i, s in call.steps.items() if i not in outcomes}
 
     def lock(name: str):
-        return locks.held(state_dir / "locks" / f"{name}.lock", wait=deadline)
+        return locks.held(run.lock(state_dir, name), wait=deadline)
 
     held: dict[str, bool] = {}  # machines whose lock is held already: whether got
-    main = next((m.name for m in config.machines if m.local), None)
+    main = config.local_machine
 
     def also_main(s: Step):
         # A step whose `then` runs on the main machine holds its lock too, from
@@ -453,12 +451,8 @@ def reads(
     the deadline, or Ctrl-C came first (stop.calls).
     """
     def visit(machine: Machine) -> collect.MachineFacts | None:
-        lock = state_dir / "locks" / f"{machine.name}.lock"
-        with locks.held(lock, wait=deadline) as got:
-            if not got or stop.requested():
-                return None
-            return collect.collect(machine, calls[machine], config.ssh_options,
-                                   deadline, limit)
+        return run.locked(machine, calls[machine], config.ssh_options, deadline, limit,
+                          state_dir)
 
     with ThreadPoolExecutor(max(len(calls), 1)) as pool:
         return dict(zip((m.name for m in calls), pool.map(visit, calls)))

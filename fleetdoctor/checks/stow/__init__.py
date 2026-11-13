@@ -63,9 +63,6 @@ def fix(finding: Finding, fix: Fix, config: Config) -> Step:
                      "FD_ACTION": "adopt" if adopt else "replace"},
                     recheck=judge.CHECK,
                     guarded=("FD_LOST", "FD_PKG_LOST") if adopt else ("FD_LOST",))
-    if fix.kind not in ("stow.link", "stow.unlink"):
-        raise Refused(f"{fix.kind} is not supported yet")
-
     link = fix.kind == "stow.link"
     name = _package(finding.subject, finding.machine, stow, link)
     return Step(_FIX_STOW.read_text(),

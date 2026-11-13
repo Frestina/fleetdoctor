@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 from fleetdoctor import config, fix
-from tests.fleet import snapshot
+from tests.fleet import fix_log, snapshot
 from tests.test_destructive import HERE, OLD, REL, DestructiveTest
 from tests.test_fix import STOW, FixTest, _umask
 from tests.test_key import KeyTest
@@ -453,7 +453,7 @@ fix_class = "normal"
         self.assertEqual(machines["bench"], "drift")
         self.assertEqual(self.stored().machines["bench"].unknown,
                          {"user.marker": "cut off at the 2s deadline"})
-        self.assertEqual(self.log()[-1][-1], f"failed: {why}")
+        self.assertEqual(fix_log(self.state)[-1][-1], f"failed: {why}")
 
     def test_a_fix_cut_off_after_it_did_its_work(self):
         o = self.rule("touch ~/marker; sleep 30")

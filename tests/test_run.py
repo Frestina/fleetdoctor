@@ -12,7 +12,7 @@ from fleetdoctor.collect import MachineFacts
 from fleetdoctor.config import Machine
 from fleetdoctor.results import Results
 from fleetdoctor.findings import Judgement, compare
-from tests.fleet import FleetTest
+from tests.fleet import FleetTest, machine_states
 from tests.test_show import CommandTest
 
 def nothing(facts):
@@ -44,14 +44,11 @@ class RunTest(FleetTest):
     def stored(self):
         return results.load(self.state / results.FILE)
 
-    def states(self, r):
-        return {n: m.state for n, m in r.machines.items()}
-
 
 class JudgeTest(RunTest):
     def test_clean_fleet(self):
         r = self.run_()
-        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "clean", "crate": "clean"})
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "clean", "crate": "clean"})
         self.assertEqual(r.findings, [])
         # The run started before its calls.
         self.assertLess(r.last_full_run, min(m.last_checked for m in r.machines.values()))
@@ -60,7 +57,7 @@ class JudgeTest(RunTest):
     def test_drift_on_the_odd_one_out(self):
         self.fleet.write("crate", "value", "other\n")
         r = self.run_()
-        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "clean", "crate": "drift"})
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "clean", "crate": "drift"})
         [f] = r.findings
         self.assertEqual(f.id, "value:crate:~/value")
         self.assertEqual(f.first_seen, r.last_full_run)
@@ -68,19 +65,19 @@ class JudgeTest(RunTest):
     def test_one_check_unknown_and_nothing_found_is_unknown(self):
         r = self.run_([value_check(), Check("broken", "exit 3", machines=("bench",),
                                             judge=nothing)])
-        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "unknown", "crate": "clean"})
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "unknown", "crate": "clean"})
         self.assertEqual(r.machines["bench"].unknown, {"broken": "exit 3"})
 
     def test_a_judge_that_fails_is_unknown(self):
         def boom(facts):
             raise KeyError("x")
         r = self.run_([Check("a", "echo a", judge=boom), value_check()])
-        self.assertEqual(set(self.states(r).values()), {"unknown"})
+        self.assertEqual(set(machine_states(r).values()), {"unknown"})
         self.assertEqual(r.machines["anvil"].unknown, {"a": "judge failed: KeyError: 'x'"})
 
     def test_a_check_without_a_judge_is_unknown(self):
         r = self.run_([Check("a", "echo a")])
-        self.assertEqual(set(self.states(r).values()), {"unknown"})
+        self.assertEqual(set(machine_states(r).values()), {"unknown"})
         self.assertEqual(r.machines["bench"].unknown, {"a": "has no judge"})
 
     def test_a_judge_saying_unknown(self):
@@ -93,7 +90,7 @@ class JudgeTest(RunTest):
         self.fleet.write("bench", "value", "b\n")
         self.fleet.write("crate", "value", "c\n")
         r = self.run_()
-        self.assertEqual(set(self.states(r).values()), {"drift"})
+        self.assertEqual(set(machine_states(r).values()), {"drift"})
         self.assertEqual([f.id for f in r.findings], ["value:*:~/value"])
 
 
@@ -130,7 +127,7 @@ class AcrossRunsTest(RunTest):
         r = self.run_(only=["bench"])
         # bench is compared with the others' last facts, and drifts from them.
         self.assertEqual([f.id for f in r.findings], ["value:bench:~/value"])
-        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "drift", "crate": "clean"})
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "drift", "crate": "clean"})
         self.assertEqual(r.machines["crate"], full.machines["crate"])
         self.assertGreater(r.machines["bench"].last_checked,
                            full.machines["bench"].last_checked)
@@ -169,7 +166,7 @@ class AcrossRunsTest(RunTest):
     def test_a_new_check_reads_unknown_until_it_has_run_there(self):
         self.run_()
         r = self.run_([value_check(), value_check("value2")], only=["bench"])
-        self.assertEqual(self.states(r), {"anvil": "unknown", "bench": "clean",
+        self.assertEqual(machine_states(r), {"anvil": "unknown", "bench": "clean",
                                           "crate": "unknown"})
 
     def test_machines_gone_from_the_config_go(self):

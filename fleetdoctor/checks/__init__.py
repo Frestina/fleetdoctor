@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from fleetdoctor.config import Config, Machine
+from fleetdoctor.findings import Finding
 
 CHECK_TIMEOUT = 20  # seconds, for one collector
 
@@ -22,6 +23,9 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _ESCAPE = re.compile(r"\\(.?)", re.DOTALL)
 _UNESCAPE = {"\\": "\\", "t": "\t", "n": "\n"}
+# A git commit, sha1 or sha256, and a sha256 of content.
+SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def fields(line: str) -> list[str]:
@@ -58,6 +62,33 @@ def formats(text: str) -> str:
         c = m[0]
         return f"\\u{{{ord(c):04x}}}" if unicodedata.category(c) == "Cf" else c
     return _MAYBE_FORMAT.sub(one, text)
+
+
+def finding(check: str, machine: str, subject: str, summary: str, facts, **kw) -> Finding:
+    """A finding whose summary holds no control characters (shown)."""
+    return Finding(check, machine, subject, shown(summary), facts, **kw)
+
+
+def one_line(text: str) -> str:
+    """text from a fact, or ValueError when it holds a control character."""
+    if CONTROL.search(text):
+        raise ValueError(f"{text!r} holds a control character")
+    return text
+
+
+def home_path(path: str) -> str:
+    """A path relative to $HOME, without . or .. parts, or ValueError."""
+    parts = one_line(path).split("/")
+    if not path or any(p in ("", ".", "..") for p in parts):
+        raise ValueError(f"path {path!r}")
+    return path
+
+
+def known(lines: list[str] | None, what: str) -> list[str]:
+    """lines, or ValueError for a line of what before the line that starts it."""
+    if lines is None:
+        raise ValueError(f"a line of {what} before it")
+    return lines
 
 
 @dataclass(frozen=True)
@@ -113,7 +144,7 @@ def for_config(config: Config) -> list[Check]:
     wanted = []
     if config.stow is not None:
         wanted.append(stow.check(config.stow))
-    main = next((m.name for m in config.machines if m.local), None)
+    main = config.local_machine
     wanted.extend(repo.check(r, main) for r in config.repos)
     wanted.extend(file.check(f, config.stow, main) for f in config.files)
     wanted.extend(tool.check(t) for t in config.tools)

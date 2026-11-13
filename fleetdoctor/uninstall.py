@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from fleetdoctor import ask, config, locks, news, results, stop, timers
+from fleetdoctor.run import LOCKS
 from fleetdoctor.show import EXIT_ATTENTION, EXIT_CLEAN
 
 # Seconds between tries while a run, retry or fix holds a lock.
@@ -183,13 +184,13 @@ def _lock_paths(state: Path) -> list[Path]:
     """The locks runs, retries and fixes take that are there, in the order
     they take them: machines first, then the results and the shown news.
     Only those there, so none is made in a folder that stays."""
-    paths = [*sorted((state / "locks").glob("*.lock")), state / results.LOCK,
+    paths = [*sorted((state / LOCKS).glob("*.lock")), state / results.LOCK,
              state / news.LOCK]
     return [p for p in paths if p.is_file()]
 
 
 def _busy(lock: Path) -> str:
-    if lock.parent.name == "locks":
+    if lock.parent.name == LOCKS:
         return f"a run, retry or fix on {lock.stem}"
     return "a run or fix writing the results" if lock.name == results.LOCK \
         else "news being marked shown"

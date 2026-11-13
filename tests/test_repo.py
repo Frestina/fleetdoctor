@@ -20,7 +20,7 @@ from fleetdoctor.checks import for_config
 from fleetdoctor.checks import repo as repo_check
 from fleetdoctor.checks.repo import judge
 from fleetdoctor.config import Config, Machine, Repo
-from tests.fleet import FleetTest
+from tests.fleet import FleetTest, machine_states
 
 # No global or system git config: the user's own (signing, hooks, default
 # branch) must not change what the fixtures do. Tests read git's messages in
@@ -85,9 +85,6 @@ class RepoTest(FleetTest):
         """Finding id to its fix kinds."""
         return {f.id: [fix.kind for fix in f.fixes] for f in r.findings}
 
-    def states(self, r):
-        return {n: m.state for n, m in r.machines.items()}
-
     def by_id(self, r):
         return {f.id: f for f in r.findings}
 
@@ -96,7 +93,7 @@ class StatesTest(RepoTest):
     def test_clean(self):
         r = self.run_()
         self.assertEqual(self.found(r), {})
-        self.assertEqual(set(self.states(r).values()), {"clean"})
+        self.assertEqual(set(machine_states(r).values()), {"clean"})
         for name in ("bench", "crate"):
             self.assertEqual(len(self.fleet.calls(name)), 1)
 
@@ -112,7 +109,7 @@ class StatesTest(RepoTest):
         self.assertEqual(f.facts, {"changed": [[" M", ".bashrc"]], "changed_count": 1,
                                    "diff": self.diff("bench"),
                                    "untracked": ["notes", "nvim/"], "untracked_count": 2})
-        self.assertEqual(self.states(r)["bench"], "drift")
+        self.assertEqual(machine_states(r)["bench"], "drift")
 
     def test_ahead(self):
         self.commit("bench", 2)
@@ -122,7 +119,7 @@ class StatesTest(RepoTest):
         self.assertEqual(f.summary, "~/dotfiles has 2 unpushed commits here")
         self.assertEqual(f.fix.fix_class, "needs_key")
         self.assertEqual(f.fix.description, "push main to origin/main")
-        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "drift",
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "drift",
                                           "crate": "clean"})
 
     def test_behind(self):
@@ -202,7 +199,7 @@ class StatesTest(RepoTest):
         self.assertEqual(found["repo:crate:~/dotfiles"].summary, "~/dotfiles is missing here")
         self.assertEqual(found["repo:bench:~/dotfiles"].summary,
                          "~/dotfiles is not a git repo here")
-        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "drift",
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "drift",
                                           "crate": "drift"})
         self.assertEqual(r.machines["crate"].unknown, {})
 
@@ -253,7 +250,7 @@ class AcrossMachinesTest(RepoTest):
         self.assertEqual(f.summary, "~/dotfiles is 2 commits behind bench here")
         self.assertEqual(f.fix.kind, "git.pull-ff")
         self.assertEqual(f.facts["behind"], {"upstream": 0, "machines": {"bench": 2}})
-        self.assertEqual(self.states(r)["bench"], "clean")
+        self.assertEqual(machine_states(r)["bench"], "clean")
 
     def test_against_a_reference_machine(self):
         self.commit("bench", 2, push=True)
@@ -302,7 +299,7 @@ class AcrossMachinesTest(RepoTest):
         r = self.run_()
         self.assertEqual(self.found(r), {"repo:anvil:~/dotfiles": ["git.pull-ff"],
                                          "repo:crate:~/dotfiles": ["git.pull-ff"]})
-        self.assertEqual(self.states(r), {"anvil": "drift", "bench": "clean",
+        self.assertEqual(machine_states(r), {"anvil": "drift", "bench": "clean",
                                           "crate": "drift"})
         for name in ("anvil", "crate"):
             self.assertEqual(self.by_id(r)[f"repo:{name}:~/dotfiles"].summary,
@@ -327,7 +324,7 @@ class AcrossMachinesTest(RepoTest):
         r = self.run_()
         self.assertIn("cannot compare with bench: anvil's ~/dotfiles lacks ",
                       r.machines["crate"].unknown["repo:~/dotfiles"])
-        self.assertEqual(self.states(r)["crate"], "drift")  # its unpushed commit
+        self.assertEqual(machine_states(r)["crate"], "drift")  # its unpushed commit
 
     def test_further_apart_than_the_list_stays_unknown(self):
         self.commit("bench", 200, push=True)
@@ -337,7 +334,7 @@ class AcrossMachinesTest(RepoTest):
         self.assertEqual(self.found(r), {})
         self.assertEqual(r.machines["crate"].unknown["repo:~/dotfiles"],
                          f"cannot compare with bench: {lacks}")
-        self.assertEqual(set(self.states(r).values()), {"unknown"})
+        self.assertEqual(set(machine_states(r).values()), {"unknown"})
 
     def test_a_commit_merged_in_is_not_placed_by_the_list(self):
         """Off the first-parent line, it may have diverged: unknown, not behind."""
@@ -357,7 +354,7 @@ class AcrossMachinesTest(RepoTest):
         with bench's facts unread nothing says so: not known is not clean."""
         self.commit("bench", 1, push=True)
         self.git("anvil", "fetch", "-q")
-        self.assertEqual(self.states(self.run_())["crate"], "drift")
+        self.assertEqual(machine_states(self.run_())["crate"], "drift")
         path = self.state / "results.json"
         data = json.loads(path.read_text())
         facts = data["machines"]["bench"]["facts"]
@@ -367,7 +364,7 @@ class AcrossMachinesTest(RepoTest):
         path.write_text(json.dumps(data))
         self.fleet.unreachable("bench")
         r = self.run_()
-        self.assertEqual(self.states(r)["crate"], "unknown")
+        self.assertEqual(machine_states(r)["crate"], "unknown")
         self.assertEqual(r.machines["crate"].unknown["repo:~/dotfiles"],
                          "cannot compare with bench: its facts do not read")
 
@@ -409,7 +406,7 @@ class AcrossMachinesTest(RepoTest):
         shutil.rmtree(self.repo("bench"))
         r = self.run_(reference="bench")
         self.assertEqual(self.found(r), {"repo:bench:~/dotfiles": []})
-        self.assertEqual(self.states(r), {"anvil": "unknown", "bench": "drift",
+        self.assertEqual(machine_states(r), {"anvil": "unknown", "bench": "drift",
                                           "crate": "unknown"})
         self.assertEqual(r.machines["crate"].unknown["repo:~/dotfiles"],
                          "~/dotfiles is missing on reference machine bench")
@@ -446,14 +443,14 @@ class LocalWorkTest(RepoTest):
         self.assertIn("repo:bench:uncommitted:~/dotfiles", self.found(self.run_()))
         r = self.run_(local_work=False)
         self.assertEqual(self.found(r), {})
-        self.assertEqual(set(self.states(r).values()), {"clean"})
+        self.assertEqual(set(machine_states(r).values()), {"clean"})
 
     def test_only_unpushed_commits_read_clean(self):
         self.commit("bench", 2)
         self.commit("anvil", 1)  # the main machine, whose clone holds its own
         r = self.run_(local_work=False)
         self.assertEqual(self.found(r), {})
-        self.assertEqual(set(self.states(r).values()), {"clean"})
+        self.assertEqual(set(machine_states(r).values()), {"clean"})
 
     def test_behind_its_upstream(self):
         seed = self.fleet.root / "seed"
@@ -482,7 +479,7 @@ class LocalWorkTest(RepoTest):
                                          "repo:crate:~/dotfiles": ["git.pull-ff"]})
         self.assertEqual(self.by_id(r)["repo:crate:~/dotfiles"].summary,
                          "~/dotfiles is 1 commit behind bench here")
-        self.assertEqual(self.states(r)["bench"], "clean")
+        self.assertEqual(machine_states(r)["bench"], "clean")
 
     def test_diverged_from_its_upstream(self):
         self.commit("bench", 2, push=True)
@@ -511,13 +508,13 @@ class LocalWorkTest(RepoTest):
                          "~/dotfiles has diverged from bench here: 1 ahead, 1 behind")
         self.assertEqual(self.by_id(r)["repo:anvil:~/dotfiles"].fixes, ())
         self.assertIn("cannot compare with bench", self.unknown(r)["crate"]["repo:~/dotfiles"])
-        self.assertEqual(self.states(r), {"anvil": "drift", "bench": "clean",
+        self.assertEqual(machine_states(r), {"anvil": "drift", "bench": "clean",
                                           "crate": "unknown"})
 
         self.git("anvil", "reset", "-q", "--hard", "origin/main")
         r = self.run_(local_work=False)
         self.assertIn("cannot compare with bench", self.unknown(r)["crate"]["repo:~/dotfiles"])
-        self.assertEqual(self.states(r)["crate"], "unknown")
+        self.assertEqual(machine_states(r)["crate"], "unknown")
 
     def test_ahead_of_the_reference(self):
         self.commit("bench", 1)
@@ -532,7 +529,7 @@ class LocalWorkTest(RepoTest):
         r = self.run_(reference="crate", local_work=False)
         self.assertEqual(self.found(r), {"repo:anvil:~/dotfiles": ["git.pull-ff"],
                                          "repo:bench:~/dotfiles": ["git.pull-ff"]})
-        self.assertEqual(self.states(r)["crate"], "clean")
+        self.assertEqual(machine_states(r)["crate"], "clean")
 
     def test_stored_results_read_under_either_setting(self):
         """bench's stored facts, from a run under one setting, place the others
@@ -550,7 +547,7 @@ class LocalWorkTest(RepoTest):
                 r = self.run_(local_work=then)
                 self.fleet.back("bench")
                 self.assertEqual(self.unknown(r), {})
-                self.assertEqual(self.states(r)["bench"], "unreachable")
+                self.assertEqual(machine_states(r)["bench"], "unreachable")
                 self.assertEqual({k: v for k, v in self.found(r).items()
                                   if ":bench:" not in k}, behind)
 
@@ -574,7 +571,7 @@ class UnknownTest(RepoTest):
         path = f"{Path(__file__).resolve().parent / 'bin'}:{bin_}"
         with mock.patch.dict(os.environ, {"PATH": path}):
             r = self.run_()
-        self.assertEqual(set(self.states(r).values()), {"unknown"})
+        self.assertEqual(set(machine_states(r).values()), {"unknown"})
         for name in self.names:
             self.assertEqual(r.machines[name].unknown, {"repo:~/dotfiles": "git not installed"})
 
@@ -583,7 +580,7 @@ class UnknownTest(RepoTest):
         self.git("crate", "remote", "set-url", "origin", str(self.fleet.root / "gone.git"))
         r = self.run_(fetch=True)
         self.assertEqual(self.found(r), {"repo:crate:uncommitted:~/dotfiles": []})
-        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "clean",
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "clean",
                                           "crate": "drift"})
         reason = r.machines["crate"].unknown["repo:~/dotfiles"]
         self.assertTrue(reason.startswith("fetch failed: "), reason)

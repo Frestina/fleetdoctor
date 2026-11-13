@@ -7,13 +7,12 @@ findings as they stand.
 """
 
 import datetime
-import json
 import os
 import subprocess
 import tomllib
 from unittest import mock
 
-from fleetdoctor import cli, config, results, run
+from fleetdoctor import config, results, run
 from fleetdoctor.checks import repo as repo_check
 from fleetdoctor.checks import stow as stow_check
 from fleetdoctor.config import Leave, Repo, Stow

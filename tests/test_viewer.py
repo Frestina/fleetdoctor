@@ -26,7 +26,7 @@ from pathlib import Path
 from unittest import mock
 
 from fleetdoctor import cli, collect, config, fix, results, viewer
-from tests.fleet import FleetTest
+from tests.fleet import FleetTest, fix_log
 from tests.test_key import KeyTest
 from tests.test_repo import git
 from tests.test_show import COMMAND
@@ -88,10 +88,6 @@ class ViewerTest(FleetTest):
 
     def stored(self):
         return results.load(self.state() / results.FILE)
-
-    def log(self):
-        path = self.state() / fix.LOG
-        return [line.split("\t") for line in path.read_text().splitlines()]
 
     def window(self):
         """A fake terminal for the viewer, which runs what it is given."""
@@ -242,7 +238,7 @@ class FixFromViewerTest(ViewerTest):
         self.assertEqual(len(self.fleet.calls("anvil")), 2)
         [f] = self.stored().findings
         self.assertEqual(f.state, "fixed")
-        [line] = self.log()
+        [line] = fix_log(self.state())
         self.assertEqual(line[1:], ["crate", "user.marker", "marker",
                                     socket.gethostname(), "fixed"])
 
@@ -257,7 +253,7 @@ class FixFromViewerTest(ViewerTest):
         code, out, _ = self.view()
         self.assertEqual(code, 1)
         self.assertIn(f"  {ID} (fix failed)\n", out)
-        [line] = self.log()
+        [line] = fix_log(self.state())
         self.assertEqual(line[4:], [socket.gethostname(), "failed: the re-check still finds it"])
 
     def test_approved_fixes_after_a_check_log_the_viewer(self):
@@ -269,7 +265,7 @@ class FixFromViewerTest(ViewerTest):
         code, out, err = self.view("check")
         self.assertEqual(code, 0, out + err)
         self.assertTrue(out.startswith(f"fixed {ID}\n"), out)
-        [line] = self.log()
+        [line] = fix_log(self.state())
         self.assertEqual(line[4:], [socket.gethostname(), "fixed"])
 
 
@@ -308,7 +304,7 @@ class NeedsKeyFromViewerTest(ViewerTest):
         self.assertEqual(len(self.fleet.calls("anvil")), 3)
         [f] = self.stored().findings
         self.assertEqual(f.state, "fixed")
-        [line] = self.log()
+        [line] = fix_log(self.state())
         self.assertEqual(line[1:], ["crate", "user.marker", "marker",
                                     socket.gethostname(), "fixed"])
         self.assertEqual(list((self.state() / cli.HANDED).iterdir()), [])
@@ -335,7 +331,7 @@ class NeedsKeyFromViewerTest(ViewerTest):
         self.assertTrue(out.endswith(f"failed {ID}: it exited 3\n"), out)
         [f] = self.stored().findings
         self.assertEqual(f.state, "failed")
-        [line] = self.log()
+        [line] = fix_log(self.state())
         self.assertEqual(line[4:], [socket.gethostname(), "failed: it exited 3"])
 
     def test_no_terminal_on_the_viewer_runs_nothing(self):
@@ -368,7 +364,7 @@ class NeedsKeyFromViewerTest(ViewerTest):
                 code, out, err = self.on_main("--from-viewer", "bench", "handed", token,
                                               "[[0]]")
                 self.assertEqual((code, out), (2, ""))
-        self.assertEqual(len(self.log()), 1)
+        self.assertEqual(len(fix_log(self.state())), 1)
 
     def test_on_the_main_machine_itself(self):
         # The viewer reaches the main machine by its main alias.
@@ -413,7 +409,7 @@ class NeedsKeyFromViewerTest(ViewerTest):
         self.assertEqual(ran, [])
         [recheck] = since
         self.assertIn("BatchMode=yes", recheck)
-        [line] = self.log()
+        [line] = fix_log(self.state())
         self.assertEqual(line[1:], ["bench", "user.marker", "marker",
                                     socket.gethostname(), "fixed"])
 

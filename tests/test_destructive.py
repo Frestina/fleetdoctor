@@ -15,6 +15,7 @@ import unittest
 from unittest import mock
 
 from fleetdoctor import config, diff, fix
+from tests.fleet import fix_log
 from tests.test_fix import STOW, FixTest
 from tests.test_repo import GIT_ENV, git
 from tests.test_stow import HOSTS
@@ -103,7 +104,7 @@ class PlainCopyTest(DestructiveTest):
         found, machines = self.states()
         self.assertEqual(found, {self.id: "fixed"})
         self.assertEqual(machines["bench"], "clean")
-        self.assertEqual(self.log()[0][1:], ["bench", "stow.replace", HERE, "anvil",
+        self.assertEqual(fix_log(self.state)[0][1:], ["bench", "stow.replace", HERE, "anvil",
                                              "fixed"])
         self.assertEqual(self.main("check")[0], 0)
 
@@ -140,7 +141,7 @@ class PlainCopyTest(DestructiveTest):
         self.assertFalse(self.plain.is_symlink())
         self.assertEqual(self.plain.read_text(), OLD)
         self.assertEqual(self.package.read_text(), HOSTS)
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
 
     def test_no_terminal_leaves_it(self):
         calls = len(self.fleet.calls())
@@ -153,7 +154,7 @@ class PlainCopyTest(DestructiveTest):
                               "terminal to ask on; nothing was run", err)
         self.assertEqual(len(self.fleet.calls()), calls)
         self.assertEqual(self.plain.read_text(), OLD)
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
 
     def test_adopt_reports_the_dotfiles_change(self):
         code, out, err = self.ask(self.id, "--use", "stow.adopt", answers="y\n")
@@ -177,7 +178,7 @@ class PlainCopyTest(DestructiveTest):
         self.assertEqual(self.package.read_text(), OLD)
         self.assertEqual(self.asides("bench"), [])
         self.assertEqual(self.states()[0], {self.id: "fixed"})
-        self.assertEqual(self.log()[0][2], "stow.adopt")
+        self.assertEqual(fix_log(self.state)[0][2], "stow.adopt")
 
     def test_adopt_takes_only_that_file(self):
         # stow --adopt would take the plain .bashrc into bash too.
@@ -211,7 +212,7 @@ class PlainCopyTest(DestructiveTest):
         self.assertEqual(len(self.fleet.calls()), calls)
         self.assertEqual(self.plain.read_text(), OLD)
         self.assertTrue(self.fleet.path("bench", ".config/old").is_symlink())
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
 
     def test_a_file_changed_since_it_was_shown_is_put_back(self):
         def edit():

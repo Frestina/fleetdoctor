@@ -32,6 +32,8 @@ from fleetdoctor.config import Leave, Machine
 from fleetdoctor.findings import Finding, Judgement, leave
 from fleetdoctor.results import MachineResult, Results
 
+LOCKS = "locks"  # in the state dir: <machine>.lock for each machine's calls
+
 
 def run(
     machines: Sequence[Machine],
@@ -61,11 +63,7 @@ def run(
     started = _now()
 
     def visit(machine: Machine) -> collect.MachineFacts | None:
-        lock = state_dir / "locks" / f"{machine.name}.lock"
-        with locks.held(lock, wait=deadline) as got:
-            if not got or stop.requested():
-                return None
-            return collect.collect(machine, checks, ssh_options, deadline, limit)
+        return locked(machine, checks, ssh_options, deadline, limit, state_dir)
 
     with stop.calls() as stopped, ThreadPoolExecutor(max(len(targets), 1)) as pool:
         visits = dict(zip((m.name for m in targets), pool.map(visit, targets)))
@@ -79,6 +77,22 @@ def run(
                      full=len(targets) == len(machines), now=started, leaves=leaves)
         results.save(new, path)
     return new
+
+
+def lock(state_dir: Path, name: str) -> Path:
+    """The lock a call to the machine named name holds."""
+    return state_dir / LOCKS / f"{name}.lock"
+
+
+def locked(machine: Machine, checks: Sequence[Check], ssh_options: Sequence[str],
+           deadline: float, limit: int, state_dir: Path) -> collect.MachineFacts | None:
+    """collect.collect, with the machine's lock held for the call. None when
+    another run or fix held the lock past the deadline, or Ctrl-C came first
+    (stop.calls)."""
+    with locks.held(lock(state_dir, machine.name), wait=deadline) as got:
+        if not got or stop.requested():
+            return None
+        return collect.collect(machine, checks, ssh_options, deadline, limit)
 
 
 def record(
@@ -177,7 +191,6 @@ def judge(
     without one, makes each machine it would have judged unknown (rule 1).
     """
     asked: list[tuple[Check, dict[str, tuple[str, ...]]]] = []
-    verdicts: list[Judgement] = []
     for check in checks:
         given = {
             m.name: facts[m.name][check.id]

@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 from fleetdoctor import ask, cli
-from tests.fleet import snapshot
+from tests.fleet import fix_log, snapshot
 from tests.test_fix import GONE, FixTest
 from tests.test_init import InitTest
 from tests.test_timers import TimersTest
@@ -105,7 +105,7 @@ class FixPromptTest(FixTest):
         self.assertEqual(len(self.fleet.calls()), calls)
         for rel in GONE:
             self.assertTrue(self.fleet.path("bench", rel).is_symlink())
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
         self.assertEqual(self.stored(), before)
 
     def test_ctrl_c_where_it_asks_which_fix_runs_nothing(self):

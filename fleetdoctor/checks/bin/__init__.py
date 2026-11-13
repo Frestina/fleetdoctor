@@ -40,8 +40,6 @@ def fix(finding: Finding, fix: Fix, config: Config) -> Step:
     The subject came from the checked machine: it must read back as one name
     directly in ~/.local/bin, which reaches the template as a variable.
     """
-    if fix.kind != judge.KIND:
-        raise Refused(f"{fix.kind} is not supported yet")
     name = _name(finding)
     return Step(_FIX.read_text(),
                 {"FD_NAME": name, "FD_SHOWN": finding.subject,

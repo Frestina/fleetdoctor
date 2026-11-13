@@ -18,7 +18,7 @@ from unittest import mock
 
 from fleetdoctor import collect, locks, results, stop, timers
 from tests import test_fix, test_init, test_show, test_uninstall
-from tests.fleet import snapshot
+from tests.fleet import fix_log, snapshot
 from tests.test_show import COMMAND
 from tests.test_stow import HOSTS
 from tests.test_timers import FakeSystemd
@@ -106,7 +106,7 @@ class FixStopTest(Assertions, test_fix.FixTest):
             f"failed {B}: stopped",
         ])
         self.assertTrue(self.fleet.path("bench", "a").exists())
-        self.assertEqual([line[-1] for line in self.log()],
+        self.assertEqual([line[-1] for line in fix_log(self.state)],
                          ["failed: the re-check is unknown: stopped", "failed: stopped"])
         # No finding reads fixed that was not re-checked.
         found, _ = self.states()
@@ -148,7 +148,7 @@ class FixStopTest(Assertions, test_fix.FixTest):
         self.assertEqual(code, 2, err)
         self.assertIn(f"failed {b}: stopped before it ran", out)
         self.assertFalse(self.fleet.path("crate", "started").exists())
-        self.assertEqual(self.log()[-1][-1], "failed: stopped before it ran")
+        self.assertEqual(fix_log(self.state)[-1][-1], "failed: stopped before it ran")
 
     def holding(self, machine):
         return locks.held(self.state / "locks" / f"{machine}.lock")
@@ -159,7 +159,7 @@ class FixStopTest(Assertions, test_fix.FixTest):
             with self.subTest(sig.name):
                 self.started.unlink(missing_ok=True)
                 self.assertEqual(self.main("check")[0], 1)
-                log = len(self.log())
+                log = len(fix_log(self.state))
                 proc = subprocess.Popen(
                     [str(COMMAND), "fix", B], stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -174,7 +174,7 @@ class FixStopTest(Assertions, test_fix.FixTest):
                                    "1 not, each as it says above and in the fix log; "
                                    "fleetdoctor check looks again")
                 self.assertIn(f"failed {B}: stopped\n", out)
-                self.assertEqual(self.log()[log:][0][-1], "failed: stopped")
+                self.assertEqual(fix_log(self.state)[log:][0][-1], "failed: stopped")
                 self.assertEqual(self.states()[0][B], "failed")
 
 
@@ -198,7 +198,7 @@ class DiffStopTest(Assertions, test_fix.FixTest):
         self.assertNotIn("[y/N]", out)
         self.assertEqual(len(self.fleet.calls("bench")), calls)
         self.assertFalse(self.fleet.path("bench", self.PATH).exists())
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
         self.assertEqual(self.stored(), before)
 
 

@@ -17,7 +17,7 @@ from fleetdoctor.checks.user import judge
 from fleetdoctor.config import Check as Rule
 from fleetdoctor.config import Config, Machine
 from fleetdoctor.findings import Fix
-from tests.fleet import FleetTest
+from tests.fleet import FleetTest, machine_states
 
 NAMES = ("anvil", "bench", "crate")
 PRINT = 'cat ~/out 2>/dev/null; [ -e ~/fail ] && { echo "it failed" >&2; exit 3; }; true'
@@ -52,16 +52,13 @@ class UserTest(FleetTest):
     def found(self, r):
         return {f.id: f for f in r.findings}
 
-    def states(self, r):
-        return {n: m.state for n, m in r.machines.items()}
-
 
 class CompareTest(UserTest):
     def test_the_same_value_everywhere_is_clean(self):
         self.out("0.10.2\n")
         r = self.run_(rule(compare=True))
         self.assertEqual(self.found(r), {})
-        self.assertEqual(set(self.states(r).values()), {"clean"})
+        self.assertEqual(set(machine_states(r).values()), {"clean"})
         for name in ("bench", "crate"):
             self.assertEqual(len(self.fleet.calls(name)), 1)
 
@@ -75,7 +72,7 @@ class CompareTest(UserTest):
                          "nvim version is 0.9.5 here and 0.10.2 on anvil, bench")
         self.assertEqual(f.facts, {"value": "0.9.5", "reference": "0.10.2"})
         self.assertIsNone(f.fix)
-        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "clean",
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "clean",
                                           "crate": "drift"})
 
     def test_three_values_are_one_finding_across_machines(self):
@@ -97,21 +94,21 @@ class CompareTest(UserTest):
         self.out("", "crate")
         r = self.run_(rule(compare=True))
         self.assertEqual(self.found(r), {})
-        self.assertEqual(self.states(r)["crate"], "unknown")
+        self.assertEqual(machine_states(r)["crate"], "unknown")
         self.assertEqual(r.machines["crate"].unknown["user.nvim version"],
                          "printed nothing")
 
     def test_blank_output_is_unknown(self):
         self.out(" \n\n")
         r = self.run_(rule(compare=True))
-        self.assertEqual(set(self.states(r).values()), {"unknown"})
+        self.assertEqual(set(machine_states(r).values()), {"unknown"})
 
     def test_a_non_zero_exit_is_unknown(self):
         self.out("0.10.2\n")
         self.fail("crate")
         r = self.run_(rule(compare=True))
         self.assertEqual(self.found(r), {})
-        self.assertEqual(self.states(r)["crate"], "unknown")
+        self.assertEqual(machine_states(r)["crate"], "unknown")
         self.assertEqual(r.machines["crate"].unknown["user.nvim version"],
                          "exit 3: it failed")
 
@@ -128,7 +125,7 @@ class CompareTest(UserTest):
         self.out("2", "crate")
         r = self.run_(rule(compare=True, machines=("anvil", "bench")))
         self.assertEqual(self.found(r), {})
-        self.assertEqual(set(self.states(r).values()), {"clean"})
+        self.assertEqual(set(machine_states(r).values()), {"clean"})
         self.assertNotIn("user.nvim version", r.machines["crate"].unknown)
 
     def test_a_fix_is_offered_on_a_machine_that_differs(self):
@@ -144,7 +141,7 @@ class ReportTest(UserTest):
         self.out("ok\n")
         r = self.run_(rule())
         self.assertEqual(self.found(r), {})
-        self.assertEqual(set(self.states(r).values()), {"clean"})
+        self.assertEqual(set(machine_states(r).values()), {"clean"})
 
     def test_finding_lines_are_findings_with_their_subjects(self):
         self.out("ok\n")
@@ -160,7 +157,7 @@ class ReportTest(UserTest):
         self.assertEqual(f.summary, "leftover build dir")
         self.assertEqual(f.facts, {"messages": ["leftover build dir"]})
         self.assertIsNone(f.fix)
-        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "drift",
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "drift",
                                           "crate": "clean"})
 
     def test_lines_sharing_a_subject_are_one_finding(self):
@@ -180,7 +177,7 @@ class ReportTest(UserTest):
     def test_printing_nothing_is_unknown(self):
         self.out("ok", "anvil", "bench")
         r = self.run_(rule())
-        self.assertEqual(self.states(r)["crate"], "unknown")
+        self.assertEqual(machine_states(r)["crate"], "unknown")
         self.assertEqual(r.machines["crate"].unknown["user.nvim version"],
                          "printed nothing")
 
@@ -188,14 +185,14 @@ class ReportTest(UserTest):
         self.out("ok")
         self.fail("bench")
         r = self.run_(rule())
-        self.assertEqual(self.states(r)["bench"], "unknown")
+        self.assertEqual(machine_states(r)["bench"], "unknown")
 
     def test_a_malformed_line_is_unknown_and_drops_the_findings(self):
         self.out("ok", "anvil", "crate")
         self.out("finding\tx\tleftover\nall good\n", "bench")
         r = self.run_(rule())
         self.assertEqual(self.found(r), {})
-        self.assertEqual(self.states(r)["bench"], "unknown")
+        self.assertEqual(machine_states(r)["bench"], "unknown")
         self.assertEqual(
             r.machines["bench"].unknown["user.nvim version"],
             "line 2 is 'all good', not 'ok' or 'finding<TAB><subject><TAB><message>'",
@@ -232,7 +229,7 @@ class ReportTest(UserTest):
         [f] = r.findings
         self.assertEqual(f.machine, "bench")
         self.assertEqual(f.subject, str(self.fleet.path("bench", "Projects/a/build-tmp")))
-        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "drift",
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "drift",
                                           "crate": "clean"})
 
     def test_a_fix_is_offered_on_each_finding(self):

@@ -18,7 +18,7 @@ from fleetdoctor.checks import for_config
 from fleetdoctor.checks import stow as stow_check
 from fleetdoctor.checks.stow import judge
 from fleetdoctor.config import Config, Stow
-from tests.fleet import FleetTest
+from tests.fleet import FleetTest, machine_states
 
 HOSTS = "192.0.2.10 anvil\n192.0.2.11 bench\n192.0.2.12 crate\n"
 
@@ -71,16 +71,13 @@ class StowTest(FleetTest):
         """Finding id to its fix kinds."""
         return {f.id: [fix.kind for fix in f.fixes] for f in r.findings}
 
-    def states(self, r):
-        return {n: m.state for n, m in r.machines.items()}
-
 
 class StowedTest(StowTest):
     def test_fully_stowed_is_clean(self):
         self.stow_all()
         r = self.run_()
         self.assertEqual(self.found(r), {})
-        self.assertEqual(set(self.states(r).values()), {"clean"})
+        self.assertEqual(set(machine_states(r).values()), {"clean"})
         for name in ("bench", "crate"):
             self.assertEqual(len(self.fleet.calls(name)), 1)
 
@@ -93,7 +90,7 @@ class StowedTest(StowTest):
             "stow:bench:bash": ["stow.link"],
             "stow:bench:starship": ["stow.link"],
         })
-        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "drift",
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "drift",
                                           "crate": "clean"})
         by_id = {f.id: f for f in r.findings}
         bash = by_id["stow:bench:bash"]
@@ -130,7 +127,7 @@ class StowedTest(StowTest):
 
         def same(r):
             why = {n: m.unknown for n, m in r.machines.items() if m.unknown}
-            self.assertEqual(self.states(r), states, why)
+            self.assertEqual(machine_states(r), states, why)
             self.assertEqual(self.found(r), want)
 
         same(self.run_())
@@ -210,7 +207,7 @@ class OnlyTest(StowTest):
         [f] = r.findings
         self.assertEqual(f.summary, "starship is stowed here but only bench should have it")
         self.assertEqual(f.fix.description, "remove starship's links")
-        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "clean",
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "clean",
                                           "crate": "drift"})
 
     def test_only_on_no_machine(self):
@@ -538,7 +535,7 @@ class DirTest(StowTest):
         # Its links all point at nothing now, but the dir is what is missing.
         self.assertEqual(self.found(r), {"stow:crate:~/dotfiles": []})
         self.assertEqual(r.findings[0].summary, "~/dotfiles is missing here")
-        self.assertEqual(self.states(r)["crate"], "drift")
+        self.assertEqual(machine_states(r)["crate"], "drift")
         self.assertEqual(r.machines["crate"].unknown, {})
 
     def test_a_stow_dir_that_is_a_file(self):
@@ -597,7 +594,7 @@ class UnknownTest(StowTest):
         locked.chmod(0)
         self.addCleanup(locked.chmod, 0o700)
         r = self.run_()
-        self.assertEqual(self.states(r)["crate"], "unknown")
+        self.assertEqual(machine_states(r)["crate"], "unknown")
         self.assertIn("Permission denied", r.machines["crate"].unknown["stow"])
 
     def test_facts_that_do_not_read_right_are_unknown(self):
@@ -637,7 +634,7 @@ class UnknownTest(StowTest):
         self.stow("anvil", "odd")
         r = self.run_()
         self.assertEqual(self.found(r), {})
-        self.assertEqual(set(self.states(r).values()), {"clean"})
+        self.assertEqual(set(machine_states(r).values()), {"clean"})
         os.remove(self.fleet.path("anvil", f".config/{odd}"))
         self.assertEqual(self.run_().findings[0].facts["missing"], [f".config/{odd}"])
         self.assertEqual(list(self.fleet.root.rglob("pwned")), [])
@@ -651,7 +648,7 @@ class UnknownTest(StowTest):
         os.remove(self.fleet.path("crate", ".bashrc"))
         self.fleet.link("crate", ".bashrc", elsewhere)
         r = self.run_()
-        self.assertEqual(self.states(r)["crate"], "drift")
+        self.assertEqual(machine_states(r)["crate"], "drift")
         found = {f.subject: f for f in r.findings}
         self.assertEqual(found["~/.config/stale"].facts["target"], f"../{stale}")
         self.assertEqual(found["~/.config/stale"].summary,
@@ -665,7 +662,7 @@ class UnknownTest(StowTest):
         self.dotfiles("anvil", {"odd": {".config/two\nlines": "x\n"}})
         self.dotfiles("bench", {"odd": {".config/a\ttab\u0085": "x\n"}})
         r = self.run_()
-        self.assertEqual(self.states(r), {"anvil": "unknown", "bench": "unknown",
+        self.assertEqual(machine_states(r), {"anvil": "unknown", "bench": "unknown",
                                           "crate": "drift"})
         for name in ("anvil", "bench"):
             self.assertIn("control character", r.machines[name].unknown["stow"])

@@ -35,14 +35,12 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from fleetdoctor.checks import CONTROL, fields, shown
+from fleetdoctor.checks import CONTROL, SHA, SHA256, fields, finding
 from fleetdoctor.config import Repo
 from fleetdoctor.findings import Finding, Fix, Judgement
 
 CHECK = "repo"
 UNCOMMITTED = "uncommitted:"  # before the path, in the subject of that finding
-_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-_SHA256 = re.compile(r"[0-9a-f]{64}")
 _COUNT = re.compile(r"0|[1-9][0-9]{0,8}")
 _STATES = ("ok", "missing", "not a repo")
 _WHAT = {"missing": "missing", "not a repo": "not a git repo"}
@@ -115,7 +113,7 @@ class Clone:
         if not os.path.isdir(os.path.expanduser(self.path)):
             return f"{where} is not there"
         for sha in (a, b):
-            if _SHA.fullmatch(sha) and self._git("cat-file", "-e", f"{sha}^{{commit}}") is None:
+            if SHA.fullmatch(sha) and self._git("cat-file", "-e", f"{sha}^{{commit}}") is None:
                 return f"{where} lacks {sha[:7]}; pull there or set fetch = true"
         return f"git could not compare them in {where}"
 
@@ -135,7 +133,7 @@ class Clone:
     def _counts(self, a: str, b: str) -> tuple[int, int] | None:
         # Only plain object ids reach git, never something it could read as
         # an option or a revision range.
-        if not (_SHA.fullmatch(a) and _SHA.fullmatch(b)):
+        if not (SHA.fullmatch(a) and SHA.fullmatch(b)):
             return None
         out = self._git("rev-list", "--left-right", "--count", f"{a}...{b}")
         try:
@@ -172,8 +170,8 @@ def judge(repo: Repo, clone: Clone, facts: Mapping[str, Sequence[str]]) -> Judge
     unread = [m for m in facts if m not in machines]
     for machine, f in machines.items():
         if f.state != "ok":
-            verdict.findings.append(_finding(
-                machine, repo.path, f"{repo.path} is {_WHAT[f.state]} here",
+            verdict.findings.append(finding(
+                CHECK, machine, repo.path, f"{repo.path} is {_WHAT[f.state]} here",
                 {"state": f.state}))
             continue
         if repo.local_work and (f.changed_count or f.untracked_count):
@@ -185,8 +183,8 @@ def judge(repo: Repo, clone: Clone, facts: Mapping[str, Sequence[str]]) -> Judge
 def _uncommitted(repo: Repo, machine: str, f: _Facts) -> Finding:
     parts = [_count(f.changed_count, "changed file"),
              _count(f.untracked_count, "untracked file")]
-    return _finding(
-        machine, UNCOMMITTED + repo.path,
+    return finding(
+        CHECK, machine, UNCOMMITTED + repo.path,
         f"{repo.path} has uncommitted changes here: "
         + " and ".join(p for p in parts if not p.startswith("0 ")),
         {"changed": f.changed, "changed_count": f.changed_count,
@@ -202,7 +200,7 @@ def _branch(repo: Repo, clone: Clone, machine: str, f: _Facts,
     path = repo.path
 
     def found(summary: str, facts: dict, fix: Fix | None = None) -> None:
-        verdict.findings.append(_finding(machine, path, summary, facts, fix=fix))
+        verdict.findings.append(finding(CHECK, machine, path, summary, facts, fix=fix))
 
     if f.head is None:
         return found(f"{path} has no commits here", {"state": "no commits"})
@@ -363,10 +361,6 @@ def _count(n: int, what: str) -> str:
     return f"{n} {what}" if n == 1 else f"{n} {what}s"
 
 
-def _finding(machine: str, subject: str, summary: str, facts, **fix) -> Finding:
-    return Finding(CHECK, machine, subject, shown(summary), facts, **fix)
-
-
 # Fact lines, and how many fields follow the kind.
 _ARITY = {
     "branch": 1, "detached": 0, "head": 1, "no-commits": 0,
@@ -451,7 +445,7 @@ def _parse(lines: Sequence[str]) -> _Facts:
     if bool(f.changed_count) != ("diff" in seen):
         raise ValueError("a diff only and always with changed files")
     if "diff" in seen:
-        if not _SHA256.fullmatch(seen["diff"][0]):
+        if not SHA256.fullmatch(seen["diff"][0]):
             raise ValueError(f"sha256 {seen['diff'][0]!r}")
         f.diff = seen["diff"][0]
     f.untracked_count = _number(seen[one_of("untracked")][0])
@@ -467,7 +461,7 @@ def _line(text: str) -> str:
 
 
 def _sha(text: str) -> str:
-    if not _SHA.fullmatch(text):
+    if not SHA.fullmatch(text):
         raise ValueError(f"commit {text!r}")
     return text
 

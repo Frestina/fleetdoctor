@@ -30,7 +30,7 @@ from fleetdoctor import config, fix, key, locks
 from fleetdoctor.checks import for_config
 from fleetdoctor.config import Machine
 from fleetdoctor.fix import Step
-from tests.fleet import BIN
+from tests.fleet import BIN, fix_log
 from tests.test_destructive import Terminal
 from tests.test_repo import GIT_ENV, git
 from tests.test_show import CommandTest
@@ -130,12 +130,6 @@ class KeyTest(CommandTest):
         _, data = self.json()
         return {f["id"]: f["state"] for f in data["findings"]}
 
-    def log(self):
-        path = self.state / fix.LOG
-        if not path.exists():
-            return []
-        return [line.split("\t") for line in path.read_text().splitlines()]
-
 
 class BehindTest(KeyTest):
     """Scenario 1, with bench as xps and crate as desktop: crate is two commits
@@ -179,7 +173,7 @@ class BehindTest(KeyTest):
         self.assertTrue(all("BatchMode=yes" in c for c in after))
         self.assertEqual(self.states(), {PULL: "fixed"})
         self.assertNotIn("waiting for you", self.main("--all")[1])
-        [line] = self.log()
+        [line] = fix_log(self.state)
         self.assertEqual(line[1:4] + line[5:], ["crate", "git.pull-ff", "~/dotfiles",
                                                  "fixed"])
 
@@ -224,7 +218,7 @@ class BehindTest(KeyTest):
         self.assertEqual(len(self.fleet.calls()), calls)
         self.assertEqual(self.head("crate"), self.before)
         self.assertEqual(self.states(), {PULL: "failed"})
-        self.assertEqual(self.log()[0][-1], f"failed: {o.reason}")
+        self.assertEqual(fix_log(self.state)[0][-1], f"failed: {o.reason}")
 
 
 class WindowTest(KeyTest):
@@ -616,7 +610,7 @@ class MainCloneTest(KeyTest):
         self.assertEqual(self.states()[self.PUSH], "fixed")
         # anvil's fetch ran here, not over ssh, and anvil was not checked again.
         self.assertEqual(self.fleet.calls("anvil"), [])
-        [line] = self.log()
+        [line] = fix_log(self.state)
         self.assertEqual(line[1:4] + line[5:], ["bench", "git.push", "~/dotfiles", "fixed"])
 
     def test_without_the_fetch_the_recent_commits_place_it(self):
@@ -656,7 +650,7 @@ class MainCloneTest(KeyTest):
         # The push itself worked.
         self.assertEqual(git(self.remote, "rev-parse", "main"), self.head("bench"))
         self.assertEqual(self.states()[self.PUSH], "failed")
-        [line] = self.log()
+        [line] = fix_log(self.state)
         self.assertTrue(line[-1].startswith(f"failed: {why}"), line)
 
     def test_a_push_from_the_main_machine_fetches_nothing_more(self):

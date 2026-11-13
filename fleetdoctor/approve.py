@@ -39,7 +39,7 @@ def ignored(config: Config, finding: Finding, fix: Fix) -> str | None:
         return IGNORED[fix.fix_class]
     if fix.kind == "file.copy":
         source = copied_from(finding)
-        main = next((m.name for m in config.machines if m.local), None)
+        main = config.local_machine
         if source is None or source != main:
             return (f"it copies from {source or 'a machine it does not name'}, "
                     "not the main machine, so it asks")

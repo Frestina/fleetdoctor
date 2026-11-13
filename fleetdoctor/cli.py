@@ -18,9 +18,9 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from fleetdoctor import (__version__, approve, ask, checks, collect, config, diff, findings,
-                         first_run, fix, key, news, notify, results, run, show, stop,
-                         timers, uninstall, viewer)
+from fleetdoctor import (__version__, approve, ask, checks, config, diff, findings, first_run,
+                         fix, key, news, notify, results, run, show, stop, timers,
+                         uninstall, viewer)
 from fleetdoctor.show import EXIT_ERROR
 
 # In the state dir: needs-key fixes handed back to a viewer, until it says
@@ -220,7 +220,7 @@ def _command(args, argv: list[str]) -> int:
         # Through plain, as an error may quote what a machine said.
         print(f"fleetdoctor: {show.plain(str(e))}", file=sys.stderr)
         return EXIT_ERROR
-    except Exception as e:  # noqa: BLE001: a bug must never read as exit 1, drift
+    except Exception as e:  # noqa: BLE001 - a bug must never read as exit 1, drift
         print(f"fleetdoctor: internal error: {type(e).__name__}: {show.plain(str(e))}",
               file=sys.stderr)
         return EXIT_ERROR
@@ -292,11 +292,18 @@ def _show(args) -> int:
             stored = _auto(cfg, wanted, stored, args.machines or cfg.machine_names,
                            sys.stderr if args.json else sys.stdout, args.from_viewer)
     else:
-        stored = results.load(results.state_dir() / results.FILE)
-    now = datetime.datetime.now(datetime.timezone.utc)
-    rep = show.report(cfg, stored, wanted, now)
+        stored = None
+    rep = _report(cfg, wanted, stored)
     sys.stdout.write(show.to_json(rep) if args.json else show.to_text(rep, args.all))
     return rep.exit_code
+
+
+def _report(cfg: config.Config, wanted,
+            stored: results.Results | None = None) -> show.Report:
+    """The report as of now: on the stored results, or those given."""
+    if stored is None:
+        stored = results.load(results.state_dir() / results.FILE)
+    return show.report(cfg, stored, wanted, datetime.datetime.now(datetime.timezone.utc))
 
 
 def _auto(cfg: config.Config, wanted, stored: results.Results, names: Sequence[str],
@@ -310,8 +317,7 @@ def _auto(cfg: config.Config, wanted, stored: results.Results, names: Sequence[s
     """
     reached = [n for n in names if (r := stored.machines.get(n)) is not None
                and r.state != "unreachable" and r.error is None]
-    now = datetime.datetime.now(datetime.timezone.utc)
-    current = show.report(cfg, stored, wanted, now).findings
+    current = _report(cfg, wanted, stored).findings
     try:
         outcomes = _apply_approved(cfg, wanted, current, reached, out, asker)
     except fix.FixError as e:
@@ -355,9 +361,7 @@ def _said(o: fix.Outcome, out=None) -> None:
 def _leave(args) -> int:
     """Write a "leave it" rule for a current finding, as it stands or always."""
     cfg = _main_config()
-    stored = results.load(results.state_dir() / results.FILE)
-    now = datetime.datetime.now(datetime.timezone.utc)
-    rep = show.report(cfg, stored, checks.for_config(cfg), now)
+    rep = _report(cfg, checks.for_config(cfg))
     finding = next((f for f in rep.findings if f.id == args.finding), None)
     if finding is None:
         raise _Error(f"{show.plain(args.finding)!r} is not a current finding; "
@@ -384,9 +388,7 @@ def _leave(args) -> int:
 
 def _current(cfg: config.Config, wanted, ids: Sequence[str]) -> list[findings.Finding]:
     """The current findings named, each with a fix it has not had yet, or _Error."""
-    stored = results.load(results.state_dir() / results.FILE)
-    now = datetime.datetime.now(datetime.timezone.utc)
-    current = {f.id: f for f in show.report(cfg, stored, wanted, now).findings}
+    current = {f.id: f for f in _report(cfg, wanted).findings}
     named = []
     for fid in dict.fromkeys(ids):
         finding = current.get(fid)
@@ -523,7 +525,7 @@ def _to_hand_back(cfg: config.Config, wanted,
     each needs-key fix still here did not run, by finding id).
     """
     here, handed, why = [], [], {}
-    main = next((m.name for m in cfg.machines if m.local), None)
+    main = cfg.local_machine
     for finding, x in said_yes:
         if x.fix_class != "needs_key":
             here.append((finding, x))
@@ -533,14 +535,12 @@ def _to_hand_back(cfg: config.Config, wanted,
             entry = {
                 "finding": finding.id, "kind": x.kind, "machine": finding.machine,
                 "main": finding.machine == main,
-                "script": collect.prepared(checks.Check("key", s.code, s.variables)),
+                "script": key.script(s),
                 "then": None, "then_what": None,
             }
             if s.then is not None:
                 # Its error goes to a file here, for the reason (key.reason).
-                err = _handed_error(token, len(handed))
-                entry["then"] = collect.prepared(checks.Check(
-                    "key", s.then.code, {**s.then.variables, "FD_ERR": str(err)}))
+                entry["then"] = key.script(s.then, _handed_error(token, len(handed)))
                 entry["then_what"] = s.then.what
         except fix.Refused:
             here.append((finding, x))
@@ -673,10 +673,8 @@ def _fix_approved(args) -> int:
     """Apply every open finding's approved fix, without asking."""
     cfg = _main_config()
     wanted = checks.for_config(cfg)
-    stored = results.load(results.state_dir() / results.FILE)
-    now = datetime.datetime.now(datetime.timezone.utc)
-    outcomes = _apply_approved(cfg, wanted, show.report(cfg, stored, wanted, now).findings,
-                               None, sys.stdout, args.from_viewer)
+    outcomes = _apply_approved(cfg, wanted, _report(cfg, wanted).findings, None,
+                               sys.stdout, args.from_viewer)
     if not outcomes:
         print("nothing fixed: no open finding has an approved fix")
     return 0 if all(o.fixed for o in outcomes) else show.EXIT_ATTENTION
@@ -738,14 +736,12 @@ def _timers(args) -> int:
 def _news(args) -> int:
     """List the news, and with --mark-shown, record it as shown."""
     cfg = _main_config()
-    stored = results.load(results.state_dir() / results.FILE)
-    now = datetime.datetime.now(datetime.timezone.utc)
-    rep = show.report(cfg, stored, checks.for_config(cfg), now)
+    rep = _report(cfg, checks.for_config(cfg))
     items, gone = news.read(rep, args.from_viewer or socket.gethostname(), args.mark_shown)
     for k in gone:
         print(f"fleetdoctor: not news now, so not marked: {show.plain(k)}", file=sys.stderr)
     if args.json:
-        sys.stdout.write(news.to_json(items, cfg.notify, now))
+        sys.stdout.write(news.to_json(items, cfg.notify, rep.generated_at))
         return 0
     for i in items:
         print(news.line(i))

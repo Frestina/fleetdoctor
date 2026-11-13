@@ -37,7 +37,7 @@ def fingerprint(facts) -> str:
 
 @dataclass(frozen=True)
 class Fix:
-    """What a finding's fix would do. Carried out in 013."""
+    """What a finding's fix would do. fix.py carries it out."""
 
     kind: str
     fix_class: str

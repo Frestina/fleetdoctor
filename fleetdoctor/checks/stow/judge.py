@@ -27,7 +27,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from fleetdoctor.checks import CONTROL, fields, shown
+from fleetdoctor.checks import SHA256, fields, finding, home_path, known, one_line
 from fleetdoctor.config import Stow
 from fleetdoctor.findings import Finding, Fix, Judgement
 
@@ -59,7 +59,6 @@ _darcs
 ^/COPYING
 """.splitlines()
 
-_SHA256 = re.compile(r"[0-9a-f]{64}")
 # What collect.sh may say is at a package file's path.
 _IN_THE_WAY = ("file", "dir", "link", "other", "other-package")
 _STATES = ("linked", "missing", *_IN_THE_WAY)
@@ -106,8 +105,8 @@ def judge(stow: Stow, facts: Mapping[str, Sequence[str]]) -> Judgement:
 
 def _machine(stow: Stow, machine: str, facts: _Facts) -> list[Finding]:
     if facts.dir != "ok":
-        return [_finding(machine, stow.dir, f"{stow.dir} is {facts.dir} here",
-                         {"dir": facts.dir})]
+        return [finding(CHECK, machine, stow.dir, f"{stow.dir} is {facts.dir} here",
+                               {"dir": facts.dir})]
 
     names = (sorted(facts.packages.keys() | stow.only.keys())
              if stow.packages == "all" else stow.packages)
@@ -118,8 +117,8 @@ def _machine(stow: Stow, machine: str, facts: _Facts) -> list[Finding]:
         package = facts.packages.get(name)
         if package is None:
             if expected:
-                findings.append(_finding(
-                    machine, name, f"{name} is not in {stow.dir} here",
+                findings.append(finding(
+                    CHECK, machine, name, f"{name} is not in {stow.dir} here",
                     {"package": name, "in_dir": False},
                 ))
             continue
@@ -156,8 +155,8 @@ def _machine(stow: Stow, machine: str, facts: _Facts) -> list[Finding]:
     for at, way in sorted(in_the_way.items()):
         findings.append(_in_the_way(stow, machine, at, way))
     for path, target in sorted(facts.stale.items()):
-        findings.append(_finding(
-            machine, f"~/{path}",
+        findings.append(finding(
+            CHECK, machine, f"~/{path}",
             f"~/{path} is a stale link: {target} no longer exists",
             {"target": target},
             fix=Fix("stow.remove-stale-link", "normal", "remove the link"),
@@ -174,10 +173,10 @@ def _link(machine: str, name: str, linked: list[str], missing: list[str],
         summary = f"{name} is not stowed here"
     facts = {"package": name, "linked": linked, "missing": missing}
     if absolute:
-        return _finding(machine, name, summary + _refused(absolute),
-                        {**facts, "absolute": absolute})
-    return _finding(
-        machine, name, summary, facts,
+        return finding(CHECK, machine, name, summary + _refused(absolute),
+                              {**facts, "absolute": absolute})
+    return finding(
+        CHECK, machine, name, summary, facts,
         fix=Fix("stow.link", "normal", f"link {name}'s files"),
     )
 
@@ -185,8 +184,8 @@ def _link(machine: str, name: str, linked: list[str], missing: list[str],
 def _unlink(stow: Stow, machine: str, name: str, linked: list[str]) -> Finding:
     only = stow.only[name]
     should = f"only {', '.join(only)} should have it" if only else "no machine should have it"
-    return _finding(
-        machine, name, f"{name} is stowed here but {should}",
+    return finding(
+        CHECK, machine, name, f"{name} is stowed here but {should}",
         {"package": name, "linked": linked},
         fix=Fix("stow.unlink", "normal", f"remove {name}'s links"),
     )
@@ -200,22 +199,22 @@ def _in_the_way(stow: Stow, machine: str, at: str, way: dict) -> Finding:
     if state == "other-package":
         # Two packages want the same path; which one should have it is the
         # user's call.
-        return _finding(
-            machine, f"~/{at}",
+        return finding(
+            CHECK, machine, f"~/{at}",
             f"~/{at} is another package's file ({target}) where {packages}'s "
             "stow link should be", facts,
         )
     what = f"a link to {target}" if state == "link" else _WHAT[state]
     summary = f"~/{at} is {what} where {packages}'s stow link should be"
     if "absolute" in way:
-        return _finding(machine, f"~/{at}", summary + _refused(way["absolute"]), facts)
+        return finding(CHECK, machine, f"~/{at}", summary + _refused(way["absolute"]), facts)
     replace = Fix("stow.replace", "destructive",
                   f"delete ~/{at} and link {packages} in its place")
     adopt = Fix("stow.adopt", "destructive",
                 f"move ~/{at} into {packages} in {stow.dir}, over the copy there, "
                 "and link it")
-    return _finding(
-        machine, f"~/{at}", summary, facts,
+    return finding(
+        CHECK, machine, f"~/{at}", summary, facts,
         fix=replace,
         alternatives=(adopt,) if state == "file" and len(way["packages"]) == 1
         and way["own"] else (),
@@ -226,11 +225,6 @@ def _refused(absolute: list[str]) -> str:
     """Why a finding has no fix that links, for the end of its summary."""
     what = "is an absolute link" if len(absolute) == 1 else "are absolute links"
     return f", and stow will not link it: {', '.join(absolute)} {what}"
-
-
-def _finding(machine: str, subject: str, summary: str, facts, **fix) -> Finding:
-    """A finding whose summary holds no control characters (checks.shown)."""
-    return Finding(CHECK, machine, subject, shown(summary), facts, **fix)
 
 
 def _parse(lines: Sequence[str]) -> _Facts:
@@ -246,41 +240,35 @@ def _parse(lines: Sequence[str]) -> _Facts:
         if kind == "global-ignore" and not values:
             facts.global_ignore = []
         elif kind == "global-ignore-line" and len(values) == 1:
-            _known(facts.global_ignore, "~/.stow-global-ignore").append(values[0])
+            known(facts.global_ignore, "~/.stow-global-ignore").append(values[0])
         elif kind == "package" and len(values) == 1:
             facts.packages[_name(values[0])] = _Package()
         elif kind == "local-ignore" and len(values) == 1:
             _package(facts, values[0]).ignore = []
         elif kind == "local-ignore-line" and len(values) == 2:
             package = _package(facts, values[0])
-            _known(package.ignore, f"{values[0]}/.stow-local-ignore").append(values[1])
+            known(package.ignore, f"{values[0]}/.stow-local-ignore").append(values[1])
         elif kind == "absolute" and len(values) == 2:
-            _package(facts, values[0]).absolute.add(_path(values[1]))
+            _package(facts, values[0]).absolute.add(home_path(values[1]))
         elif kind == "file" and len(values) == 5:
             name, path, state, at, target = values
             if state not in _STATES:
                 raise ValueError(f"file state {state!r}")
-            _path(path)
-            if at != path and not path.startswith(_path(at) + "/"):
+            home_path(path)
+            if at != path and not path.startswith(home_path(at) + "/"):
                 raise ValueError(f"{at!r} is not on the way to {path!r}")
             if state == "file" and at not in facts.content:
                 raise ValueError(f"plain file {at!r} without its content")
             _package(facts, name).files.append(_File(path, state, at, target))
         elif kind == "stale" and len(values) == 2:
-            facts.stale[_path(values[0])] = values[1]
+            facts.stale[home_path(values[0])] = values[1]
         elif kind == "content" and len(values) == 2:
-            if not _SHA256.fullmatch(values[1]):
+            if not SHA256.fullmatch(values[1]):
                 raise ValueError(f"sha256 {values[1]!r}")
-            facts.content[_path(values[0])] = values[1]
+            facts.content[home_path(values[0])] = values[1]
         else:
-            raise ValueError(f"line {_line(kind)!r} with {len(values)} fields")
+            raise ValueError(f"line {one_line(kind)!r} with {len(values)} fields")
     return facts
-
-
-def _known(lines: list[str] | None, what: str) -> list[str]:
-    if lines is None:
-        raise ValueError(f"a line of {what} before it")
-    return lines
 
 
 def _package(facts: _Facts, name: str) -> _Package:
@@ -289,24 +277,10 @@ def _package(facts: _Facts, name: str) -> _Package:
     return facts.packages[name]
 
 
-def _line(text: str) -> str:
-    if CONTROL.search(text):
-        raise ValueError(f"{text!r} holds a control character")
-    return text
-
-
 def _name(name: str) -> str:
-    if not name or "/" in _line(name):
+    if not name or "/" in one_line(name):
         raise ValueError(f"package name {name!r}")
     return name
-
-
-def _path(path: str) -> str:
-    """A path relative to $HOME, without . or .. parts."""
-    parts = _line(path).split("/")
-    if not path or any(p in ("", ".", "..") for p in parts):
-        raise ValueError(f"path {path!r}")
-    return path
 
 
 def ignorer(local: Sequence[str] | None,

@@ -17,7 +17,7 @@ from unittest import mock
 from fleetdoctor import collect, config, fix, locks, results
 from fleetdoctor.checks import Check, for_config
 from fleetdoctor.findings import Finding, Fix
-from tests.fleet import BIN
+from tests.fleet import BIN, fix_log
 from tests.test_show import CommandTest
 from tests.test_stow import DOTFILES, HOSTS
 
@@ -71,12 +71,6 @@ class FixTest(CommandTest):
         _, data = self.json()
         return ({f["id"]: f["state"] for f in data["findings"]},
                 {m["name"]: m["state"] for m in data["machines"]})
-
-    def log(self):
-        path = self.state / fix.LOG
-        if not path.exists():
-            return []
-        return [line.split("\t") for line in path.read_text().splitlines()]
 
     def add_finding(self, finding):
         """Put a finding into the results, as a run that found it would."""
@@ -137,7 +131,7 @@ class StaleLinkTest(FixTest):
                       "left alone", out)
         self.assertEqual(self.fleet.path("bench", GONE[1]).read_text(), "mine now\n")
 
-        log = self.log()
+        log = fix_log(self.state)
         self.assertEqual([line[1:] for line in log], [
             ["bench", "stow.remove-stale-link", f"~/{GONE[0]}", "anvil", "fixed"],
             ["bench", "stow.remove-stale-link", f"~/{GONE[1]}", "anvil",
@@ -155,7 +149,7 @@ class StaleLinkTest(FixTest):
 
         # Another attempt adds to the log.
         self.fix(self.ids[1])
-        self.assertEqual(len(self.log()), 4)
+        self.assertEqual(len(fix_log(self.state)), 4)
 
     def test_empty_input_does_nothing(self):
         self.main("check")
@@ -170,7 +164,7 @@ class StaleLinkTest(FixTest):
         self.assertEqual(len(self.fleet.calls()), calls)
         for rel in GONE:
             self.assertTrue(self.fleet.path("bench", rel).is_symlink())
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
         self.assertEqual(self.stored(), before)
 
     def test_only_the_fixes_said_yes_to_run(self):
@@ -203,7 +197,7 @@ class StaleLinkTest(FixTest):
                 self.assertIn(why, err)
         self.assertEqual(len(self.fleet.calls()), calls)
         self.assertTrue(self.fleet.path("bench", GONE[0]).is_symlink())
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
 
         self.fix(self.ids[0])
         code, _, err = self.fix(self.ids[0])
@@ -242,7 +236,7 @@ class StaleLinkTest(FixTest):
             fix.apply(cfg, self.checks, [(finding, finding.fix)], deadline=0.3)
         self.assertEqual((self.state / results.FILE).read_bytes(), before)
         # The fix ran, so the log has the attempt, though not its outcome.
-        self.assertIn("could not be recorded", self.log()[-1][-1])
+        self.assertIn("could not be recorded", fix_log(self.state)[-1][-1])
 
 
 class PathTest(FixTest):
@@ -265,7 +259,7 @@ class PathTest(FixTest):
         self.assertEqual(len(self.fleet.calls()), calls)
         self.assertEqual(out.count(" is not a plain path in ~ "), 3)
         self.assertEqual(out.count(" is not a path in ~"), 2)
-        self.assertEqual(len(self.log()), 5)
+        self.assertEqual(len(fix_log(self.state)), 5)
 
     def test_a_link_outside_home_once_links_are_followed_stays(self):
         outside = self.fleet.root / "outside"
@@ -372,7 +366,7 @@ fix_class = "normal"
         found, machines = self.states()
         self.assertEqual(found["user.marker:bench:marker"], "failed")
         self.assertEqual(machines["bench"], "drift")
-        self.assertEqual(self.log()[0][-1], "failed: the re-check still finds it")
+        self.assertEqual(fix_log(self.state)[0][-1], "failed: the re-check still finds it")
 
     def test_a_fix_that_exits_non_zero_failed_whatever_the_recheck(self):
         self.with_fix("touch ~/marker; echo half done >&2; exit 4")
@@ -426,7 +420,7 @@ fix_class = "normal"
         self.assertIn("the fixes for bench do not fit in one call", err)
         self.assertIn("nothing was run", err)
         self.assertEqual(len(self.fleet.calls()), calls)
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
 
     def test_the_longest_fix_snippet_fits(self):
         rule = config.Check(name="huge", run="echo ok", machines=("bench",),
@@ -609,7 +603,7 @@ class StowFixTest(FixTest):
             code, out, _ = self.fix("stow:bench:bash")
         self.assertEqual(code, 1)
         self.assertIn("failed stow:bench:bash: stow not installed", out)
-        self.assertEqual(self.log()[0][-1], "failed: stow not installed")
+        self.assertEqual(fix_log(self.state)[0][-1], "failed: stow not installed")
 
 
 class _Answer(io.StringIO):
@@ -673,7 +667,7 @@ class FileCopyTest(FixTest):
         self.assertFalse(self.fleet.path("bench", self.PATH).exists())
         # Read on crate only; nothing went to bench.
         self.assertEqual(len(self.fleet.calls("bench")), calls)
-        self.assertEqual(self.log(), [])
+        self.assertEqual(fix_log(self.state), [])
 
         code, out, err = self.fix(self.id)
         self.assertEqual(code, 0, out + err)

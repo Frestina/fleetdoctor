@@ -19,7 +19,7 @@ from fleetdoctor.checks import for_config
 from fleetdoctor.checks import tool as tool_check
 from fleetdoctor.checks.tool import judge
 from fleetdoctor.config import Config, Machine, Tool
-from tests.fleet import FleetTest
+from tests.fleet import FleetTest, machine_states
 
 NAME = "fleetwidget"
 PLUGIN = "~/.config/omarchy/plugins/fleetwidget"
@@ -56,9 +56,6 @@ class ToolTest(FleetTest):
     def finding(self, r, id_):
         return next(f for f in r.findings if f.id == id_)
 
-    def states(self, r):
-        return {n: m.state for n, m in r.machines.items()}
-
     def start(self, path, *args):
         """A process started from path, ended with all it started at cleanup."""
         proc = subprocess.Popen([path, *args], start_new_session=True,
@@ -79,7 +76,7 @@ class CommandTest(ToolTest):
         self.install(*self.names)
         r = self.run_()
         self.assertEqual(self.found(r), {})
-        self.assertEqual(set(self.states(r).values()), {"clean"})
+        self.assertEqual(set(machine_states(r).values()), {"clean"})
         for name in ("bench", "crate"):
             self.assertEqual(len(self.fleet.calls(name)), 1)
 
@@ -97,7 +94,7 @@ class CommandTest(ToolTest):
             f.summary, f"~/.local/bin/{NAME} resolves to ~/{old}, outside {PLUGIN}")
         self.assertEqual(f.facts["resolves"], f"~/{old}")
         self.assertEqual(f.facts["path"], PLUGIN)
-        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "clean",
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "clean",
                                           "crate": "drift"})
 
     def test_without_a_path_commands_are_compared(self):
@@ -161,14 +158,14 @@ class PathTest(ToolTest):
         self.assertEqual(f.summary, f"{PLUGIN} is a link to ~/Projects/old-{NAME}, "
                                     "not a directory of its own")
         self.assertEqual(f.facts, {"resolves": f"~/Projects/old-{NAME}", "own": PLUGIN})
-        self.assertEqual(self.states(r)["anvil"], "drift")
+        self.assertEqual(machine_states(r)["anvil"], "drift")
 
     def test_every_machine_linked_to_the_same_old_path(self):
         for name in self.names:
             self.link_dir(name, f"Projects/old-{NAME}")
         r = self.run_()
         self.assertEqual(self.found(r), {f"tool:{n}:path:{NAME}": [] for n in self.names})
-        self.assertEqual(set(self.states(r).values()), {"drift"})
+        self.assertEqual(set(machine_states(r).values()), {"drift"})
 
     def test_one_linked_elsewhere_is_one_finding_saying_both(self):
         self.install("anvil", "bench")
@@ -193,7 +190,7 @@ class PathTest(ToolTest):
         self.fleet.link("crate", f".local/bin/{NAME}", f"../../{REL}/bin/{NAME}")
         r = self.run_(machines=("crate",))
         self.assertEqual(self.found(r), {})
-        self.assertEqual(self.states(r)["crate"], "clean")
+        self.assertEqual(machine_states(r)["crate"], "clean")
 
     def test_missing_dangling_and_not_a_directory(self):
         self.install("anvil")
@@ -205,7 +202,7 @@ class PathTest(ToolTest):
                          f"{PLUGIN} leads to ~/gone, which is not there")
         self.assertEqual(r.machines["crate"].unknown,
                          {ID: f"{PLUGIN} is not a directory"})
-        self.assertEqual(self.states(r)["crate"], "unknown")
+        self.assertEqual(machine_states(r)["crate"], "unknown")
         self.fleet.path("crate", REL).unlink()
         r = self.run_(Tool(NAME, path=PLUGIN))
         self.assertEqual(self.finding(r, f"tool:crate:path:{NAME}").summary,
@@ -253,7 +250,7 @@ class VersionTest(ToolTest):
         self.fleet.path("bench", f"{REL}/VERSION").chmod(0)
         r = self.run_()
         self.assertEqual(self.found(r), {})
-        self.assertEqual(self.states(r)["bench"], "unknown")
+        self.assertEqual(machine_states(r)["bench"], "unknown")
         self.assertIn(f"cannot read {PLUGIN}/VERSION: ", r.machines["bench"].unknown[ID])
 
 
@@ -336,7 +333,7 @@ class MachinesTest(ToolTest):
         self.install("anvil", "bench")
         r = self.run_(machines=("anvil", "bench"))
         self.assertEqual(self.found(r), {})
-        self.assertEqual(set(self.states(r).values()), {"clean"})
+        self.assertEqual(set(machine_states(r).values()), {"clean"})
         self.assertNotIn(ID, r.machines["crate"].facts)
         self.assertNotIn(ID, r.machines["crate"].unknown)
 
@@ -478,7 +475,7 @@ class CollectTest(ToolTest):
         self.addCleanup(parent.chmod, 0o755)
         r = self.run_()
         self.assertEqual(self.found(r), {})
-        self.assertEqual(self.states(r)["crate"], "unknown")
+        self.assertEqual(machine_states(r)["crate"], "unknown")
         self.assertIn("Permission denied", r.machines["crate"].unknown[ID])
 
     def test_checking_changes_nothing(self):

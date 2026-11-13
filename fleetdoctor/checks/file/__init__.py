@@ -7,12 +7,11 @@ diff-read.sh.
 """
 
 import functools
-import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from fleetdoctor import diff as diffs
-from fleetdoctor.checks import Check
+from fleetdoctor.checks import SHA256, Check
 from fleetdoctor.checks.file import judge
 from fleetdoctor.config import Config, File, Stow
 from fleetdoctor.findings import Finding, Fix
@@ -23,7 +22,6 @@ _COLLECTOR = _HERE / "collect.sh"
 _READ = _HERE / "fix-copy-read.sh"
 _COPY = _HERE / "fix-copy.sh"
 _DIFF = _HERE / "diff-read.sh"
-_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def check(file: File, stow: Stow | None = None, main: str | None = None) -> Check:
@@ -49,8 +47,6 @@ def fix(finding: Finding, fix: Fix, config: Config) -> Step:
     the finding's machine and on the source. A copy over the file there
     (destructive) checks that file is still what the diff showed.
     """
-    if fix.kind != "file.copy":
-        raise Refused(f"{fix.kind} is not supported yet")
     rule, source, sha, over = _copy(finding, config)
     return Step(
         (SHOWN.read_text() if over else "") + _COPY.read_text(),
@@ -74,11 +70,11 @@ def _copy(finding: Finding, config: Config) -> tuple[File, str, str, bool]:
     facts = finding.facts if isinstance(finding.facts, dict) else {}
     source, sha = facts.get("source"), facts.get("reference")
     over = facts.get("state") != "missing"
-    if over and not _SHA256.fullmatch(str(facts.get("sha256"))):
+    if over and not SHA256.fullmatch(str(facts.get("sha256"))):
         raise Refused("the finding holds no sha256 of the file it would overwrite")
     if source not in rule.machines or source == finding.machine:
         raise Refused(f"{source!r} is not a machine to copy {rule.path} from")
-    if not isinstance(sha, str) or not _SHA256.fullmatch(sha):
+    if not isinstance(sha, str) or not SHA256.fullmatch(sha):
         raise Refused("the finding holds no sha256 of the file to copy")
     return rule, source, sha, over
 

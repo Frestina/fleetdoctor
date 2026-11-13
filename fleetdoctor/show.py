@@ -35,8 +35,8 @@ EXIT_CLEAN = 0
 EXIT_ATTENTION = 1  # drift, unknown, unreachable or stale
 EXIT_ERROR = 2
 
-# C0, DEL and C1 (\x9b is a one-byte CSI on some terminals).
 _SPACE = re.compile(r"[\t\n\r\v\f]+")
+# C0, DEL and C1 (\x9b is a one-byte CSI on some terminals).
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 

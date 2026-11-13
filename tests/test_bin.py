@@ -262,7 +262,7 @@ class StowTest(BinTest):
                                      {id_: []})
                     self.assertEqual(
                         self.finding(id_)["summary"],
-                        f"~/.local/bin/gone leads to nothing: it points at "
+                        "~/.local/bin/gone leads to nothing: it points at "
                         "../../dotfiles/tools/.local/bin/gone, through a link in "
                         "~/dotfiles, so it is the dotfiles' to remove")
                     link.unlink()

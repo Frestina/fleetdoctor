@@ -277,3 +277,10 @@ Paths already ruled out are not here; they are under
   `test_key.py`, `test_viewer.py`, `test_init.py` and others), get no
   shellcheck. They are a few lines each and only stand in for tools, so
   the risk is small. Found in 049.
+- **Two more small copies in the Python.** `show._CONTROL` is the same
+  pattern as `checks.CONTROL`, and `repo/__init__.py` and `repo/judge.py`
+  each define the same `_COUNT`. Neither was in the audit, so 050 left
+  them; each is a one-line move. Also `fix._calls` keeps its own lock plus
+  collect, since a needs-key machine's lock may be held already there, and
+  `repo.fix` keeps its "not a git fix" guard, which `_ACTIONS[fix.kind]`
+  right after it leans on. Found in 050.

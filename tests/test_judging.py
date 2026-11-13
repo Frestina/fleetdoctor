@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from fleetdoctor import first_run, judging, run
-from fleetdoctor.checks import Check, file, repo, stow, tool
+from fleetdoctor.checks import file, repo, stow, tool
 from fleetdoctor.config import Config, File, Repo, Stow, Tool
 from fleetdoctor.findings import Finding, Fix, Judgement
 from tests.fleet import FleetTest

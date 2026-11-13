@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from fleetdoctor import diff as diffs
-from fleetdoctor.checks import CONTROL, Check, fields, shown
+from fleetdoctor.checks import CONTROL, SHA, Check, fields, shown
 from fleetdoctor.checks.repo import judge
 from fleetdoctor.config import Config, Repo
 from fleetdoctor.findings import Finding, Fix
@@ -24,7 +24,7 @@ _DIFF = _HERE / "diff-commits.sh"
 _FIX = _HERE / "fix-git.sh"
 _FETCH = _HERE / "fetch-main.sh"
 _ACTIONS = {"git.push": "push", "git.pull-ff": "pull"}
-_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+KINDS = tuple(_ACTIONS)  # this check's fixes
 _COUNT = re.compile(r"0|[1-9][0-9]{0,8}")
 
 
@@ -57,7 +57,7 @@ def fix(finding: Finding, fix: Fix, config: Config) -> Step:
         raise Refused(f"{fix.kind} is not a git fix")
     facts = finding.facts if isinstance(finding.facts, dict) else {}
     head, branch = facts.get("head"), facts.get("branch")
-    if not isinstance(head, str) or not _SHA.fullmatch(head):
+    if not isinstance(head, str) or not SHA.fullmatch(head):
         raise Refused("its facts hold no commit to start from")
     if not isinstance(branch, str) or not branch or CONTROL.search(branch):
         raise Refused("its facts hold no branch")
@@ -81,7 +81,7 @@ def _fetch_main(finding: Finding, fix: Fix, config: Config) -> Then | None:
     """
     if fix.kind != "git.push" or fix.fix_class != "needs_key":
         return None
-    main = next((m.name for m in config.machines if m.local), None)
+    main = config.local_machine
     if finding.machine == main:
         return None
     remote = judge.Clone(finding.subject, main).remote()
@@ -97,7 +97,7 @@ def diff(finding: Finding, config: Config) -> diffs.Plan:
     if not any(r.path == finding.subject for r in config.repos):
         raise Refused(f"the config has no [[repo]] for {finding.subject} now")
     kind = finding.fix.kind
-    if kind not in ("git.push", "git.pull-ff"):
+    if kind not in KINDS:
         raise Refused(f"there is no diff for {kind}")
     return diffs.Plan(
         {finding.machine: (_DIFF.read_text(), {
@@ -113,11 +113,11 @@ def _show(finding: Finding, lines: Mapping[str, Sequence[str]]) -> diffs.Diff:
     try:
         for line in lines[finding.machine]:
             row = fields(line)
-            if row[0] == "head" and len(row) == 2 and _SHA.fullmatch(row[1]):
+            if row[0] == "head" and len(row) == 2 and SHA.fullmatch(row[1]):
                 head = row[1]
             elif row[0] == "count" and len(row) == 2 and _COUNT.fullmatch(row[1]):
                 count = int(row[1])
-            elif row[0] == "commit" and len(row) == 3 and _SHA.fullmatch(row[1]):
+            elif row[0] == "commit" and len(row) == 3 and SHA.fullmatch(row[1]):
                 commits.append((row[1], row[2]))
             else:
                 raise ValueError(line)

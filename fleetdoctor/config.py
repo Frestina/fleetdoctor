@@ -204,6 +204,11 @@ class Config:
     def machine_names(self) -> tuple[str, ...]:
         return tuple(m.name for m in self.machines)
 
+    @property
+    def local_machine(self) -> str | None:
+        """The name of the checked machine that is this one, the main machine."""
+        return next((m.name for m in self.machines if m.local), None)
+
     def target(self, name: str) -> str | None:
         """What ssh is given for the hosts line labelled name, or None."""
         return next((m.ssh_target for m in self.hosts if m.name == name), None)

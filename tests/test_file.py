@@ -15,7 +15,7 @@ from fleetdoctor.checks import for_config
 from fleetdoctor.checks import stow as stow_check
 from fleetdoctor.checks.file import judge
 from fleetdoctor.config import Config, File, Machine, Stow
-from tests.fleet import FleetTest
+from tests.fleet import FleetTest, machine_states
 
 HOSTS = "192.0.2.10 anvil\n192.0.2.11 bench\n192.0.2.12 crate\n"
 PATH = "~/.config/fleetdrop/hosts"
@@ -45,16 +45,13 @@ class FileTest(FleetTest):
     def finding(self, r, id_):
         return next(f for f in r.findings if f.id == id_)
 
-    def states(self, r):
-        return {n: m.state for n, m in r.machines.items()}
-
 
 class ExistenceTest(FileTest):
     def test_identical_everywhere_is_clean(self):
         self.write(*self.names)
         r = self.run_()
         self.assertEqual(self.found(r), {})
-        self.assertEqual(set(self.states(r).values()), {"clean"})
+        self.assertEqual(set(machine_states(r).values()), {"clean"})
         for name in ("bench", "crate"):
             self.assertEqual(len(self.fleet.calls(name)), 1)
 
@@ -68,7 +65,7 @@ class ExistenceTest(FileTest):
         self.assertEqual(f.fix.description, f"copy {PATH} from anvil")
         self.assertEqual(f.facts["source"], "anvil")
         self.assertIn("anvil, bench have it", f.summary)
-        self.assertEqual(self.states(r), {"anvil": "clean", "bench": "clean",
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "clean",
                                           "crate": "drift"})
 
     def test_missing_on_one_of_two(self):
@@ -82,7 +79,7 @@ class ExistenceTest(FileTest):
     def test_missing_everywhere_is_never_clean(self):
         r = self.run_()
         self.assertEqual(self.found(r), {f"file:{n}:{PATH}": [] for n in self.names})
-        self.assertEqual(set(self.states(r).values()), {"drift"})
+        self.assertEqual(set(machine_states(r).values()), {"drift"})
         self.assertIn("on every machine", self.finding(r, f"file:bench:{PATH}").summary)
 
     def test_a_link_to_nothing(self):
@@ -178,10 +175,10 @@ class UnknownTest(FileTest):
         self.fleet.path("crate", REL).chmod(0)
         r = self.run_()
         self.assertEqual(self.found(r), {})
-        self.assertEqual(self.states(r)["crate"], "unknown")
+        self.assertEqual(machine_states(r)["crate"], "unknown")
         self.assertEqual(r.machines["crate"].unknown,
                          {ID: f"cannot read {PATH}: permission denied"})
-        self.assertEqual(self.states(r)["bench"], "clean")
+        self.assertEqual(machine_states(r)["bench"], "clean")
 
     @unittest.skipIf(os.geteuid() == 0, "root enters every directory")
     def test_a_directory_it_cannot_enter_is_unknown_not_missing(self):
@@ -191,7 +188,7 @@ class UnknownTest(FileTest):
         self.addCleanup(parent.chmod, 0o755)
         r = self.run_()
         self.assertEqual(self.found(r), {})
-        self.assertEqual(self.states(r)["crate"], "unknown")
+        self.assertEqual(machine_states(r)["crate"], "unknown")
         self.assertIn("Permission denied", r.machines["crate"].unknown[ID])
 
     @unittest.skipIf(os.geteuid() == 0, "root enters every directory")
@@ -204,7 +201,7 @@ class UnknownTest(FileTest):
         self.addCleanup(locked.chmod, 0o755)
         r = self.run_()
         self.assertEqual(self.found(r), {})
-        self.assertEqual(self.states(r)["crate"], "unknown")
+        self.assertEqual(machine_states(r)["crate"], "unknown")
         self.assertIn("Permission denied", r.machines["crate"].unknown[ID])
 
     def test_a_directory_or_a_fifo_is_unknown(self):
@@ -256,7 +253,7 @@ class SameFalseTest(FileTest):
         self.fleet.write("crate", ".config/hypr/monitors.conf", "monitor=eDP-1,preferred\n")
         r = self.run_(path=self.MONITORS, machines=("bench",), same=False)
         self.assertEqual(self.found(r), {})
-        self.assertEqual(set(self.states(r).values()), {"clean"})
+        self.assertEqual(set(machine_states(r).values()), {"clean"})
         self.assertNotIn(f"file:{self.MONITORS}", r.machines["crate"].facts)
 
     def test_missing_where_expected_has_no_copy_to_offer(self):
@@ -478,20 +475,20 @@ class StowOwnedTest(FileTest):
         self.unreadable_stowed()
         r = self.run_()
         self.assertEqual(self.found(r), {})
-        self.assertEqual(self.states(r)["anvil"], "unknown")
+        self.assertEqual(machine_states(r)["anvil"], "unknown")
         self.assertEqual(r.machines["anvil"].unknown,
                          {ID: f"cannot read {PATH}: permission denied"})
         self.assertIn("package\tfleetdrop\tlinked", r.machines["anvil"].facts[ID])
         # Two of three agree whatever anvil holds, so they stay the reference.
-        self.assertEqual(self.states(r)["bench"], "clean")
-        self.assertEqual(self.states(r)["crate"], "clean")
+        self.assertEqual(machine_states(r)["bench"], "clean")
+        self.assertEqual(machine_states(r)["crate"], "clean")
 
     @unittest.skipIf(os.geteuid() == 0, "root reads every file")
     def test_an_unreadable_stowed_file_with_same_false_is_not_unknown(self):
         self.unreadable_stowed()
         r = self.run_(same=False)
         self.assertEqual(self.found(r), {})
-        self.assertEqual(set(self.states(r).values()), {"clean"})
+        self.assertEqual(set(machine_states(r).values()), {"clean"})
 
     def test_two_stowed_copies_that_differ_are_one_finding(self):
         self.stow("anvil", "bench")

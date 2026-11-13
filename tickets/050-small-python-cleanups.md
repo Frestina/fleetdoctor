@@ -45,9 +45,9 @@ stays as it is.
 
 ## Done when
 
-- [ ] Each item above is done, or, where one turns out not to be a pure
+- [x] Each item above is done, or, where one turns out not to be a pure
       cleanup, left as it is with why in the handover.
-- [ ] `ruff check` (if installed) reports nothing new, and the noqa
+- [x] `ruff check` (if installed) reports nothing new, and the noqa
       comments are read by it.
-- [ ] The whole suite passes with no test changed except to use the moved
+- [x] The whole suite passes with no test changed except to use the moved
       helpers.

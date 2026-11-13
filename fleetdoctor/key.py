@@ -93,10 +93,17 @@ def command(machine: Machine, step: Step) -> list[str]:
 
     Raises ValueError when the script is too large for one command.
     """
-    script = collect.prepared(Check("key", step.code, step.variables))
+    prepared = script(step)
     if machine.local:
-        return ["bash", "-c", script]
-    return over_ssh(machine.ssh_target, script)
+        return ["bash", "-c", prepared]
+    return over_ssh(machine.ssh_target, prepared)
+
+
+def script(s: Step | Then, err: Path | None = None) -> str:
+    """The bash that runs a step, or its then, its variables shell-quoted as
+    a collector's are. A then's error goes to the file err, for reason()."""
+    variables = s.variables if err is None else {**s.variables, "FD_ERR": str(err)}
+    return collect.prepared(Check("key", s.code, variables))
 
 
 def over_ssh(alias: str, script: str) -> list[str]:
@@ -153,8 +160,7 @@ def run(machine: Machine, finding: Finding, fix: Fix, step: Step) -> str | None:
         print(f"then {step.then.what} runs here, which can ask for it too", flush=True)
     with scratch() as tmp:
         err = tmp / "error"
-        then = None if step.then is None else ["bash", "-c", collect.prepared(Check(
-            "key", step.then.code, {**step.then.variables, "FD_ERR": str(err)}))]
+        then = None if step.then is None else ["bash", "-c", script(step.then, err)]
         return reason(fix, step.then, in_front(argv, then, tmp), err)
 
 

@@ -147,7 +147,7 @@ def _answer(judge: Callable, given: Mapping[str, tuple[str, ...]]) -> dict:
             "findings": [results.dump_finding(f) for f in verdict.findings],
             "unknown": {str(m): str(why) for m, why in verdict.unknown.items()},
         }
-    except Exception as e:  # noqa: BLE001: any failure is "unknown"
+    except Exception as e:  # noqa: BLE001 - any failure is "unknown"
         return {"failed": f"{type(e).__name__}: {e}"}
 
 

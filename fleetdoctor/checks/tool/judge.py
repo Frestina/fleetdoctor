@@ -35,9 +35,9 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from fleetdoctor.checks import fields, shown
+from fleetdoctor.checks import fields, finding, shown
 from fleetdoctor.config import Tool
-from fleetdoctor.findings import ACROSS, Finding, Judgement, group
+from fleetdoctor.findings import ACROSS, Judgement, group
 
 CHECK = "tool"
 _PID = re.compile(r"[1-9][0-9]{0,9}")
@@ -87,12 +87,12 @@ def _path(rule: Tool, parsed: Mapping[str, _Facts], verdict: Judgement) -> dict[
                     {"resolves": f.path[2], "own": f.path[3]},
                 )
         elif kind == "missing":
-            verdict.findings.append(_finding(
-                machine, subject, f"{rule.path} is not here", {"state": "missing"},
+            verdict.findings.append(finding(
+                CHECK, machine, subject, f"{rule.path} is not here", {"state": "missing"},
             ))
         elif kind == "dangling":
-            verdict.findings.append(_finding(
-                machine, subject,
+            verdict.findings.append(finding(
+                CHECK, machine, subject,
                 f"{rule.path} leads to {f.path[2]}, which is not there",
                 {"state": "dangling", "resolves": f.path[2]},
             ))
@@ -106,8 +106,8 @@ def _path(rule: Tool, parsed: Mapping[str, _Facts], verdict: Judgement) -> dict[
     for machine in roots:
         parts = [p for p in (linked.get(machine), differs.get(machine)) if p]
         if parts:
-            verdict.findings.append(_finding(
-                machine, subject, "; ".join(summary for summary, _ in parts),
+            verdict.findings.append(finding(
+                CHECK, machine, subject, "; ".join(summary for summary, _ in parts),
                 {k: v for _, facts in parts for k, v in facts.items()},
             ))
     return roots
@@ -120,23 +120,23 @@ def _command(rule: Tool, parsed: Mapping[str, _Facts], roots: Mapping[str, str],
     for machine, f in parsed.items():
         state = f.command[0]
         if state == "missing":
-            verdict.findings.append(_finding(
-                machine, subject,
+            verdict.findings.append(finding(
+                CHECK, machine, subject,
                 f"{rule.command} is not in ~/.local/bin or on the PATH here",
                 {"state": "missing"},
             ))
             continue
         at, resolves = f.command[1:]
         if state == "dangling":
-            verdict.findings.append(_finding(
-                machine, subject, f"{at} leads to {resolves}, which is not there",
+            verdict.findings.append(finding(
+                CHECK, machine, subject, f"{at} leads to {resolves}, which is not there",
                 {"state": "dangling", "at": at, "resolves": resolves},
             ))
         elif rule.path is None:
             found[machine] = resolves
         elif not _inside(resolves, roots.get(machine)):
-            verdict.findings.append(_finding(
-                machine, subject,
+            verdict.findings.append(finding(
+                CHECK, machine, subject,
                 f"{at} resolves to {resolves}, outside {_root(rule, roots.get(machine))}",
                 {"at": at, "resolves": resolves, "path": roots.get(machine)},
             ))
@@ -157,8 +157,8 @@ def _version(rule: Tool, parsed: Mapping[str, _Facts], verdict: Judgement) -> No
         if state == "ok":
             versions[machine] = f.version[1]
         elif state == "missing":
-            verdict.findings.append(_finding(
-                machine, subject, f"{rule.path}/{rule.version_file} is not here",
+            verdict.findings.append(finding(
+                CHECK, machine, subject, f"{rule.path}/{rule.version_file} is not here",
                 {"state": "missing"},
             ))
         else:
@@ -201,8 +201,8 @@ def _process(rule: Tool, parsed: Mapping[str, _Facts], roots: Mapping[str, str],
     if c.split:
         listed = "; ".join(f"{', '.join(g.machines)}: {', '.join(g.value)}"
                            for g in c.groups)
-        verdict.findings.append(_finding(
-            ACROSS, subject,
+        verdict.findings.append(finding(
+            CHECK, ACROSS, subject,
             f"where {rule.process} runs from differs with no majority ({listed})",
             {"groups": [{"machines": list(g.machines), "paths": g.value}
                         for g in c.groups]},
@@ -237,7 +237,7 @@ def _process(rule: Tool, parsed: Mapping[str, _Facts], roots: Mapping[str, str],
             parts.append(f"{rule.process} runs from {', '.join(paths)} here and "
                          f"from {', '.join(ref)} on {', '.join(on)}")
             facts.update(value=paths, reference=ref)
-        verdict.findings.append(_finding(machine, subject, "; ".join(parts), facts))
+        verdict.findings.append(finding(CHECK, machine, subject, "; ".join(parts), facts))
 
 
 def _compare(subject: str, values: Mapping[str, str], verdict: Judgement,
@@ -251,8 +251,8 @@ def _compare(subject: str, values: Mapping[str, str], verdict: Judgement,
     c = group(values)
     if c.split:
         listed = "; ".join(f"{', '.join(g.machines)}: {show(g.value)}" for g in c.groups)
-        verdict.findings.append(_finding(
-            ACROSS, subject, f"{what} differs with no majority ({listed})",
+        verdict.findings.append(finding(
+            CHECK, ACROSS, subject, f"{what} differs with no majority ({listed})",
             {"groups": [{"machines": list(g.machines), "value": g.value}
                         for g in c.groups]},
             machines=tuple(m for g in c.groups for m in g.machines),
@@ -272,7 +272,7 @@ def _compare(subject: str, values: Mapping[str, str], verdict: Judgement,
 def _report(subject: str, differs: Mapping[str, tuple[str, dict]],
             verdict: Judgement) -> None:
     for machine, (summary, facts) in differs.items():
-        verdict.findings.append(_finding(machine, subject, summary, facts))
+        verdict.findings.append(finding(CHECK, machine, subject, summary, facts))
 
 
 def _inside(path: str, root: str | None) -> bool:
@@ -298,11 +298,6 @@ def _unknown(verdict: Judgement, machine: str, reason: str) -> None:
     reason = shown(reason)
     old = verdict.unknown.get(machine)
     verdict.unknown[machine] = f"{old}; {reason}" if old else reason
-
-
-def _finding(machine: str, subject: str, summary: str, facts, **kw) -> Finding:
-    """A finding whose summary holds no control characters (checks.shown)."""
-    return Finding(CHECK, machine, subject, shown(summary), facts, **kw)
 
 
 def _parse(rule: Tool, lines: Sequence[str]) -> _Facts:

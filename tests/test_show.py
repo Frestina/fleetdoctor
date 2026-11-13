@@ -490,11 +490,11 @@ class EditTest(CommandTest):
 
     def test_works_on_a_broken_or_missing_config(self):
         config = self.write_config(text="[stow\n")
-        with self.editor(f"printf 'mode = \"manual\"\\n' >\"$2\"\n"):
+        with self.editor("printf 'mode = \"manual\"\\n' >\"$2\"\n"):
             self.assertEqual(self.main("edit")[0], 0)
         config.unlink()
         config.parent.rmdir()
-        with self.editor(f"printf 'mode = \"manual\"\\n' >\"$2\"\n"):
+        with self.editor("printf 'mode = \"manual\"\\n' >\"$2\"\n"):
             self.assertEqual(self.main("edit")[0], 0)
         self.assertEqual(config.read_text(), 'mode = "manual"\n')
 
