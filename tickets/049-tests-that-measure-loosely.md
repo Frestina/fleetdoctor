@@ -37,10 +37,10 @@ Found in the audit of 2026-11-13.
 
 ## Done when
 
-- [ ] The memory test fails when the limit is removed (checked once by
+- [x] The memory test fails when the limit is removed (checked once by
       hand), and passes run alone and in the full suite.
-- [ ] Every bash string that runs on a machine is shellchecked by a test,
+- [x] Every bash string that runs on a machine is shellchecked by a test,
       and the test lists them, so a new one cannot be left out silently
       (for example, by looking for `bash -c` or `"bash", "-c"` in the
       source and requiring each to be covered).
-- [ ] shellcheck passes on them.
+- [x] shellcheck passes on them.

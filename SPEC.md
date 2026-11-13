@@ -1425,7 +1425,12 @@ that wants one reads `fleetdoctor news --json`.
   fixtures built in a temp directory: stow trees, git repos with remotes,
   dangling links. No test needs ssh or a second machine. `./tests/run`
   fails when a test is skipped or shellcheck is missing, unless it is run
-  with `--allow-skips`, so "all passed" means every test ran. CI runs it
+  with `--allow-skips`, so "all passed" means every test ran. Bash kept in
+  Python strings (`key.py`'s, the tests' fake systemd scripts) gets the same
+  `bash -n` and shellcheck from a test, which finds every place in
+  `fleetdoctor/` that runs bash and fails until each is listed with the bash
+  it runs. A test of how much memory a call takes runs it in a Python of
+  its own, whose high-water mark no earlier test has raised. CI runs it
   on every push, on Python 3.11, the oldest supported, and on the newest,
   with shellcheck and every login shell the tests read installed.
 - **Fixtures and examples** use fictional machine names, users and

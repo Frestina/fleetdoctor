@@ -270,3 +270,10 @@ Paths already ruled out are not here; they are under
   unit, children included, so only a run started by hand meets it. Closing
   every descriptor but its pipe at the top of the child would let the
   locks go with the run. Found in 048's review.
+- **Fake scripts written inside test bodies are not shellchecked.** 049's
+  test checks each bash module constant in the tests (the fake systemctl,
+  loginctl, notify-send and tool scripts), but the fake ssh, terminals and
+  tools that tests write inline, as f-strings with paths filled in (in
+  `test_key.py`, `test_viewer.py`, `test_init.py` and others), get no
+  shellcheck. They are a few lines each and only stand in for tools, so
+  the risk is small. Found in 049.

@@ -1,12 +1,15 @@
 """The collector framework, the ssh call and "unknown" (ticket 003)."""
 
 import datetime
+import json
 import os
-import resource
 import shutil
 import signal
+import subprocess
+import sys
 import time
 import unittest
+from pathlib import Path
 
 from fleetdoctor import collect
 from fleetdoctor.checks import Check
@@ -16,6 +19,33 @@ from tests.fleet import FleetTest
 SSH_PREFIX = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4",
               "-o", "ForwardAgent=no"]
 REMOTE = ["nice", "-n", "10", "bash", "-s"]
+ROOT = Path(__file__).resolve().parent.parent
+
+# One flood through bench's fake ssh, cut off at 64 KiB. Prints how long it
+# took, how many KiB this Python's high-water mark grew by, and what was
+# unknown. Should it grow past _BOUND_KIB, it stops there and says so, rather
+# than fill the memory of the machine running the tests.
+_BOUND_KIB = 32 * 1024
+_FLOOD = f"""
+import json, os, resource, threading, time
+from fleetdoctor import collect
+from fleetdoctor.checks import Check
+from fleetdoctor.config import Machine
+def grown():
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before
+def watch():
+    while grown() < {_BOUND_KIB}:
+        time.sleep(0.01)
+    print(json.dumps([time.monotonic() - start, grown(), "stopped, over the bound"]),
+          flush=True)
+    os._exit(0)
+before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+start = time.monotonic()
+threading.Thread(target=watch, daemon=True).start()
+result = collect.collect(Machine("bench"), [Check("flood", "yes", timeout=3)],
+                         limit=64 * 1024)
+print(json.dumps([time.monotonic() - start, grown(), result.unknown]))
+"""
 
 
 class CommandTest(FleetTest):
@@ -215,14 +245,16 @@ class OutputLimitTest(FleetTest):
         self.assertEqual(result.facts, {})
 
     def test_memory_stays_bounded(self):
-        # Without the limit, yes would print gigabytes within its timeout.
-        before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        start = time.monotonic()
-        result = self.collect(Check("flood", "yes", timeout=3), limit=64 * 1024)
-        self.assertLess(time.monotonic() - start, 2)
-        grown_kib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before
-        self.assertLess(grown_kib, 32 * 1024)
-        self.assertEqual(result.unknown, {"flood": "output over 64 KiB"})
+        # Without the limit, yes would print gigabytes within its timeout. The
+        # call runs in a Python of its own, which reads its own high-water
+        # mark: this one's may be past the bound already, from earlier tests.
+        done = subprocess.run([sys.executable, "-c", _FLOOD], cwd=ROOT, env=os.environ,
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        took, grown_kib, unknown = json.loads(done.stdout)
+        self.assertLess(grown_kib, _BOUND_KIB)
+        self.assertLess(took, 2)
+        self.assertEqual(unknown, {"flood": "output over 64 KiB"})
 
     def test_frames_completed_before_the_flood_keep_their_facts(self):
         result = self.collect(
