@@ -46,7 +46,10 @@ guard alone and do not see it.
       copy is refused, and a snapshot of the home (modes included) equals
       the one before the fix.
 - [x] A test where a file appears at the path right before the link (039's
-      chmod wrapper): refused, and the directories the fix made are gone.
+      chmod wrapper): refused; the file that appeared, and the directories
+      holding it, stay, the temp file is gone, and nothing else changed.
+      (The directories it made go when nothing appeared in them: a refusal
+      after `mkdir` with them still empty leaves the home as it was.)
 - [x] A test where something else is put into a directory the fix made,
       before the fix gives up: that directory and what was put there stay.
 - [x] A copy that goes ahead still makes the missing parents, as before.
