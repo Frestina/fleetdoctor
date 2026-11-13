@@ -1,7 +1,10 @@
 """The collector framework, the ssh call and "unknown" (ticket 003)."""
 
 import datetime
+import os
 import resource
+import shutil
+import signal
 import time
 import unittest
 
@@ -166,6 +169,36 @@ class UnknownTest(FleetTest):
             "never": "cut off at the 1s deadline",
         })
         self.assertIsNone(result.unreachable)
+
+    def test_a_background_job_cannot_print_into_the_next_frame(self):
+        # ticket 037: "injected" landed in b's frame, and b read complete.
+        start = time.monotonic()
+        result = collect.collect(self.fleet.machine("bench"), [
+            Check("a", "echo a; (sleep 0.5; echo injected) 2>/dev/null &"),
+            Check("b", "sleep 1"),
+            Check("c", "echo c"),
+        ])
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertEqual(result.facts, {"a": ("a",), "c": ("c",)})
+        self.assertEqual(result.unknown, {"b": "printed nothing"})
+
+    @unittest.skipUnless(shutil.which("setsid"), "setsid is not installed")
+    def test_a_job_that_leaves_the_process_group_holds_the_call_to_its_deadline(self):
+        pid = self.fleet.path("bench", "pid")
+        self.addCleanup(_kill_from, pid)
+        start = time.monotonic()
+        # The collector waits until the job is in a session of its own.
+        result = collect.collect(self.fleet.machine("bench"), [
+            Check("fine", "echo fine"),
+            Check("a", "echo a; setsid bash -c 'echo $$ > ~/pid.new; mv ~/pid.new ~/pid;"
+                       " sleep 5; echo late' 2>/dev/null &\n"
+                       "until [ -e ~/pid ]; do sleep 0.05; done"),
+            Check("b", "echo b"),
+        ], deadline=2)
+        self.assertLess(time.monotonic() - start, 4)
+        self.assertEqual(result.facts, {"fine": ("fine",)})
+        self.assertEqual(result.unknown, {"a": "cut off at the 2s deadline",
+                                          "b": "cut off at the 2s deadline"})
 
     def test_unknown_on_the_local_machine_too(self):
         result = collect.collect(self.fleet.machine("anvil"), [Check("a", "exit 4")])
@@ -352,3 +385,11 @@ class CheckTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _kill_from(pid_file):
+    """End the process group a test's job made with setsid, if it is still there."""
+    try:
+        os.killpg(int(pid_file.read_text()), signal.SIGKILL)
+    except (FileNotFoundError, ValueError, ProcessLookupError):
+        pass

@@ -676,7 +676,7 @@ class WithoutStowTest(StowTest):
         """Only what the frame and the collector use is on the PATH."""
         bin_ = self.fleet.root / "bin"
         bin_.mkdir()
-        for tool in ("bash", "nice", "timeout", "tail", "find", "xargs", "readlink",
+        for tool in ("bash", "nice", "timeout", "tail", "cat", "find", "xargs", "readlink",
                      "sha256sum"):
             (bin_ / tool).symlink_to(shutil.which(tool))
         self.stow_all()

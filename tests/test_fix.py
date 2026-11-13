@@ -376,6 +376,18 @@ fix_class = "normal"
         self.assertEqual(found["user.marker:bench:marker"], "failed")
         self.assertEqual(machines["bench"], "drift")
 
+    def test_a_fix_s_background_job_does_not_print_into_the_recheck(self):
+        # ticket 037: the job's "ok" landed in the re-check's frame, which then
+        # read fixed, though the re-check itself printed nothing.
+        self.use(self.config.read_text().replace(
+            "run = '", "run = '[ -e ~/half ] && { sleep 1; exit 0; }; ").replace(
+            "{fix}", "touch ~/half; (sleep 0.3; echo ok) 2>/dev/null &"))
+        self.main("check")
+        code, out, _ = self.fix("user.marker:bench:marker")
+        self.assertEqual(code, 1)
+        self.assertIn("failed user.marker:bench:marker: the re-check is unknown: "
+                      "printed nothing", out)
+
     def test_a_fix_no_longer_normal_in_the_config_is_refused(self):
         self.with_fix("touch ~/marker")
         self.main("check")

@@ -462,6 +462,37 @@ class StowOwnedTest(FileTest):
         self.assert_stowed_differs(r, "crate", "anvil", "bench")
         self.assertFalse(self.fleet.path("crate", REL).is_symlink())
 
+    def unreadable_stowed(self):
+        """anvil stowed with its package file unreadable; bench and crate hold
+        agreeing plain copies where their stow dirs lack the file."""
+        self.stow("anvil")
+        package_file = self.fleet.path("anvil", f"dotfiles/fleetdrop/{REL}")
+        package_file.chmod(0)
+        self.addCleanup(package_file.chmod, 0o644)
+        self.lacks("bench", "crate")
+        self.write("bench", "crate")
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_an_unreadable_stowed_file_is_unknown_there(self):
+        # ticket 037: left out of the comparison, anvil read clean unseen.
+        self.unreadable_stowed()
+        r = self.run_()
+        self.assertEqual(self.found(r), {})
+        self.assertEqual(self.states(r)["anvil"], "unknown")
+        self.assertEqual(r.machines["anvil"].unknown,
+                         {ID: f"cannot read {PATH}: permission denied"})
+        self.assertIn("package\tfleetdrop\tlinked", r.machines["anvil"].facts[ID])
+        # Two of three agree whatever anvil holds, so they stay the reference.
+        self.assertEqual(self.states(r)["bench"], "clean")
+        self.assertEqual(self.states(r)["crate"], "clean")
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_an_unreadable_stowed_file_with_same_false_is_not_unknown(self):
+        self.unreadable_stowed()
+        r = self.run_(same=False)
+        self.assertEqual(self.found(r), {})
+        self.assertEqual(set(self.states(r).values()), {"clean"})
+
     def test_two_stowed_copies_that_differ_are_one_finding(self):
         self.stow("anvil", "bench")
         self.fleet.write("bench", f"dotfiles/fleetdrop/{REL}", "old\n")

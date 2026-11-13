@@ -567,7 +567,7 @@ class UnknownTest(RepoTest):
     def test_git_missing_is_unknown(self):
         bin_ = self.fleet.root / "bin"
         bin_.mkdir()
-        for tool in ("bash", "nice", "timeout", "tail", "mktemp"):
+        for tool in ("bash", "nice", "timeout", "tail", "cat", "mktemp"):
             (bin_ / tool).symlink_to(shutil.which(tool))
         path = f"{Path(__file__).resolve().parent / 'bin'}:{bin_}"
         with mock.patch.dict(os.environ, {"PATH": path}):

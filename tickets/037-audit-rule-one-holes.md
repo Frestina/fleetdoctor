@@ -77,20 +77,20 @@ background job, so it is rare, but it can also make a fix's re-check read
 
 ## Done when
 
-- [ ] A test: three machines, one with the `[[file]]` path stowed and its
+- [x] A test: three machines, one with the `[[file]]` path stowed and its
       package file unreadable, the other two with agreeing plain copies.
       The stowed machine reads unknown, "cannot read ...", and no machine
       reads clean on the strength of the comparison without it.
-- [ ] The same with `same = false`: no unknown, as before.
-- [ ] A test in `tests/test_collect.py` through the fake fleet: check `a`
+- [x] The same with `same = false`: no unknown, as before.
+- [x] A test in `tests/test_collect.py` through the fake fleet: check `a`
       runs `echo a; (sleep 0.5; echo injected) 2>/dev/null &`, check `b`
       runs `sleep 1`. `b` is unknown, "printed nothing", and `injected`
       appears in no frame.
-- [ ] A test with a background job that calls `setsid` (where the test
+- [x] A test with a background job that calls `setsid` (where the test
       machine has it) or otherwise leaves the process group: the call is
       cut off at its deadline and the checks after it are unknown, never
       complete.
-- [ ] A test that a fix snippet starting a background job does not print
+- [x] A test that a fix snippet starting a background job does not print
       into the re-check's frame.
-- [ ] The existing collect tests (truncation, caps, deadline, empty frame)
+- [x] The existing collect tests (truncation, caps, deadline, empty frame)
       still pass unchanged.

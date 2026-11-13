@@ -260,6 +260,8 @@ added = 2026-10-28
 - A `[[check]]` with `compare = true` prints one value. Without it, it prints
   `ok`, or one line per finding: `finding<TAB><subject><TAB><message>`.
   Printing nothing is unknown. A fix gets the subject in `$FD_SUBJECT`.
+  Neither can leave a process running: what a check or fix starts in the
+  background is stopped when it exits.
 - `leave` and `fix --approve` append tables to the end of the file and never
   rewrite what you wrote.
 

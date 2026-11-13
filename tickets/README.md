@@ -115,7 +115,7 @@ checks tested, and a hostile checked machine held to what it can do now.
 
 | # | Ticket | Depends on | Status |
 | --- | --- | --- | --- |
-| 037 | [Two ways a machine reads clean without knowing](037-audit-rule-one-holes.md) | 003, 008 | todo |
+| 037 | [Two ways a machine reads clean without knowing](037-audit-rule-one-holes.md) | 003, 008 | done |
 | 038 | [The README for a viewer, and a too-old Python](038-audit-readme.md) | 023 | todo |
 | 039 | [Tests for the checks a fix makes before it changes anything](039-audit-tests.md) | 014, 016, 032 | todo |
 | 040 | [What a hostile checked machine can still do](040-audit-far-side.md) | 014, 016, 017 | todo |

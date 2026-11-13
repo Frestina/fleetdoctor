@@ -13,10 +13,11 @@ The stow check does not compare content, though. Where the path is that
 package's own file (stowed, or in a folded directory), its content counts in
 the comparison, so a stale copy on a machine whose stow dir lacks the file is
 not compared with nothing, and such a machine outside the reference gets the
-finding, with no fix: a copy would write into the dotfiles. A plain file or
+finding, with no fix: a copy would write into the dotfiles. When that file
+cannot be read, the machine is unknown, as with a plain file. A plain file or
 another link in stow's way does not count: stray copies must not outvote the
-right file. Whether a link or a plain file is compared only among
-the machines stow does not own. On a machine an `only` rule leaves a package
+right file. Whether a link or a plain file is compared only among the
+machines stow does not own. On a machine an `only` rule leaves a package
 off, the package holds the path only where the path is its own file, which
 the stow check reports; anything else there is judged as on any other machine.
 
@@ -83,8 +84,13 @@ def judge(rule: File, stow: Stow | None, main: str | None,
         owners = _owners(stow, machine, f)
         if owners:
             stows.add(machine)
-            if f.linked & owners and f.resolves == "file" and f.content is not None:
-                have[machine] = f
+            if f.linked & owners and f.resolves == "file":
+                # The package's own file counts, so one nobody could read is
+                # unknown: left out, it would let the others read clean.
+                if f.content is not None:
+                    have[machine] = f
+                elif rule.same:
+                    verdict.unknown[machine] = f"cannot read {rule.path}: {f.unreadable}"
             continue
         if f.kind == "missing":
             missing.append(machine)
