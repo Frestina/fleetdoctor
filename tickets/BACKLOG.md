@@ -216,3 +216,8 @@ Paths already ruled out are not here; they are under
   writes) are 404 for anyone else. 047 describes the hosts format in the
   README, so only making the repos public is left, which is the user's
   call. Found in the audit of 2026-11-13.
+- **A late window's stray error line.** When a needs-key window starts
+  after Fleet doctor stopped waiting and its directory is gone, bash prints
+  "No such file or directory" above "Fleet doctor stopped waiting for this
+  window; nothing was run.": in `_WINDOW`, `2>/dev/null` comes after the
+  redirection that fails. Putting it first hides the line. Found in 043.

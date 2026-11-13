@@ -42,6 +42,9 @@ it while it waits for the locks.
   not installed.
 - `uninstall`: says what it removed and what is left, and that running it
   again carries on.
+- Not while a needs-key command runs, inline or in a window (043): there
+  Ctrl-C goes to the command or does nothing, as the spec's Questions
+  says, so the lock is held until the command is done.
 - On the far side nothing changes: the ssh call ends, and a fix there is
   cut off as at its deadline.
 - From a viewer: the viewer's own Ctrl-C ends its ssh call; the main
