@@ -13,7 +13,9 @@ and runs fd_lost again right before it destroys anything, so it destroys
 what was shown or changes nothing.
 
 Contents come from checked machines and are not trusted: they are shown
-with control characters other than tab written \\xNN, and never run.
+with control characters other than tab written \\xNN and format characters
+\\u{NNNN}, and never run. Errors from the reads were escaped where they came
+in (collect.parse).
 """
 
 import base64
@@ -25,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from fleetdoctor import collect, fix, results
-from fleetdoctor.checks import Check, fields
+from fleetdoctor.checks import Check, fields, formats
 from fleetdoctor.config import Config
 from fleetdoctor.findings import Finding
 
@@ -262,8 +264,9 @@ _ENTRY = {"f": "file", "d": "directory", "l": "link"}
 
 
 def safe(text: str) -> str:
-    """Text from a machine, safe to print: control characters but tab as \\xNN."""
-    return _CONTROL.sub(lambda m: f"\\x{ord(m[0]):02x}", text)
+    """Text from a machine, safe to print: control characters but tab as \\xNN,
+    format characters as \\u{NNNN}."""
+    return formats(_CONTROL.sub(lambda m: f"\\x{ord(m[0]):02x}", text))
 
 
 def is_text(side: Side) -> bool:

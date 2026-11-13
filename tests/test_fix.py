@@ -231,6 +231,19 @@ class StaleLinkTest(FixTest):
         self.assertTrue(self.fleet.path("bench", GONE[0]).is_symlink())
         self.assertEqual(self.states()[0][self.ids[0]], "failed")
 
+    def test_results_held_past_the_deadline_stop_it_writing_nothing(self):
+        self.main("check")
+        cfg = config.load(self.config)
+        finding = next(f for f in self.stored().findings if f.id == self.ids[0])
+        before = (self.state / results.FILE).read_bytes()
+        with locks.held(self.state / results.LOCK), \
+                self.assertRaisesRegex(results.ResultsError,
+                                       "another run is still writing the results"):
+            fix.apply(cfg, self.checks, [(finding, finding.fix)], deadline=0.3)
+        self.assertEqual((self.state / results.FILE).read_bytes(), before)
+        # The fix ran, so the log has the attempt, though not its outcome.
+        self.assertIn("could not be recorded", self.log()[-1][-1])
+
 
 class PathTest(FixTest):
     """Paths with .., outside $HOME, or holding $(touch pwned)."""
@@ -318,9 +331,11 @@ fix_class = "normal"
             self.fleet.write(name, "hosts", HOSTS)
         self.main("check")
         calls = len(self.fleet.calls("bench"))
-        code, out, _ = self.fix("file:bench:~/a/../hosts")
-        self.assertEqual(code, 1)
-        self.assertIn("is not a plain path in ~", out)
+        # Refused already by the read behind the diff shown before asking.
+        code, _, err = self.fix("file:bench:~/a/../hosts")
+        self.assertEqual(code, 2)
+        self.assertIn("is not a plain path in ~", err)
+        self.assertIn("nothing was run", err)
         self.assertEqual(len(self.fleet.calls("bench")), calls)
         self.assertFalse(self.fleet.path("bench", "a").exists())
         self.assertFalse(self.fleet.path("bench", "hosts").exists())
@@ -596,6 +611,20 @@ class StowFixTest(FixTest):
         self.assertEqual(self.log()[0][-1], "failed: stow not installed")
 
 
+class _Answer(io.StringIO):
+    """stdin whose first line is read only after `first` has run."""
+
+    def __init__(self, text: str, first):
+        super().__init__(text)
+        self.first = first
+
+    def readline(self, *args):
+        if self.first is not None:
+            self.first, first = None, self.first
+            first()
+        return super().readline(*args)
+
+
 class FileCopyTest(FixTest):
     PATH = ".config/app/hosts"
 
@@ -619,6 +648,37 @@ class FileCopyTest(FixTest):
         # Read on anvil without ssh, written on bench in one call.
         self.assertEqual(len(self.fleet.calls()), calls + 1)
         self.assertEqual(self.states()[0], {self.id: "fixed"})
+
+    def test_what_is_copied_is_shown_before_the_question(self):
+        # Only crate has it, so crate's file would be put on bench.
+        self.fleet.path("anvil", self.PATH).unlink()
+        self.fleet.write("crate", self.PATH, "192.0.2.12 crate\n\x1b[2J\n")
+        self.main("check")
+        calls = len(self.fleet.calls("bench"))
+        code, out, err = self.fix(self.id, answers="n\n")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(out, "\n".join([
+            self.id,
+            f"  ~/{self.PATH} is missing here; crate has it",
+            f"--- ~/{self.PATH} on bench, missing",
+            f"+++ ~/{self.PATH} on crate",
+            "@@ -0,0 +1,2 @@",
+            "+192.0.2.12 crate",
+            "+\\x1b[2J",
+            "file.copy creates it with crate's copy",
+            f"fix: copy ~/{self.PATH} from crate (file.copy, normal)? [y/N] nothing fixed",
+            "",
+        ]))
+        self.assertFalse(self.fleet.path("bench", self.PATH).exists())
+        # Read on crate only; nothing went to bench.
+        self.assertEqual(len(self.fleet.calls("bench")), calls)
+        self.assertEqual(self.log(), [])
+
+        code, out, err = self.fix(self.id)
+        self.assertEqual(code, 0, out + err)
+        self.assertLess(out.index("+192.0.2.12 crate"), out.index("[y/N]"))
+        self.assertEqual(self.fleet.path("bench", self.PATH).read_text(),
+                         "192.0.2.12 crate\n\x1b[2J\n")
 
     def test_a_copy_is_never_more_readable_than_its_source(self):
         for mode in (0o600, 0o640, 0o755, 0o400):
@@ -650,8 +710,20 @@ class FileCopyTest(FixTest):
 
     def test_a_source_changed_since_the_check_is_not_copied(self):
         self.main("check")
+        # Changed before the question: what would be shown is refused.
         self.fleet.write("anvil", self.PATH, HOSTS + "192.0.2.13 dock\n")
-        code, out, _ = self.fix(self.id)
+        code, _, err = self.fix(self.id)
+        self.assertEqual(code, 2)
+        self.assertIn("no longer what the check found; check again first", err)
+        self.assertFalse(self.fleet.path("bench", self.PATH).exists())
+
+        # Changed after it was shown, while the question waits: not copied.
+        self.fleet.write("anvil", self.PATH, HOSTS)
+        self.main("check")
+        changed = _Answer("y\n", lambda: self.fleet.write(
+            "anvil", self.PATH, HOSTS + "192.0.2.13 dock\n"))
+        with mock.patch("sys.stdin", changed):
+            code, out, _ = self.main("fix", self.id)
         self.assertEqual(code, 1)
         self.assertIn("cannot copy it from anvil: it has changed since the check", out)
         self.assertFalse(self.fleet.path("bench", self.PATH).exists())

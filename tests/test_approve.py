@@ -9,6 +9,7 @@ would otherwise have one to ask on.
 
 import datetime
 import io
+import json
 import os
 import unittest
 from pathlib import Path
@@ -477,12 +478,82 @@ class Chosen(unittest.TestCase):
             "key, so it waits for you",
         ])
 
+    def test_a_copy_only_from_the_main_machine(self):
+        cfg = self.config("file.copy")
+        copy = Fix("file.copy", "normal", "copy")
+        for facts, chosen in (({"source": "anvil"}, copy), ({"source": "dock"}, None),
+                              ({}, None), ([], None)):
+            with self.subTest(facts=facts):
+                f = Finding("file", "bench", "~/f", "x", facts, fix=copy)
+                self.assertEqual(approve.chosen(cfg, f), chosen)
+        f = Finding("file", "bench", "~/f", "x", {"source": "dock"}, fix=copy)
+        self.assertEqual(approve.pending(cfg, [f]).warnings, [
+            f"the approval of file.copy on bench is ignored for {f.id}: it copies from "
+            "dock, not the main machine, so it asks"])
+
     def test_only_open_findings_on_the_machines_given(self):
         cfg = self.config("user.a", machines=("anvil", "bench"))
         found = [self.finding(self.A, state=s) for s in ("left", "fixed", "failed")]
         self.assertEqual(approve.pending(cfg, found), approve.Pending([], []))
         f, g = self.finding(self.A), self.finding(self.A, machine="anvil")
         self.assertEqual(approve.pending(cfg, [f, g], ["anvil"]).fixes, [(g, self.A)])
+
+
+class CopySourceTest(CommandTest):
+    """A file.copy runs without asking only from the main machine, anvil.
+    ~/.config/example/hosts is missing on crate, and file.copy is approved
+    there."""
+
+    TEXT = """\
+mode = "auto"
+
+[[file]]
+path = "~/.config/example/hosts"
+""" + approval("crate", kind="file.copy")
+    REL = ".config/example/hosts"
+    CRATE = "file:crate:~/.config/example/hosts"
+    WHAT = "192.0.2.11 bench\n"
+
+    def setUp(self):
+        super().setUp()
+        self.config = self.write_config(text=self.TEXT)
+        self.checks[:] = for_config(config.load(self.config))
+
+    def check(self):
+        with mock.patch("sys.stdin", NoOneThere()):
+            return self.main("check")
+
+    def test_from_another_checked_machine_nothing_is_copied(self):
+        # Only bench and dock have it, so bench is the source.
+        for name in ("bench", "dock"):
+            self.fleet.write(name, self.REL, self.WHAT)
+        code, out, err = self.check()
+        self.assertEqual(code, 1, err)
+        self.assertFalse(self.fleet.path("crate", self.REL).exists())
+        self.assertIn(f"fleetdoctor: warning: the approval of file.copy on crate is "
+                      f"ignored for {self.CRATE}: it copies from bench, not the main "
+                      "machine, so it asks\n", err)
+        self.assertNotIn("fixed", out)
+        _, out, _ = self.main("--json")
+        found = {f["id"]: f for f in json.loads(out)["findings"]}
+        f = found[self.CRATE]
+        self.assertEqual((f["state"], f["fix"]["kind"], f["fix"]["class"],
+                          f["fix"]["approved"]), ("open", "file.copy", "normal", False))
+        # fix --approved neither.
+        with mock.patch("sys.stdin", NoOneThere()):
+            code, out, err = self.main("fix", "--approved")
+        self.assertEqual(out, "nothing fixed: no open finding has an approved fix\n")
+        self.assertIn("it copies from bench, not the main machine", err)
+        self.assertFalse(self.fleet.path("crate", self.REL).exists())
+
+    def test_from_the_main_machine_it_is_copied_as_before(self):
+        for name in ("anvil", "bench", "dock"):
+            self.fleet.write(name, self.REL, self.WHAT)
+        code, out, err = self.check()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn(f"fixed {self.CRATE}\n", out)
+        self.assertNotIn("warning", err)
+        self.assertEqual(self.fleet.path("crate", self.REL).read_text(), self.WHAT)
 
 
 class DestructiveStillAsksTest(CommandTest):

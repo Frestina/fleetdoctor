@@ -4,7 +4,8 @@ results.json lives in $XDG_STATE_HOME/fleet/doctor/ (by default
 ~/.local/state/fleet/doctor/). It is replaced whole, by writing a temp file
 and renaming it over the old one, so a run that dies mid-write leaves the
 previous results readable. Writers hold the results lock (locks.py) around
-their read-change-write; readers need no lock.
+their read-change-write, through writing(), which waits for it only up to a
+limit; readers need no lock.
 
 Times in it are to the microsecond, so runs can tell which result is newer
 even within one second. People and the --json output see them to the second,
@@ -18,10 +19,12 @@ import datetime
 import json
 import os
 import tempfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from fleetdoctor import locks
 from fleetdoctor.findings import DRIFT, Finding, Fix
 
 VERSION = 1
@@ -34,7 +37,23 @@ _TMP_SUFFIX = ".tmp"
 
 
 class ResultsError(Exception):
-    """results.json cannot be read. str() is the message to show."""
+    """results.json cannot be read, or written now. str() is the message to show."""
+
+
+@contextmanager
+def writing(state_dir: Path, wait: float,
+            nothing: str = "nothing was written") -> Iterator[None]:
+    """The results lock held for the with block, for a read-change-write.
+
+    Waits at most `wait` seconds, so a run that hangs while writing (a judge
+    that never ends) does not stop every later one with it. Raises
+    ResultsError, saying `nothing`, when it was held all that time.
+    """
+    with locks.held(state_dir / LOCK, wait=wait) as got:
+        if not got:
+            raise ResultsError(f"another run is still writing the results, after "
+                               f"{wait:g}s of waiting; {nothing}")
+        yield
 
 
 def state_home() -> Path:

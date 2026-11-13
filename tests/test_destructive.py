@@ -386,6 +386,37 @@ class FileCopyOverTest(DestructiveTest):
         self.assertIn("has no fix", err)
         self.assertEqual(self.fleet.path("bench", "elsewhere").read_text(), OLD)
 
+    def test_far_side_text_in_its_errors_is_escaped(self):
+        # A clipboard write (OSC 52), a screen clear and a bidi override.
+        hostile = "\x1b]52;c;cm0gLXJmIH4K\x07\x1b[2J\u202eevil"
+        escaped = "\\x1b]52;c;cm0gLXJmIH4K\\x07\\x1b[2J\\u{202e}evil"
+        self.main("check")
+        # bench's base64 prints it on stderr, once the check is done.
+        tools = self.fleet.root / "hostile"
+        tools.mkdir()
+        (tools / "base64").write_text(
+            "#!/usr/bin/env bash\n"
+            '[[ -e $HOME/.hostile ]] && { cat "$HOME/.hostile" >&2; exit 1; }\n'
+            f'exec {shutil.which("base64")} "$@"\n')
+        (tools / "base64").chmod(0o755)
+        self.fleet.write("bench", ".hostile", hostile)
+        with mock.patch.dict(os.environ, {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}):
+            code, out, err = self.main("diff", self.id)
+            self.assertEqual((code, out), (2, ""))
+            self.assertEqual(err, f"fleetdoctor: cannot show what {self.id} would change: "
+                             f"the read on bench is unknown: exit 1: {escaped}\n")
+            code, out, err = self.ask(self.id, answers="y\n")
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn(f"exit 1: {escaped}; nothing was run\n", err)
+        self.assertEqual(self.mine.read_text(), OLD)
+
+        # The ssh error line, when the machine cannot be reached.
+        self.fleet.offline(hostile)
+        code, out, err = self.main("diff", self.id)
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(err, f"fleetdoctor: cannot show what {self.id} would change: "
+                         f"bench is unreachable: {escaped}\n")
+
     def test_the_diff_of_a_missing_file(self):
         self.mine.unlink()
         self.main("check")

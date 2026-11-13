@@ -549,7 +549,8 @@ Notes on the table:
   modes). A file over 1 MiB or not UTF-8 text is described by its size and
   hash. What was read must still be what the check found (the same hash, the
   same HEAD), or the diff is refused with "check again first". Contents are
-  shown with control characters other than tab written `\xNN`.
+  shown with control characters other than tab written `\xNN`, and format
+  characters (Unicode category Cf, such as bidi overrides) `\u{NNNN}`.
 
 ### User-written checks
 
@@ -1385,7 +1386,9 @@ that wants one reads `fleetdoctor news --json`.
   markup, and anything that displays the JSON must render it as text. In
   the terminal, control characters are escaped wherever such text is
   printed, error messages included, and so are Unicode's bidi and other
-  format characters, which can reorder or hide what is shown.
+  format characters, which can reorder or hide what is shown. Far-side
+  error text (a collector's or read's stderr, ssh's error line) is escaped
+  once where it comes in, so the results and the JSON hold it escaped too.
 - A checked machine's file reaches another machine only when the user saw
   it, or when it comes from the main machine (see Permission modes).
 - A checked machine's stow ignore lists are regular expressions Fleet

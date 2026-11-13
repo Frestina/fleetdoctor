@@ -69,7 +69,8 @@ def build_parser() -> argparse.ArgumentParser:
         "fix", help="fix findings, asking before each",
         description="Fix findings, asking before each; the default answer is No. "
         "A destructive fix shows what it would change first, and needs a "
-        "terminal to ask on. A needs-key fix runs in front of you, with your own "
+        "terminal to ask on; a copy of a file to a machine without it shows "
+        "the file first. A needs-key fix runs in front of you, with your own "
         "ssh, in this terminal or a new window. "
         "Exit codes: 0 every fix said yes to is fixed, 1 one failed, 2 error.")
     fix.add_argument("findings", nargs="*", metavar="finding-id")
@@ -187,10 +188,12 @@ def main(argv: list[str] | None = None) -> int:
     except (_Error, config.ConfigError, results.ResultsError, fix.FixError,
             diff.Unavailable, timers.TimersError, viewer.ViewerError,
             news.NewsError, first_run.InitError, uninstall.UninstallError) as e:
-        print(f"fleetdoctor: {e}", file=sys.stderr)
+        # Through plain, as an error may quote what a machine said.
+        print(f"fleetdoctor: {show.plain(str(e))}", file=sys.stderr)
         return EXIT_ERROR
     except Exception as e:  # noqa: BLE001: a bug must never read as exit 1, drift
-        print(f"fleetdoctor: internal error: {type(e).__name__}: {e}", file=sys.stderr)
+        print(f"fleetdoctor: internal error: {type(e).__name__}: {show.plain(str(e))}",
+              file=sys.stderr)
         return EXIT_ERROR
 
 
@@ -278,7 +281,7 @@ def _auto(cfg: config.Config, wanted, stored: results.Results, names: Sequence[s
     try:
         outcomes = _apply_approved(cfg, wanted, current, reached, out, asker)
     except fix.FixError as e:
-        print(f"fleetdoctor: approved fixes not applied: {e}", file=sys.stderr)
+        print(f"fleetdoctor: approved fixes not applied: {show.plain(str(e))}", file=sys.stderr)
         return stored
     if not outcomes:
         return stored
@@ -366,7 +369,8 @@ def _fix(args) -> int:
     Every finding named must be a current one with a fix that can run, and
     offer the --use kind when one is given, or nothing runs. A destructive
     fix needs a terminal to ask on, and its diff is fetched and shown before
-    it is asked about. The answers all come first, so each machine's fixes
+    it is asked about, as is a file.copy's, which puts another machine's file
+    where there was none. The answers all come first, so each machine's fixes
     go in one call. With --approve, the kind of each fix said yes to is
     approved on its finding's machine before any fix runs. With --approved,
     every open finding's approved fix runs, without asking.
@@ -406,8 +410,13 @@ def _fix(args) -> int:
         raise _Error(f"{show.plain(keyed[0].id)}: its fix needs your key, and there "
                      "is no terminal to run it in (no xdg-terminal-exec, no "
                      "$TERMINAL); nothing was run")
+    # Over a file, file.copy is destructive; to a machine without the file,
+    # what it writes there is seen first all the same (the spec's Permission
+    # modes).
+    seen = [f for f, fixes in offered
+            if any(x.fix_class == "destructive" or x.kind == "file.copy" for x in fixes)]
     try:
-        shown = dict(zip((f.id for f in destructive), diff.fetch(cfg, destructive)))
+        shown = dict(zip((f.id for f in seen), diff.fetch(cfg, seen)))
     except diff.Unavailable as e:
         raise _Error(f"{e}; nothing was run") from None
 

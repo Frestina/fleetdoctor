@@ -3,7 +3,9 @@
 Each machine's call holds that machine's lock, so runs, retries and fixes
 never overlap on one machine. A run that cannot get the lock within the call
 deadline records the machine as unknown for this run, never as clean. The
-results are then read, changed and written under the results lock.
+results are then read, changed and written under the results lock, which a
+run waits for up to the call deadline too, and then stops with an error,
+writing nothing.
 
 Judges see the newest facts of every machine: this run's where it reached the
 machine, otherwise those of the last call that did. Only the machines this
@@ -63,7 +65,7 @@ def run(
 
     busy = f"busy: another run or fix held the machine past the {deadline:g}s deadline"
     path = state_dir / results.FILE
-    with locks.held(state_dir / results.LOCK):
+    with results.writing(state_dir, deadline):
         new = record(results.load(path), machines, checks, visits, busy,
                      full=len(targets) == len(machines), now=started, leaves=leaves)
         results.save(new, path)

@@ -300,7 +300,8 @@ def apply(
             visits = dict(zip((c.machine.name for c in todo), pool.map(visit, todo)))
 
     try:
-        with locks.held(state_dir / results.LOCK):
+        with results.writing(state_dir, deadline, "nothing was written, though the "
+                             "fixes ran; fleetdoctor check looks again"):
             path = state_dir / results.FILE
             new = _record(results.load(path), config, checks, calls, visits, started)
             for name, call in calls.items():

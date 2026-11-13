@@ -44,7 +44,7 @@
       "summary": "~/value is other here and same on anvil, crate, dock",
       "state": "open",
       "first_seen": "<time>",
-      "fingerprint": "sha256:508aa6e1bd2a7b70ad173cccbadeecd274ba06af71aa13f074dcea1b3720634a",
+      "fingerprint": "sha256:8456bea9822415ce953ba602b9853eee3f715f9c608552b0d25f545b6ac41543",
       "fix": {
         "kind": "file.copy",
         "class": "normal",

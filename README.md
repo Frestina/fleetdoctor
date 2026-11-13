@@ -241,7 +241,9 @@ And the config has a mode:
   fixes too. Off by default, so the hourly run only reports.
 
 Destructive and needs-key fixes are never applied without you, even when
-approved: the approval is ignored, with a warning.
+approved: the approval is ignored, with a warning. So is an approval of
+`file.copy` when the copy would come from a machine other than the main one.
+`fix` shows the file before it asks about any copy to a machine without it.
 
 ## Config reference
 

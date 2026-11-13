@@ -219,6 +219,20 @@ class InstallTest(TimersTest):
         self.assertIn("fleetdoctor-check.timer (the hourly run): installed, enabled, active", out)
         self.assertIn("lingering: on", out)
 
+    def test_the_installed_services_carry_their_time_limits(self):
+        # Already installed without them, as before ticket 040: rewritten.
+        (self.units).mkdir(parents=True)
+        for t in timers.TIMERS:
+            (self.units / t.service).write_text(timers.MARK + "\n[Service]\nType=oneshot\n")
+        self.assertEqual(self.install()[0], 0)
+        written = self.written()
+        check, retry = timers.TIMERS
+        # The retry ends before the next is due, 5 minutes on.
+        self.assertEqual(values(service(written[check.service]), "TimeoutStartSec"),
+                         ["30min"])
+        self.assertEqual(values(service(written[retry.service]), "TimeoutStartSec"),
+                         ["4min"])
+
     def test_status_is_the_default(self):
         self.install()
         self.assertEqual(self.main("timers"), self.main("timers", "status"))

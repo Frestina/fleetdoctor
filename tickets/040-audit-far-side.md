@@ -77,18 +77,18 @@ another machine that nobody saw. From the audit of 2026-11-13.
 
 ## Done when
 
-- [ ] The installed hourly and retry units carry their `TimeoutStartSec`,
+- [x] The installed hourly and retry units carry their `TimeoutStartSec`,
       and the test of the unit text says so.
-- [ ] A test holding the results lock: a `check` started meanwhile waits
+- [x] A test holding the results lock: a `check` started meanwhile waits
       at most the deadline (patched short), then exits 2 with the message
       and writes nothing.
-- [ ] A test: a machine whose `diff` read prints an escape sequence (ESC,
+- [x] A test: a machine whose `diff` read prints an escape sequence (ESC,
       OSC 52) and a bidi override on stderr; `fleetdoctor diff` prints them
       escaped.
-- [ ] A test: auto mode, an approval of `file.copy` on a machine, and the
+- [x] A test: auto mode, an approval of `file.copy` on a machine, and the
       file's source another checked machine: nothing is copied, the
       warning is printed, and `approved` is false in the JSON. With the
       main machine as the source, it is copied as before.
-- [ ] A test: `fleetdoctor fix <id>` on a `file.copy` to a missing file
+- [x] A test: `fleetdoctor fix <id>` on a `file.copy` to a missing file
       shows the source's content before the question, and No copies
       nothing.

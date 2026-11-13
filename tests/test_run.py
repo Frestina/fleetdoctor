@@ -4,14 +4,16 @@ import datetime
 import threading
 import time
 import unittest
+from unittest import mock
 
-from fleetdoctor import results, run
+from fleetdoctor import locks, results, run
 from fleetdoctor.checks import Check
 from fleetdoctor.collect import MachineFacts
 from fleetdoctor.config import Machine
 from fleetdoctor.results import Results
 from fleetdoctor.findings import Judgement, compare
 from tests.fleet import FleetTest
+from tests.test_show import CommandTest
 
 def nothing(facts):
     return Judgement()
@@ -234,6 +236,32 @@ class LockTest(RunTest):
         self.assertEqual(r.machines["bench"].last_checked,
                          first.machines["bench"].last_checked)
         self.assertEqual([f.id for f in r.findings], ["value:bench:~/value"])
+
+
+class ResultsLockTest(CommandTest):
+    """A run that hangs holding the results lock (a judge that never ends)
+    does not keep every later run waiting with it."""
+
+    def test_a_check_waits_up_to_the_deadline_then_stops_writing_nothing(self):
+        self.assertEqual(self.main("check")[0], 0)
+        before = (self.state / results.FILE).read_bytes()
+        real = run.run
+
+        def short(*args, **kwargs):
+            return real(*args, **{**kwargs, "deadline": 0.5})
+
+        with locks.held(self.state / results.LOCK), \
+                mock.patch("fleetdoctor.run.run", short):
+            start = time.monotonic()
+            code, out, err = self.main("check")
+            took = time.monotonic() - start
+        self.assertEqual(code, 2, out + err)
+        self.assertEqual(err, "fleetdoctor: another run is still writing the results, "
+                         "after 0.5s of waiting; nothing was written\n")
+        self.assertEqual(out, "")
+        self.assertGreaterEqual(took, 0.5)
+        self.assertLess(took, 10)
+        self.assertEqual((self.state / results.FILE).read_bytes(), before)
 
 
 class OverlappingRecordsTest(unittest.TestCase):

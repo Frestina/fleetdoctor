@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fleetdoctor.checks import Check
+from fleetdoctor.checks import Check, shown
 from fleetdoctor.config import Machine
 
 DEADLINE = 60  # seconds, for one machine's whole call
@@ -252,7 +252,14 @@ def parse(
         # The last line may have been cut short mid-way, "rc=137" to "rc=1".
         stdout = stdout[:stdout.rfind("\n") + 1]
     frames = _frames(stdout, nonce, {c.id for c in checks})
+    # Far-side text that becomes a reason, escaped once here: it reaches
+    # error messages as well as the results.
     call_error = _last_line(stderr)
+    if call_error is not None:
+        call_error = shown(call_error)
+    for frame in frames.values():
+        if frame.stderr is not None:
+            frame.stderr = shown(frame.stderr)
 
     if not frames and not machine.local and returncode in (SSH_ERROR_RC, None):
         return MachineFacts(

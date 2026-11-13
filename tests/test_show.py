@@ -18,8 +18,8 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
-from fleetdoctor import cli, results, show
-from fleetdoctor.checks import Check
+from fleetdoctor import cli, diff, news, results, show
+from fleetdoctor.checks import Check, shown
 from fleetdoctor.findings import Finding, Fix, Judgement, compare
 from fleetdoctor.results import MachineResult, Results
 from tests.fleet import FleetTest
@@ -43,13 +43,22 @@ def nothing(facts):
 
 
 def value_check():
-    """Prints ~/value; machines are compared with each other, fix file.copy."""
+    """Prints ~/value; machines are compared with each other, fix file.copy
+    from the reference's first machine, as its source says."""
     def judge(facts):
-        return compare(
-            "value", "~/value", {m: lines[0] for m, lines in facts.items()},
-            fix=lambda machine, value, ref: Fix(
-                "file.copy", "normal", f"copy ~/value from {ref.machines[0]}"),
-        )
+        sources = {}
+
+        def fix(machine, value, ref):
+            sources[machine] = ref.machines[0]
+            return Fix("file.copy", "normal", f"copy ~/value from {ref.machines[0]}")
+
+        verdict = compare("value", "~/value", {m: lines[0] for m, lines in facts.items()},
+                          fix=fix)
+        verdict.findings[:] = [
+            dataclasses.replace(f, facts={**f.facts, "source": sources[f.machine]})
+            if f.machine in sources else f
+            for f in verdict.findings]
+        return verdict
     return Check("value", "cat ~/value", judge=judge)
 
 
@@ -355,7 +364,8 @@ class FarSideTextTest(CommandTest):
         code, out, _ = self.main("check")
         self.assertEqual(code, 1)
         self.assertIn("saw ]0;owned[2J31m", out)
-        self.assertIn("unknown loud: exit 1: ]0;owned[2J31m", out)
+        # Escaped where it came in, so it reads as it was, and shows nothing.
+        self.assertIn("unknown loud: exit 1: \\x1b]0;owned\\x07\\x1b[2J\\x9b31m", out)
         self.assertIsNone(CONTROL.search(out), repr(out))
 
         code, out, _ = self.main("--json")
@@ -366,11 +376,23 @@ class FarSideTextTest(CommandTest):
     def test_plain(self):
         self.assertEqual(show.plain("a\tb\r\nc\x00\x1b[1m\x7f\u0085d"), "a b c[1md")
 
+    def test_format_characters_are_written_out(self):
+        # Bidi override and isolate, zero-width space and joiner, a tag
+        # character; letters beyond ASCII stay as they are.
+        text = "ab\u202edc\u2066x\u200b\u200d\U000e0041 é ø"
+        out = "ab\\u{202e}dc\\u{2066}x\\u{200b}\\u{200d}\\u{e0041} é ø"
+        self.assertEqual(show.plain(text), out)
+        self.assertEqual(diff.safe(text + "\t\x1b"), out + "\t\\x1b")
+        self.assertEqual(shown(text + "\x1b"), out + "\\x1b")
+        # So the notification text, made by plain, too.
+        self.assertEqual(news.line({"kind": "finding", "id": "a:b:c", "summary": text}),
+                         f"a:b:c: {out}")
+
 
 class ApprovedTest(CommandTest):
     def report(self, fix, machine="bench"):
-        stored = Results(findings=[Finding("value", machine, "~/value", "differs", {},
-                                           fix=fix)])
+        stored = Results(findings=[Finding("value", machine, "~/value", "differs",
+                                           {"source": "anvil"}, fix=fix)])
         cfg = cli.config.load()
         return show.report(cfg, stored, [], datetime.datetime.now(datetime.timezone.utc))
 
@@ -383,8 +405,19 @@ class ApprovedTest(CommandTest):
                          set())
         self.assertEqual(self.report(Fix("stow.link", "normal", "link")).approved, set())
 
+    def test_a_copy_only_from_the_main_machine(self):
+        # anvil is the main machine.
+        for facts, approved in (({"source": "anvil"}, True), ({"source": "crate"}, False),
+                                ({}, False)):
+            with self.subTest(facts=facts):
+                f = Finding("value", "bench", "~/value", "differs", facts,
+                            fix=Fix("file.copy", "normal", "copy"))
+                rep = show.report(cli.config.load(), Results(findings=[f]), [],
+                                  datetime.datetime.now(datetime.timezone.utc))
+                self.assertEqual(bool(rep.approved), approved)
+
     def test_alternatives_are_approved_and_shown_each_on_its_own(self):
-        f = Finding("value", "bench", "~/value", "differs", {},
+        f = Finding("value", "bench", "~/value", "differs", {"source": "anvil"},
                     fix=Fix("stow.replace", "destructive", "replace it"),
                     alternatives=(Fix("file.copy", "normal", "copy it"),))
         rep = show.report(cli.config.load(), Results(findings=[f]), [],

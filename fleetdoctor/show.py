@@ -13,7 +13,7 @@ drops it.
 
 Text that came from a checked machine (summaries, subjects, reasons, errors)
 is printed only through plain(), so it cannot send escape sequences to the
-terminal.
+terminal, nor reorder or hide what is printed around it.
 """
 
 import datetime
@@ -23,7 +23,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from fleetdoctor import approve, results
-from fleetdoctor.checks import Check
+from fleetdoctor.checks import Check, formats
 from fleetdoctor.config import Config
 from fleetdoctor.findings import ACROSS, DRIFT, Finding, Fix, leave
 from fleetdoctor.results import Results
@@ -41,8 +41,9 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 def plain(text: str) -> str:
-    """text with control characters stripped, and line breaks as spaces."""
-    return _CONTROL.sub("", _SPACE.sub(" ", text))
+    """text with control characters stripped, line breaks as spaces, and
+    format characters, such as bidi overrides, written \\u{NNNN}."""
+    return formats(_CONTROL.sub("", _SPACE.sub(" ", text)))
 
 
 @dataclass

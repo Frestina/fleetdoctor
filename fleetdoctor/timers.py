@@ -9,7 +9,8 @@ only the units install wrote.
 
 A service runs this fleetdoctor with this Python, by absolute path, with the
 config and state directories this command uses, so it needs no shell and no
-PATH. It runs at low priority (rule 3). Exit 1 is a result (drift, unknown,
+PATH. It runs at low priority (rule 3), and the hourly run and the retry
+within a time limit. Exit 1 is a result (drift, unknown,
 unreachable or stale), so only exit 2 marks it failed.
 
 Without lingering, user timers stop when the user logs out. install says so
@@ -54,6 +55,10 @@ class Timer:
     # Its report goes nowhere: the results file holds it, and 288 copies a
     # day in the journal would bury the errors, which still go there.
     quiet: bool = False
+    # How long a run may take (TimeoutStartSec) before systemd stops it, with
+    # whatever it started. A run stopped so writes no results, so its
+    # machines go stale, never clean, and the next run is not kept waiting.
+    limit: str | None = None
 
     @property
     def timer(self) -> str:
@@ -66,10 +71,11 @@ class Timer:
 
 TIMERS = (
     Timer("fleetdoctor-check", "the hourly run", ("check", "--scheduled"),
-          ("OnCalendar=hourly", "Persistent=true")),
-    # Off the hour, so it never queues behind the hourly run's lock.
+          ("OnCalendar=hourly", "Persistent=true"), limit="30min"),
+    # Off the hour, so it never queues behind the hourly run's lock. Its limit
+    # ends it before the next one is due.
     Timer("fleetdoctor-retry", "the retry of unreachable machines", ("check", "--unreachable"),
-          ("OnCalendar=*:02/5",), quiet=True),
+          ("OnCalendar=*:02/5",), quiet=True, limit="4min"),
 )
 # A few minutes after the hourly run, so its news goes out within the hour.
 NOTIFY = (
@@ -125,6 +131,7 @@ def units(cmd: Sequence[str], env: dict[str, str],
             "ExecStart=" + " ".join(quoted(w) for w in (*cmd, *t.args)),
             *(f"Environment={quoted(f'{k}={v}')}" for k, v in env.items()),
             "Nice=10", "IOSchedulingClass=idle",
+            *([f"TimeoutStartSec={t.limit}"] if t.limit else []),
             "# 1 is drift, unknown, unreachable or stale: a result, not a failure.",
             "SuccessExitStatus=1",
             *(["StandardOutput=null"] if t.quiet else []),

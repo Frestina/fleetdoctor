@@ -5,6 +5,7 @@ Each built-in check has its own directory here, with its bash collector
 """
 
 import re
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
@@ -36,12 +37,27 @@ def fields(line: str) -> list[str]:
 
 
 def shown(text: str) -> str:
-    """Text from a machine, for a summary: control characters written \\xNN.
+    """Text from a machine, for a summary: control characters written \\xNN,
+    format characters as formats() writes them.
 
     Summaries quote what machines report and reach notifications as well as
     the terminal. Facts keep the text as it was.
     """
-    return CONTROL.sub(lambda m: f"\\x{ord(m[0]):02x}", text)
+    return formats(CONTROL.sub(lambda m: f"\\x{ord(m[0]):02x}", text))
+
+
+# Every format character (category Cf) is at U+00AD or above.
+_MAYBE_FORMAT = re.compile("[\u00ad-\U0010ffff]")
+
+
+def formats(text: str) -> str:
+    """text with Unicode format characters (category Cf: bidi overrides and
+    isolates, zero-width ones) written \\u{NNNN}, since they can reorder
+    or hide what is shown around them."""
+    def one(m: re.Match) -> str:
+        c = m[0]
+        return f"\\u{{{ord(c):04x}}}" if unicodedata.category(c) == "Cf" else c
+    return _MAYBE_FORMAT.sub(one, text)
 
 
 @dataclass(frozen=True)

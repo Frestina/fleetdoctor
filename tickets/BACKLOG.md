@@ -258,3 +258,9 @@ Paths already ruled out are not here; they are under
   changed with no fix done. Checking the decoded bytes before `mkdir`, and
   removing what it made on failure, would do. 039's tests make the parent
   first so they test the guard alone. Found in 039.
+- **`fix --approve` on a copy from another machine.** Saying yes to a
+  `file.copy` whose source is not the main machine, with `--approve`,
+  writes an approval of `file.copy` on that machine as for any normal fix.
+  It covers later copies from the main machine, but not the one just said
+  yes to, and nothing says so. Saying "it does not cover copies from
+  <source>" beside "approved file.copy on <m>" would do. Found in 040.
