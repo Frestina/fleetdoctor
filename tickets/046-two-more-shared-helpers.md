@@ -40,9 +40,9 @@ report, or refuse one it did.
 
 ## Done when
 
-- [ ] Neither pair keeps its own copy; `NoCopiesTest` checks it, and its
+- [x] Neither pair keeps its own copy; `NoCopiesTest` checks it, and its
       patterns find both copies in the commit before.
-- [ ] A test of `fd_follow` in bash on a dangling link, a loop, a target
+- [x] A test of `fd_follow` in bash on a dangling link, a loop, a target
       behind a file, and a directory that cannot be searched, giving the
       answers the bin check's tests expect.
-- [ ] The bin and stow tests, and 039's guard tests, pass unchanged.
+- [x] The bin and stow tests, and 039's guard tests, pass unchanged.

@@ -30,14 +30,13 @@ if [[ ! -L $link ]]; then
   echo "$shown is already gone"
   exit 0
 fi
-if err=$(LC_ALL=C stat -L -c %n -- "$link" 2>&1); then
-  echo "$shown leads to something again; left alone" >&2
-  exit 1
-fi
-case $err in
-  *"No such file or directory"* | *"Too many levels of symbolic links"* | \
-    *"Not a directory"*) ;;
-  *)
+fd_follow "$link"
+case $fd_state in
+  resolves)
+    echo "$shown leads to something again; left alone" >&2
+    exit 1
+    ;;
+  unseen)
     echo "cannot look at where $shown leads; left alone" >&2
     exit 1
     ;;

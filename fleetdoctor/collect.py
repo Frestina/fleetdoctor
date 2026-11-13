@@ -57,6 +57,14 @@ _STOP_POLL = 0.1
 _SH = Path(__file__).resolve().parent / "sh"
 
 
+def _helpers() -> str:
+    """sh/helpers.sh without its whole-line comments. Every far-side script
+    carries it, and a file.copy fix with 64 KiB to copy has little room to
+    spare under _MAX_CODE; bash never reads the comments anyway."""
+    lines = (_SH / "helpers.sh").read_text().splitlines()
+    return "\n".join(line for line in lines if not line.lstrip().startswith("#"))
+
+
 @dataclass(frozen=True)
 class MachineFacts:
     """What one call found on one machine.
@@ -109,7 +117,7 @@ def prepared(check: Check) -> str:
             variables.append(f"{name}=({' '.join(shlex.quote(v) for v in value)})")
         else:
             variables.append(f"{name}={shlex.quote(value)}")
-    code = "\n".join([(_SH / "helpers.sh").read_text(), *variables, check.collector])
+    code = "\n".join([_helpers(), *variables, check.collector])
     if len(code.encode()) > _MAX_CODE:
         raise ValueError(f"{check.id}: collector and variables exceed {_MAX_CODE} bytes")
     return code

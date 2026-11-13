@@ -98,6 +98,58 @@ fd_seen() {
   fi
 }
 
+# fd_found <array> <find argument>...: the paths find prints, into the array.
+# A find that fails (a directory it could not read) ends the script with its
+# exit code, after find's own error, so a check reads unknown and never
+# clean. Call it at the top level, as fd_need. Every path given must start
+# with /: the exit code comes last, as "!<code>", and only that tells the two
+# apart.
+fd_found() {
+  local -n fd_found_into=$1
+  local fd_found_p fd_found_rc=
+  shift
+  fd_found_into=()
+  while IFS= read -r -d '' fd_found_p; do
+    if [[ $fd_found_p == /* ]]; then
+      fd_found_into+=("$fd_found_p")
+    else
+      fd_found_rc=${fd_found_p#!}
+    fi
+  done < <(find "$@" -print0; printf '!%d\0' "$?")
+  if [[ $fd_found_rc != 0 ]]; then
+    exit "${fd_found_rc:-1}"
+  fi
+}
+
+# fd_follow <path>: where following the path ends, into fd_state:
+#   resolves   it reaches something
+#   nothing    it leads to nothing: a missing target, something that is not a
+#              directory where one should be, or a loop
+#   unseen     it cannot be followed for another reason, such as a directory
+#              on the way that cannot be searched; fd_why is stat's error
+# fd_why is empty but for unseen. A check and its fix both ask here, so a fix
+# never reads "leads to nothing" differently from the check it acts on.
+# shellcheck disable=SC2034 # fd_state and fd_why are for the script that called it
+fd_follow() {
+  local err
+  fd_why=
+  if err=$(LC_ALL=C stat -L -c %n -- "$1" 2>&1); then
+    fd_state=resolves
+    return
+  fi
+  case $err in
+    *"No such file or directory"* | *"Too many levels of symbolic links"* | \
+      *"Not a directory"*)
+      fd_state=nothing
+      ;;
+    *)
+      fd_state=unseen
+      err=${err##*$'\n'}
+      fd_why=${err##*: }
+      ;;
+  esac
+}
+
 # fd_lines <file> <field>...: one line of facts per line of the file, after
 # the fields given. A file it cannot read ends the script.
 fd_lines() {

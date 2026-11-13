@@ -236,3 +236,10 @@ Paths already ruled out are not here; they are under
   approved on <m> already; nothing written", and not that the approval
   does not cover this copy. Only the line for a new approval says so since
   045. Found in 045.
+- **Room left in a `file.copy` call.** Every far-side script carries all of
+  `sh/helpers.sh`, and the worst `file.copy` fix (64 KiB to copy, as
+  base64) was 99449 of the 100000 bytes `collect.prepared` allows before
+  046. Since 046 the helpers go without their comments, which leaves about
+  2.3 KB; the next helpers of any size use it up, and the file-copy tests
+  are then the first to say so. Then: send each script only the helpers it
+  calls, or raise the cap toward Linux's 128 KiB per argument. Found in 046.

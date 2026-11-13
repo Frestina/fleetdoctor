@@ -52,28 +52,6 @@ fd_home
 dir=$(fd_expand "$FD_DIR")
 dir=${dir%/}
 
-# found <array> <find arguments>: the paths find prints, into the array. A
-# find that fails (a directory it could not read) ends the collector with its
-# exit code, so the check reads unknown and never clean. The exit code comes
-# last, as "!<code>"; every path starts with /, so neither is taken for the
-# other.
-found() {
-  local -n into=$1
-  local p rc=
-  shift
-  into=()
-  while IFS= read -r -d '' p; do
-    if [[ $p == /* ]]; then
-      into+=("$p")
-    else
-      rc=${p#!}
-    fi
-  done < <(find "$@" -print0; printf '!%d\0' "$?")
-  if [[ $rc != 0 ]]; then
-    exit "${rc:-1}"
-  fi
-}
-
 if [[ ! -e $dir ]]; then
   fd_put dir missing "$dir"
   exit 0
@@ -109,7 +87,7 @@ for pkgdir in "$dir"/*/; do
   if [[ -e $pkgdir/.stow-local-ignore || -e $home/.stow-global-ignore ]]; then
     prune=()
   fi
-  found files -H "$pkgdir" -mindepth 1 "${prune[@]}" ! -type d
+  fd_found files -H "$pkgdir" -mindepth 1 "${prune[@]}" ! -type d
   # Where each path in $HOME resolves to, in one go. Should readlink not
   # answer for every path, each is asked on its own, so no answer can land on
   # the wrong path.
@@ -197,10 +175,10 @@ for pkgdir in "$dir"/*/; do
 done
 
 # The stale-link scan.
-found links -H "$home" -maxdepth 1 -type l
+fd_found links -H "$home" -maxdepth 1 -type l
 for d in .config .local; do
   if [[ -d $home/$d ]]; then
-    found more -H "$home/$d" -xdev -maxdepth "$FD_DEPTH" -type l
+    fd_found more -H "$home/$d" -xdev -maxdepth "$FD_DEPTH" -type l
     links+=("${more[@]}")
   fi
 done
@@ -209,7 +187,7 @@ for d in "${!parents[@]}"; do
   [[ -d $d ]] && starts+=("$d")
 done
 if ((${#starts[@]})); then
-  found more -H "${starts[@]}" -maxdepth 1 -type l
+  fd_found more -H "${starts[@]}" -maxdepth 1 -type l
   links+=("${more[@]}")
 fi
 

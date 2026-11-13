@@ -10,6 +10,13 @@ left out a package directory that resolves inside a root already listed,
 and the three fixes did not. That changes no answer of owned(), since such
 a root adds no path the other does not hold; RootsTest and NestedPackageTest
 show it.
+
+Ticket 046 added two more: fd_found, how a collector reads find's paths and
+exit code, and fd_follow, what counts as "leads to nothing", which the bin
+check and its fix must read alike. The copies of fd_follow agreed. Those of
+fd_found differed only in that the bin collector added "cannot list
+~/.local/bin" after find's own error; find's error, which says why, is now
+the reason, as in the stow check.
 """
 
 import os
@@ -36,6 +43,8 @@ COPIES = {
     "the stow roots": re.compile(r"\broots\+?=\("),
     "owned()": re.compile(r'(?<!fd_)\b(owned|stow_hop)(\(\)| "?\$)'),
     "seen, lines or expand": re.compile(r"^(seen|lines|expand)\(\)", re.M),
+    "found(): find's exit code after its paths": re.compile(r"printf '!%d"),
+    "follow(): what leads to nothing": re.compile(r"Too many levels of symbolic links"),
 }
 
 
@@ -56,7 +65,7 @@ class NoCopiesTest(unittest.TestCase):
     def test_helpers_holds_each_once(self):
         text = HELPERS.read_text()
         for name in ("fd_home", "fd_expand", "fd_seen", "fd_lines", "fd_stow_roots",
-                     "fd_owned", "fd_stow_hop"):
+                     "fd_owned", "fd_stow_hop", "fd_found", "fd_follow"):
             with self.subTest(name):
                 self.assertEqual(text.count(f"\n{name}() {{\n"), 1)
 
@@ -141,3 +150,95 @@ class NestedPackageTest(FixTest):
         self.assertEqual(code, 0, out + err)
         self.assertIn(f"fixed {stale.id}", out)
         self.assertFalse(os.path.lexists(self.fleet.path("bench", ".extrarc")))
+
+
+def helpers(body, *args):
+    """Runs the body in bash after helpers.sh, with the args as $1 and on."""
+    return subprocess.run(["bash", "-c", f"{HELPERS.read_text()}\nset -u\n{body}", "bash",
+                           *map(str, args)], capture_output=True, text=True)
+
+
+class FollowTest(unittest.TestCase):
+    """fd_follow, run in bash: the answers the bin check's tests expect."""
+
+    def setUp(self):
+        self.top = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        (self.top / "plain").write_text("x")
+        (self.top / "dir").mkdir()
+        (self.top / "locked/inner").mkdir(parents=True)
+        links = {"gone": "nowhere", "self": "self", "ping": "pong", "pong": "ping",
+                 "under": "plain/under", "hidden": "locked/inner/tool",
+                 "file": "plain", "todir": "dir"}
+        for name, target in links.items():
+            os.symlink(target, self.top / name)
+
+    def follow(self, name):
+        done = helpers('fd_follow "$1"; printf "%s|%s" "$fd_state" "$fd_why"',
+                       self.top / name)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def test_a_dangling_link_a_loop_and_a_target_behind_a_file_lead_to_nothing(self):
+        for name in ("gone", "self", "ping", "under"):
+            with self.subTest(name):
+                self.assertEqual(self.follow(name), "nothing|")
+
+    def test_a_link_to_a_file_or_a_directory_resolves(self):
+        for name in ("file", "todir", "plain", "dir"):
+            with self.subTest(name):
+                self.assertEqual(self.follow(name), "resolves|")
+
+    @unittest.skipIf(os.geteuid() == 0, "root enters every directory")
+    def test_a_directory_that_cannot_be_searched_is_unseen(self):
+        locked = self.top / "locked"
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o755)
+        self.assertEqual(self.follow("hidden"), "unseen|Permission denied")
+
+
+class FoundTest(unittest.TestCase):
+    """fd_found, run in bash."""
+
+    def setUp(self):
+        self.top = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+
+    def test_every_path_whatever_its_name(self):
+        odd = "a\tb\nc\\d"
+        for name in (odd, "!0", "plain"):
+            (self.top / name).write_text("x")
+        done = helpers('fd_found got "$1" -mindepth 1; printf "%s\\0" "${got[@]}"',
+                       self.top)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(sorted(done.stdout.split("\0")[:-1]),
+                         sorted(str(self.top / n) for n in (odd, "!0", "plain")))
+
+    def test_nothing_found_is_an_empty_array(self):
+        done = helpers('fd_found got "$1" -mindepth 1; echo "${#got[@]}"', self.top)
+        self.assertEqual((done.returncode, done.stdout), (0, "0\n"))
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every directory")
+    def test_a_find_that_fails_ends_the_script_with_its_code_and_error(self):
+        locked = self.top / "locked"
+        locked.mkdir()
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o755)
+        done = helpers('fd_found got "$1"; echo "went on"', self.top)
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout, "")
+        self.assertRegex(done.stderr.splitlines()[-1], r"^find: .*locked.*Permission denied$")
+
+
+class SentWithoutCommentsTest(unittest.TestCase):
+    """What is sent is helpers.sh without its whole-line comments, which
+    leaves room for a file.copy of 64 KiB; bash reads the same functions."""
+
+    def defined(self, text):
+        done = subprocess.run(["bash", "-c", f"{text}\ndeclare -f"], capture_output=True,
+                              text=True, check=True)
+        return done.stdout
+
+    def test_bash_reads_the_same_functions(self):
+        sent = collect._helpers()
+        self.assertNotRegex(sent, r"(?m)^\s*#")
+        self.assertLess(len(sent), len(HELPERS.read_text()))
+        self.assertEqual(self.defined(sent), self.defined(HELPERS.read_text()))

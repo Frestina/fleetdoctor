@@ -42,28 +42,6 @@ set -u
 fd_home
 bin=$home/.local/bin
 
-# follow <path>: where following the path ends, into state: resolves,
-# nothing, or unseen with stat's error in why.
-follow() {
-  local err
-  why=
-  if err=$(LC_ALL=C stat -L -c %n -- "$1" 2>&1); then
-    state=resolves
-    return
-  fi
-  case $err in
-    *"No such file or directory"* | *"Too many levels of symbolic links"* | \
-      *"Not a directory"*)
-      state=nothing
-      ;;
-    *)
-      state=unseen
-      err=${err##*$'\n'}
-      why=${err##*: }
-      ;;
-  esac
-}
-
 # The stow dir, as the stow check sees it, when it is there.
 fd_roots=()
 if [[ -n $FD_STOW ]]; then
@@ -73,12 +51,12 @@ if [[ -n $FD_STOW ]]; then
 fi
 
 if [[ ! -d $bin ]]; then
-  follow "$bin"
-  case $state in
+  fd_follow "$bin"
+  case $fd_state in
     resolves) fd_put bin other "" ;;
     nothing) fd_put bin missing "" ;;
     *)
-      echo "cannot look at ~/.local/bin: $why" >&2
+      echo "cannot look at ~/.local/bin: $fd_why" >&2
       exit 1
       ;;
   esac
@@ -101,22 +79,8 @@ if ((${#fd_roots[@]})) && [[ $FD_DEPTH =~ ^[0-9]+$ ]] && ((FD_DEPTH >= 2)) &&
   [[ $dev_local == "$dev_bin" ]] && scanned=1
 fi
 
-# The links, and find's exit code last as "!<code>": every path starts with
-# /, so neither is taken for the other. A find that fails ends the collector.
-links=()
-rc=
-while IFS= read -r -d '' p; do
-  if [[ $p == /* ]]; then
-    links+=("$p")
-  else
-    rc=${p#!}
-  fi
-done < <(find -H "$bin" -mindepth 1 -maxdepth 1 -type l -print0
-  printf '!%d\0' "$?")
-if [[ $rc != 0 ]]; then
-  echo "cannot list ~/.local/bin" >&2
-  exit "${rc:-1}"
-fi
+# A find that fails ends the collector.
+fd_found links -H "$bin" -mindepth 1 -maxdepth 1 -type l
 
 for l in "${links[@]}"; do
   # The x keeps a target's own trailing newlines.
@@ -125,9 +89,9 @@ for l in "${links[@]}"; do
     exit 1
   fi
   target=${target%$'\n'x}
-  follow "$l"
+  fd_follow "$l"
   stow=
-  if [[ $state == nothing ]] && ((${#fd_roots[@]})); then
+  if [[ $fd_state == nothing ]] && ((${#fd_roots[@]})); then
     fd_chain "$l"
     if fd_stow_hop; then
       if [[ -L $fd_hop ]]; then
@@ -137,5 +101,5 @@ for l in "${links[@]}"; do
       fi
     fi
   fi
-  fd_put link "${l##*/}" "$target" "$state" "$stow" "$why"
+  fd_put link "${l##*/}" "$target" "$fd_state" "$stow" "$fd_why"
 done
