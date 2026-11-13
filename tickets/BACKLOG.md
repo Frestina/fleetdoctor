@@ -10,16 +10,21 @@ Paths already ruled out are not here; they are under
 ## Later
 
 - **The ssh agent under the timers.** A systemd user service sees the
-  user manager's environment, which has no `SSH_AUTH_SOCK` unless the
-  session imports it. With a key that needs an agent, every timer run then
-  reads each machine as unreachable ("Permission denied"): safe under rule
-  1, but useless. 023's live run will show whether the services need an
-  `SSH_AUTH_SOCK`, or the README a word. Found in 017. Since 019 the
-  notification timer on a viewer has the same problem with its call to the
-  main machine, and there it shows: one "cannot reach <main>" that is not
-  true, then no news at all. With an agent that asks before each use of a
-  key (Bitwarden), it would also ask every 10 minutes unless the viewer's
-  `ssh_options` keep the agent out.
+  user manager's environment, not the login session's. Either way can go
+  wrong. Without `SSH_AUTH_SOCK` there, a key that needs an agent makes
+  every timer run read each machine as unreachable ("Permission denied"):
+  safe under rule 1, but useless. Since 019 the notification timer on a
+  viewer has the same problem with its call to the main machine, and there
+  it shows: one "cannot reach <main>" that is not true, then no news at
+  all. With `SSH_AUTH_SOCK` there, which a file in
+  `~/.config/environment.d/` sets for the user manager (the author's
+  dotfiles do, for Bitwarden's agent), the timers use the agent: one that
+  asks before each use of a key asks every 10 minutes, and a locked one
+  makes each call wait, unless `ssh_options` keep the agent out. 035 has a
+  viewer's `init` offer that option when the main machine answers without
+  the agent, and corrects the README; the main machine's `init` is the
+  line on `ssh_options` below. Found in 017; the second case seen on a new
+  viewer after 034.
 - **`-o` spellings of the options that stop the remote command.** 003
   refuses `-N`, `-n`, `-f`, `-G`, `-V`, `-W`, `-s`, `-O` and `-Q`, but
   `-o SessionType=none`, `-o StdinNull=yes`, `-o ForkAfterAuthentication=yes`

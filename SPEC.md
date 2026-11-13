@@ -1063,6 +1063,16 @@ On a viewer, in detail:
   refuses them, or Enter to stop, exit 2. Anything else that is not
   `fleetdoctor <version>` means Fleet doctor is not installed there: `init`
   says so and stops, exit 2. Either way nothing is written.
+- **Without the agent**: once the main machine answers, and unless the
+  options already set `IdentityAgent`, `init` asks it again with
+  `-o IdentityAgent=none` added. The first call ran in the user's
+  terminal, with their agent there and unlocked, while the notification
+  timer runs under the user manager, which may have the same agent: a
+  locked one would make each call wait, and one that asks before each use
+  of a key would ask every 10 minutes. When the second call answers too,
+  `init` offers to keep the option (`[Y/n]`). When it does not, the calls
+  need the agent: `init` says the timer will use it if the user manager
+  has one, keeps no option, and goes on. This call never stops `init`.
 - **The main machine** is picked by number from the hosts file's lines,
   leaving out this machine's. With no hosts file, or none but this
   machine's, `init` stops, exit 2, and says to copy the main machine's
@@ -1072,7 +1082,7 @@ On a viewer, in detail:
   when there is one: a fix that needs the key runs there without ssh.
 - **Writing** is as on the main machine: the config is shown, written only
   when accepted (default no), as a new file, mode 600. It holds `main`,
-  plus `ssh_options` when given.
+  plus `ssh_options` when given or kept.
 - **The notification timer** is then offered, defaulting to yes:
   notifications are the only way news reaches a viewer by itself.
 - This machine never takes the main machine's fixes: one for the main

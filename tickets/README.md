@@ -90,6 +90,7 @@ fixed.
 | 030 | [Behind another machine, when the main machine's clone lacks the commit](030-behind-without-the-main-clone.md) | 007 | done |
 | 031 | [News on every viewer](031-news-on-every-viewer.md) | 019 | done |
 | 032 | [Dangling links in ~/.local/bin](032-dangling-commands.md) | 009, 013 | done |
+| 035 | [init on a viewer tries the main machine without the agent](035-viewer-init-without-agent.md) | 021 | todo |
 
 ### M6 On its own
 
@@ -125,6 +126,7 @@ graph LR
   007 --> 030
   009 & 013 --> 032
   007 & 020 --> 033
+  021 --> 035
   017 & 019 & 023 --> 034
 ```
 
