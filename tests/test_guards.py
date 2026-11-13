@@ -19,13 +19,24 @@ from unittest import mock
 from fleetdoctor import config, fix
 from tests.fleet import snapshot
 from tests.test_destructive import HERE, OLD, REL, DestructiveTest
-from tests.test_fix import STOW, FixTest
+from tests.test_fix import STOW, FixTest, _umask
 from tests.test_key import KeyTest
 from tests.test_stow import HOSTS
 
 # What the fix calls leave behind on their own, outside the machines: the
 # fake ssh's records, and the results and log.
 _BOOKKEEPING = ("calls", "state")
+
+# For CopyTest.racing: the user's file appears at $APPEAR_AT.
+_APPEAR = '[[ -e $APPEAR_AT || -L $APPEAR_AT ]] || printf "mine\\n" >"$APPEAR_AT"'
+# For sha256sum, on the copy as written beside the path: the copy does not
+# hash to the source's, as if the write were cut short, after $PUT_AT, if
+# set, is put there.
+_CUT_SHORT = """if [[ $(readlink -f /dev/stdin) == */.fleetdoctor-copy.* ]]; then
+  [[ -z ${PUT_AT:-} ]] || printf "mine\\n" >"$PUT_AT"
+  printf '%064d  -\\n' 0
+  exit 0
+fi"""
 
 
 class GuardTest(FixTest):
@@ -195,18 +206,32 @@ class ReplaceTest(GuardTest, DestructiveTest):
         self.assertEqual(self.everything(), seen["before"])
 
 
-class FileCopyTest(GuardTest, DestructiveTest):
-    """file.copy from anvil, the main machine, to bench."""
+class CopyTest(GuardTest, DestructiveTest):
+    """file.copy of PATH from anvil, the main machine, to bench."""
 
     PATH = ".config/app/hosts"
-    ID = f"file:bench:~/{PATH}"
 
     def setUp(self):
         super().setUp()
+        self.ID = f"file:bench:~/{self.PATH}"
         self.use(STOW + f'\n[[file]]\npath = "~/{self.PATH}"\n')
         for name in ("anvil", "crate"):
             self.fleet.write(name, self.PATH, HOSTS)
         self.target = self.fleet.path("bench", self.PATH)
+
+    def racing(self, command, script):
+        """Puts a command in front of the real one for the fix: script runs
+        first, then the real command, unless script exits. Returns the PATH
+        to run the fix with."""
+        bin_ = self.fleet.root / "racing-bin"
+        bin_.mkdir(exist_ok=True)
+        (bin_ / command).write_text(
+            f"#!/usr/bin/env bash\n{script}\nexec {shutil.which(command)} \"$@\"\n")
+        (bin_ / command).chmod(0o755)
+        return f"{bin_}{os.pathsep}{os.environ['PATH']}"
+
+
+class FileCopyTest(CopyTest):
 
     # Where the file is missing: it is still missing.
 
@@ -230,18 +255,11 @@ class FileCopyTest(GuardTest, DestructiveTest):
     def test_a_file_there_right_before_it_is_put_in_place(self):
         # chmod runs on the copy right before the link that puts it at the
         # path; this one writes the user's file there first.
-        bin_ = self.fleet.root / "racing-bin"
-        bin_.mkdir()
-        (bin_ / "chmod").write_text(
-            "#!/usr/bin/env bash\n"
-            '[[ -e $APPEAR_AT || -L $APPEAR_AT ]] || printf "mine\\n" >"$APPEAR_AT"\n'
-            f'exec {shutil.which("chmod")} "$@"\n')
-        (bin_ / "chmod").chmod(0o755)
+        path = self.racing("chmod", _APPEAR)
         self.main("check")
         self.target.parent.mkdir(parents=True)
         before = self.everything()
-        with mock.patch.dict(os.environ, {"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}",
-                                          "APPEAR_AT": str(self.target)}):
+        with mock.patch.dict(os.environ, {"PATH": path, "APPEAR_AT": str(self.target)}):
             code, out, err = self.fix(self.ID)
         self.assertEqual(code, 1, out + err)
         self.assert_refused(self.ID, out, f"~/{self.PATH} appeared meanwhile; not overwritten")
@@ -261,9 +279,7 @@ class FileCopyTest(GuardTest, DestructiveTest):
         def changed(*args):
             return {**read(*args), "FD_CONTENT": base64.b64encode(b"other\n").decode()}
         self.main("check")
-        # Made parent directories stay when a later step refuses (backlog), so
-        # this one is there already.
-        self.target.parent.mkdir(parents=True)
+        self.assertFalse(self.target.parent.exists())
         for there in (None, OLD):
             with self.subTest(there=there):
                 if there is not None:
@@ -305,6 +321,68 @@ class FileCopyTest(GuardTest, DestructiveTest):
     def test_changed_since_it_was_shown(self):
         self.over(lambda: self.target.write_text("edited\n"),
                   f"~/{self.PATH} has changed since it was shown; not overwritten")
+
+
+class MadeDirsTest(CopyTest):
+    """file.copy where ~/.config/app/conf.d is missing (ticket 042): the fix
+    makes ~/.config/app and conf.d in it, and a copy that does not go ahead
+    removes again those of them still empty."""
+
+    PATH = ".config/app/conf.d/hosts"
+    APP = os.path.join("homes", "bench", ".config", "app")
+
+    def setUp(self):
+        super().setUp()
+        self.assertTrue(self.fleet.path("bench", ".config").is_dir())
+        self.assertFalse(self.fleet.path("bench", ".config/app").exists())
+        self.main("check")
+
+    def refused(self, command, script, env, why):
+        """Runs the fix with command in front of the real one, and returns
+        what the fleet held before it and after it."""
+        path = self.racing(command, script)
+        before = self.everything()
+        with mock.patch.dict(os.environ, {"PATH": path, **env}):
+            code, out, err = self.fix(self.ID)
+        self.assertEqual(code, 1, out + err)
+        self.assert_refused(self.ID, out, why)
+        return before, self.everything()
+
+    def test_a_copy_cut_short_leaves_no_directories(self):
+        before, after = self.refused("sha256sum", _CUT_SHORT, {},
+                                     "the copy written here does not match the source's")
+        self.assertEqual(after, before)
+
+    def test_a_file_there_right_before_it_is_put_in_place(self):
+        before, after = self.refused("chmod", _APPEAR, {"APPEAR_AT": str(self.target)},
+                                     f"~/{self.PATH} appeared meanwhile; not overwritten")
+        # The user's file stays, and so do the directories that hold it; the
+        # temp file is gone.
+        self.assertEqual(after.pop(os.path.join("homes", "bench", self.PATH))[:2],
+                         ("file", b"mine\n"))
+        self.assertEqual(after.pop(os.path.join(self.APP, "conf.d"))[0], "dir")
+        self.assertEqual(after.pop(self.APP)[0], "dir")
+        self.assertEqual(after, before)
+
+    def test_what_is_put_in_a_made_directory_stays(self):
+        notes = self.fleet.path("bench", ".config/app/notes")
+        before, after = self.refused("sha256sum", _CUT_SHORT, {"PUT_AT": str(notes)},
+                                     "the copy written here does not match the source's")
+        # conf.d, still empty, is gone; app, which holds notes now, stays.
+        self.assertEqual(after.pop(os.path.join(self.APP, "notes"))[:2], ("file", b"mine\n"))
+        self.assertEqual(after.pop(self.APP)[0], "dir")
+        self.assertEqual(after, before)
+
+    def test_a_copy_that_goes_ahead_makes_the_missing_parents(self):
+        code, out, err = self.fix(self.ID)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.target.read_text(), HOSTS)
+        for rel in (".config/app", ".config/app/conf.d"):
+            d = self.fleet.path("bench", rel)
+            self.assertTrue(d.is_dir() and not d.is_symlink(), rel)
+            self.assertEqual(stat.S_IMODE(d.stat().st_mode), 0o777 & ~_umask(), rel)
+        self.assertEqual(os.listdir(self.target.parent), ["hosts"])
+        self.assertEqual(self.states()[0][self.ID], "fixed")
 
 
 class GitTest(KeyTest):

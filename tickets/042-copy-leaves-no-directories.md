@@ -42,11 +42,11 @@ guard alone and do not see it.
 
 ## Done when
 
-- [ ] A test like 039's hash test, without making the parent first: the
+- [x] A test like 039's hash test, without making the parent first: the
       copy is refused, and a snapshot of the home (modes included) equals
       the one before the fix.
-- [ ] A test where a file appears at the path right before the link (039's
+- [x] A test where a file appears at the path right before the link (039's
       chmod wrapper): refused, and the directories the fix made are gone.
-- [ ] A test where something else is put into a directory the fix made,
+- [x] A test where something else is put into a directory the fix made,
       before the fix gives up: that directory and what was put there stay.
-- [ ] A copy that goes ahead still makes the missing parents, as before.
+- [x] A copy that goes ahead still makes the missing parents, as before.
