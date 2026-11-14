@@ -206,3 +206,20 @@ Paths already ruled out are not here; they are under
   collect, since a needs-key machine's lock may be held already there, and
   `repo.fix` keeps its "not a git fix" guard, which `_ACTIONS[fix.kind]`
   right after it leans on. Found in 050.
+- **Silent readlink exits in fixes and a diff read.** 056 gave each
+  `readlink ... || exit 1` in the collectors and helpers.sh a line naming
+  the path (`fd_fail`). The same pattern is left in
+  `stow/fix-remove-stale-link.sh`, `stow/fix-replace.sh`,
+  `file/fix-copy.sh` and `file/diff-read.sh`, where a failed fix or read
+  says only "exit 1". Each is a one-line change to `fd_fail`. Found in 056.
+- **A directory that can be read but not searched reads wrong in the stow
+  check.** find lists a mode 600 directory's names (from readdir) without
+  an error, but nothing in it can be looked at, so the tests after it
+  (`-L`, `-d`, the `*/` glob) say "not there" instead of failing. A stow
+  dir of mode 600 shows no packages, and every real stow link into it is
+  reported as a stale link with a `stow.remove-stale-link` fix, which
+  would remove links that are fine. A package subdirectory of mode 600
+  makes the package "not stowed". Neither reads clean, but both say the
+  wrong thing and the first offers a wrong fix. `fd_seen` on the stow dir
+  and on each directory find lists would make both unknown. Found in 056
+  while looking for a readlink that a locked directory makes fail.

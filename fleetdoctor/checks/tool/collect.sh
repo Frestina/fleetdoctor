@@ -111,7 +111,8 @@ if [[ -n $FD_PATH ]]; then
   path=$(fd_expand "$FD_PATH")
   path=${path%/}
   if [[ -d $path ]]; then
-    own=$(readlink -f -- "$(dirname -- "$path")") || exit 1
+    own=$(readlink -f -- "$(dirname -- "$path")") ||
+      fd_fail "cannot resolve" "$(dirname -- "$path")"
     fd_put path dir "$(tilde "$path")" "$(resolve "$path")" \
       "$(tilde "${own%/}/${path##*/}")"
     if [[ -n $FD_VERSION_FILE ]]; then

@@ -43,7 +43,7 @@ import os
 import re
 import subprocess
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -320,7 +320,7 @@ class Question:
     what: str                # "starship is stowed", "fleetdrop is there"
     have: list[str]
     lack: list[str]
-    unknown: list[str]       # where the check could not tell
+    unknown: dict[str, str]  # where the check could not tell, and why
     rule: str                # what "only" writes, as the config says it
     only: Callable[[], None]  # writes it into the proposal
     # Where its stow dir does not hold the package: no finding there under
@@ -346,15 +346,17 @@ def questions(p: Proposal, cfg: Config, seen: Seen) -> tuple[list[Question], lis
 def _stow_questions(p: Proposal, stow: Stow, seen: Seen, names: Sequence[str],
                     notes: list[str]) -> list[Question]:
     lines: dict[str, tuple[str, ...]] = {}
+    why: dict[str, str] = {}
     union: set[str] = set()
     for m in names:
         if not seen.known(m, stow_judge.CHECK):
-            continue
-        try:
-            rows = [fields(line) for line in seen.facts[m][stow_judge.CHECK]]
-        except ValueError:
+            why[m] = _why(seen, m, stow_judge.CHECK)
             continue
         lines[m] = seen.facts[m][stow_judge.CHECK]
+        try:
+            rows = [fields(line) for line in lines[m]]
+        except ValueError:
+            continue  # the judge says why
         union |= {r[1] for r in rows if r[0] == "package" and len(r) == 2}
     union = {name for name in union if config.is_package(name)}
     # Every package any machine has, expected everywhere, so a machine
@@ -365,8 +367,13 @@ def _stow_questions(p: Proposal, stow: Stow, seen: Seen, names: Sequence[str],
     no_dir = [m for m in lines if any(f.machine == m and f.subject == stow.dir
                                       for f in verdict.findings)]
     notes += [f"{m}: no {stow.dir} there, so it is not asked about" for m in no_dir]
+    why |= verdict.unknown
     known = [m for m in lines if m not in verdict.unknown and m not in no_dir]
-    unknown = [m for m in names if m not in known and m not in no_dir]
+    unknown = {m: why[m] for m in names if m not in known and m not in no_dir}
+    # With fewer than two machines known there is nothing to compare.
+    if unknown and len(known) < 2:
+        notes.append(f"the stow packages were not asked about: not known on "
+                     f"{_not_known(unknown)}")
     asked = []
     for package in sorted(union):
         mine = {f.machine: f.facts for f in verdict.findings if f.subject == package}
@@ -387,6 +394,8 @@ def _tool_question(rule: ToolRule, found, unknown, seen: Seen,
                    names: Sequence[str]) -> list[Question]:
     check = f"tool:{rule.name}"
     known = [m for m in names if seen.known(m, check) and check not in unknown.get(m, {})]
+    why = {m: unknown[m][check] if check in unknown.get(m, {}) else _why(seen, m, check)
+           for m in names if m not in known}
     missing = {(f.machine, f.subject) for f in found if f.check == "tool"
                and isinstance(f.facts, dict) and f.facts.get("state") == "missing"}
     gone = {m: [w for w in rule.looked_at if (m, f"{w}:{rule.name}") in missing]
@@ -396,9 +405,24 @@ def _tool_question(rule: ToolRule, found, unknown, seen: Seen,
     if not have or not lack:
         return []
     return [Question(
-        f"{rule.name} is there", have, lack, [m for m in names if m not in known],
+        f"{rule.name} is there", have, lack, why,
         f"machines = {_list(have)}, in its [[tool]]",
         lambda: setattr(rule, "machines", have))]
+
+
+def _why(seen: Seen, machine: str, check: str) -> str:
+    """Why the check is not known on the machine, as the results say it."""
+    if machine in seen.unreachable:
+        return "unreachable"
+    return seen.unknown.get(machine, {}).get(check, "not checked")
+
+
+def _not_known(why: Mapping[str, str]) -> str:
+    """crate (unreachable); anvil, bench (judging took over 30s) when all
+    share one reason; else anvil (x), crate (y)."""
+    if len(set(why.values())) == 1:
+        return f"{', '.join(why)} ({show.plain(next(iter(why.values())))})"
+    return ", ".join(f"{m} ({show.plain(w)})" for m, w in why.items())
 
 
 # Asking, through ask: Ctrl-C at any question before the config is written
@@ -429,7 +453,7 @@ def _ask(q: Question) -> bool:
     if q.absent:
         said.append(f"not in {_owners(q.absent)} {where}")
     if q.unknown:
-        said.append(f"not known on {', '.join(q.unknown)}")
+        said.append(f"not known on {_not_known(q.unknown)}")
     print(f"\n{show.plain(q.what)} on {', '.join(q.have)}, {'; '.join(said)}.")
     # Under packages = "all" a machine is judged on its own stow dir, so one
     # without the package gets a finding only once it holds it.

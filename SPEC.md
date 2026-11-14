@@ -279,7 +279,10 @@ How "unknown" is decided is part of the framework, not left to each check,
 because bash checks are easy to get wrong silently (rule 1):
 
 - no `@@end` line (the call was cut off, the deadline passed): unknown, "cut off"
-- `rc` not 0, or the check timed out: unknown, with the last line of stderr
+- `rc` not 0, or the check timed out: unknown, with the last line of stderr.
+  A built-in collector never ends non-zero without a word: where a command
+  fails silently (`readlink` without `-v`), it first prints one line naming
+  what failed and the path, shell-quoted, so the reason says where
 - the frame is empty: unknown, "printed nothing"
 - the call printed more than 16 MiB: unknown, "output over 16 MiB", for every
   check without a complete frame
@@ -1121,8 +1124,11 @@ On the main machine, in detail:
   package is named apart ("not in crate's ~/dotfiles") and gets a finding
   only once its stow dir holds the package and it is not stowed. A machine
   where it cannot tell (unreachable, unknown, or the stow judge past its
-  time limit) is named as not known, with why, and
-  one with no stow dir in a note; neither counts either way. Other drift
+  time limit) is named as not known, with why as the results would show
+  it, and one with no stow dir in a note; neither counts either way. When
+  fewer than two machines are known for the stow check (the stow judge
+  past its limit makes it unknown on all of them), a note says the stow
+  packages were not asked about and why on each, and `init` goes on. Other drift
   is not asked about; init says how much the first `fleetdoctor check`
   will report.
 - **Answers**: Enter takes the default shown (`[Y/n]`, `[y/N]`, `[S/o]`).

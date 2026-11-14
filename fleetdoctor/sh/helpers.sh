@@ -72,6 +72,23 @@ fd_home() {
   fi
 }
 
+# fd_fail <what failed> <path>: ends the script with one line on stderr, what
+# failed and the path, shell-quoted with %q and $home (after fd_home) written
+# ~, so the check is unknown with a reason that says where. For commands that
+# fail without a word, such as readlink without -v.
+fd_fail() {
+  local p=$2 h=${home:-}
+  if [[ -n $h && $p == "$h" ]]; then
+    p="~"
+  elif [[ -n $h && $p == "$h"/* ]]; then
+    p="~/$(printf %q "${p#"$h"/}")"
+  else
+    p=$(printf %q "$p")
+  fi
+  printf '%s %s\n' "$1" "$p" >&2
+  exit 1
+}
+
 # fd_expand <path>: the path as the config writes it, with a leading ~ made
 # $home (after fd_home). Any other path is printed as it is.
 fd_expand() {
@@ -156,8 +173,7 @@ fd_lines() {
   local file=$1 line
   shift
   if [[ ! -f $file || ! -r $file ]]; then
-    echo "cannot read $file" >&2
-    exit 1
+    fd_fail "cannot read" "$file"
   fi
   while IFS= read -r line || [[ -n $line ]]; do
     fd_put "$@" "$line"
@@ -174,12 +190,12 @@ fd_lines() {
 # check could tell what stow owns there.
 fd_stow_roots() {
   local pkgdir r h
-  h=$(readlink -f -- "$home") || exit 1
-  r=$(readlink -f -- "$1") || exit 1
+  h=$(readlink -f -- "$home") || fd_fail "cannot resolve" "$home"
+  r=$(readlink -f -- "$1") || fd_fail "cannot resolve" "$1"
   fd_roots=("$r")
   for pkgdir in "$1"/*/; do
     [[ -d $pkgdir ]] || continue
-    r=$(readlink -f -- "$pkgdir") || exit 1
+    r=$(readlink -f -- "$pkgdir") || fd_fail "cannot resolve" "${pkgdir%/}"
     if [[ $h/ == "${r%/}"/* ]]; then
       pkgdir=${pkgdir%/}
       [[ $r == "$h" ]] && r="~"

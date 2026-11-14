@@ -59,7 +59,7 @@ path=$(fd_expand "$FD_PATH")
 
 if [[ -L $path ]]; then
   fd_put path link "$path"
-  target=$(readlink -- "$path") || exit 1
+  target=$(readlink -- "$path") || fd_fail "cannot read the link" "$path"
   if [[ $target == "$home" ]]; then
     target="~"
   elif [[ $target == "$home"/* ]]; then
@@ -124,7 +124,7 @@ for pkgdir in "$dir"/*/; do
   if [[ $held == yes ]] && { [[ -L $f ]] || [[ -e $f && ! -d $f ]]; }; then
     # Reaching the package's entry, not ending at the same file: when the
     # entry is a link, a machine's own link can end there too.
-    cpkg=$(readlink -f -- "$pkgdir") || exit 1
+    cpkg=$(readlink -f -- "$pkgdir") || fd_fail "cannot resolve" "$pkgdir"
     if fd_reaches "$cpkg/$rel"; then
       fd_put package "$pkg" linked
     else

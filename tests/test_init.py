@@ -19,11 +19,13 @@ import shutil
 import stat
 import subprocess
 import tomllib
+import unittest
 from unittest import mock
 
-from fleetdoctor import cli, config, first_run
+from fleetdoctor import cli, config, first_run, judging
 from fleetdoctor.config import Machine
 from tests.fleet import BIN, FleetTest, snapshot
+from tests.test_judging import SLOW_IGNORE, SLOW_NAME
 from tests.test_stow import DOTFILES
 from tests.test_timers import FakeSystemd
 from tests.test_viewer import ViewerTest
@@ -196,9 +198,37 @@ class ScriptedTest(InitTest):
         self.assertEqual(code, 0, err)
         self.assertIn("crate: unreachable: ", out)
         self.assertIn("calling bench again, without your ssh agent", out)
-        self.assertIn("starship is stowed on bench, not on anvil; not known on crate.", out)
+        self.assertIn("starship is stowed on bench, not on anvil; "
+                      "not known on crate (unreachable).", out)
         self.assertIn("1 machine unreachable", out)
         self.assertEqual(config.load(self.config).stow.only, {"starship": ("bench",)})
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every directory")
+    def test_a_machine_the_stow_check_could_not_tell_is_named_with_why(self):
+        locked = self.fleet.mkdir("crate", ".config/locked")
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
+        code, out, err = self.init(*self.answers())
+        self.assertEqual(code, 0, err)
+        self.assertRegex(out, r"starship is stowed on bench, not on anvil; not known on "
+                              r"crate \(exit 1: find: .*locked.*: Permission denied\)\.")
+        self.assertEqual(config.load(self.config).stow.only, {"starship": ("bench",)})
+
+    def test_a_stow_judge_past_its_limit_asks_nothing_and_init_goes_on(self):
+        """Ticket 056: the stow packages are not asked about, and init says why."""
+        self.fleet.write("bench", "dotfiles/bash/.stow-local-ignore", SLOW_IGNORE)
+        self.fleet.write("bench", f"dotfiles/bash/{SLOW_NAME}", "\n")
+        # No starship question: fleetdrop, keeping the option, writing, the timers.
+        with mock.patch.object(judging, "LIMIT", 1):
+            code, out, err = self.init("m", "", "", "", "y", "", "", "y", "n")
+        self.assertEqual(code, 0, err)
+        self.assertIn("  the stow packages were not asked about: not known on anvil, bench, "
+                      "crate (judging took over 1s)\n", out)
+        self.assertNotIn("starship is stowed", out)
+        self.assertIn("fleetdrop is there on anvil, bench, not on crate.", out)
+        self.assertIn("Written to", out)
+        cfg = config.load(self.config)
+        self.assertEqual((cfg.stow.dir, cfg.stow.only), ("~/dotfiles", {}))
 
     def test_timers_are_offered_after_the_config_is_written(self):
         self.enterContext(mock.patch.dict(os.environ, {

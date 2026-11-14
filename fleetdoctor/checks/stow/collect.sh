@@ -81,7 +81,7 @@ for pkgdir in "$dir"/*/; do
     fd_put local-ignore "$pkg"
     fd_lines "$pkgdir/.stow-local-ignore" local-ignore-line "$pkg"
   fi
-  cpkg=$(readlink -f -- "$pkgdir") || exit 1
+  cpkg=$(readlink -f -- "$pkgdir") || fd_fail "cannot resolve" "$pkgdir"
 
   prune=(-name .git -prune -o)
   if [[ -e $pkgdir/.stow-local-ignore || -e $home/.stow-global-ignore ]]; then
@@ -103,7 +103,7 @@ for pkgdir in "$dir"/*/; do
     t=$home/$rel
     parents[${t%/*}]=1
     if [[ -L $f ]]; then
-      link=$(readlink -- "$f") || exit 1
+      link=$(readlink -- "$f") || fd_fail "cannot read the link" "$f"
       [[ $link == /* ]] && fd_put absolute "$pkg" "$rel"
     fi
     want=$cpkg/$rel
@@ -165,8 +165,7 @@ for pkgdir in "$dir"/*/; do
     if [[ $state == file && -z ${hashed[$at]:-} ]]; then
       hashed[$at]=1
       if [[ ! -r $home/$at ]] || ! sum=$(sha256sum <"$home/$at"); then
-        echo "cannot read ~/$at" >&2
-        exit 1
+        fd_fail "cannot read" "$home/$at"
       fi
       fd_put content "$at" "${sum%% *}"
     fi

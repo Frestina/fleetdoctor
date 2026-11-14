@@ -65,7 +65,7 @@ fi
 
 inside=
 if ((${#fd_roots[@]})); then
-  cbin=$(readlink -f -- "$bin") || exit 1
+  cbin=$(readlink -f -- "$bin") || fd_fail "cannot resolve" "$bin"
   fd_owned "$cbin" && inside=stow
 fi
 fd_put bin there "$inside"
@@ -86,7 +86,7 @@ for l in "${links[@]}"; do
   # The x keeps a target's own trailing newlines.
   if ! target=$(readlink -- "$l" && printf x); then
     [[ -L $l ]] || continue  # removed since it was listed
-    exit 1
+    fd_fail "cannot read the link" "$l"
   fi
   target=${target%$'\n'x}
   fd_follow "$l"

@@ -69,6 +69,32 @@ class NoCopiesTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(text.count(f"\n{name}() {{\n"), 1)
 
+    def test_no_readlink_ends_a_collector_without_a_word(self):
+        """GNU readlink says nothing when it fails (ticket 056)."""
+        silent = re.compile(r"readlink[^\n]*\|\|\s*exit\b")
+        for path in [HELPERS, *(p for p in FAR_SIDE if p.name == "collect.sh")]:
+            with self.subTest(path.relative_to(ROOT)):
+                self.assertIsNone(silent.search(path.read_text()))
+
+
+class FailTest(unittest.TestCase):
+    """fd_fail, run in bash: one line, the path quoted, $HOME written ~."""
+
+    def fail(self, path, home="/home/x"):
+        done = helpers('home=$2; fd_fail "cannot resolve" "$1"; echo "went on"', path, home)
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        return done.stderr
+
+    def test_paths_in_home_and_elsewhere(self):
+        self.assertEqual(self.fail("/home/x"), "cannot resolve ~\n")
+        self.assertEqual(self.fail("/home/x/dotfiles/my vim"),
+                         "cannot resolve ~/dotfiles/my\\ vim\n")
+        self.assertEqual(self.fail("/home/xy/a"), "cannot resolve /home/xy/a\n")
+        self.assertEqual(self.fail("/srv/a'b", home=""), "cannot resolve /srv/a\\'b\n")
+
+    def test_a_newline_stays_on_the_one_line(self):
+        self.assertEqual(self.fail("/home/x/a\nb"), "cannot resolve ~/$'a\\nb'\n")
+
 
 class OnceTest(FixTest):
     """A stow and a bin fix script carry helpers.sh once."""

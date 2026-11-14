@@ -7,6 +7,7 @@ stow is installed, one test also stows with the real thing.
 
 import hashlib
 import os
+import shlex
 import shutil
 import subprocess
 import unittest
@@ -654,8 +655,41 @@ class UnknownTest(StowTest):
         self.assertEqual(machine_states(r)["crate"], "unknown")
         self.assertIn("Permission denied", r.machines["crate"].unknown["stow"])
 
+    def test_a_readlink_that_fails_names_the_path(self):
+        """GNU readlink fails without a word, so the collector names what it
+        could not resolve (ticket 056). Each readlink here comes after a test
+        (-d, -L, a */ glob) that a directory it cannot search on the way fails
+        first, so only a change in between makes it fail: the wrapper fails as
+        readlink then does, exit 1 and nothing on stderr, for one path."""
+        self.stow_all()
+        self.dotfiles("crate", {"my vim": {".vimrc": "set number\n"}})
+        self.fleet.link("crate", "dotfiles/bash/.inputrc", ".profile")
+        home = self.fleet.home("crate")
+        bin_ = self.fleet.root / "bin"
+        bin_.mkdir()
+        wrapper = bin_ / "readlink"
+        cases = {
+            # fd_stow_roots, then the collector's own, for a package
+            f"{home}/dotfiles/my vim/": "cannot resolve ~/dotfiles/my\\ vim",
+            f"{home}/dotfiles/my vim": "cannot resolve ~/dotfiles/my\\ vim",
+            # a file in a package that is a link
+            f"{home}/dotfiles/bash/.inputrc": "cannot read the link ~/dotfiles/bash/.inputrc",
+        }
+        for path, why in cases.items():
+            with self.subTest(path):
+                wrapper.write_text(
+                    "#!/bin/bash\n"
+                    f"for a; do [[ $a == {shlex.quote(path)} ]] && exit 1; done\n"
+                    f'exec {shutil.which("readlink")} "$@"\n')
+                wrapper.chmod(0o700)
+                with mock.patch.dict(os.environ, {"PATH": f"{bin_}:{os.environ['PATH']}"}):
+                    r = self.run_()
+                self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "clean",
+                                                  "crate": "unknown"})
+                self.assertEqual(r.machines["crate"].unknown, {"stow": f"exit 1: {why}"})
+
     def test_facts_that_do_not_read_right_are_unknown(self):
-        good = ["dir\tok\t/home/x/dotfiles", "package\tbash",
+        good =["dir\tok\t/home/x/dotfiles", "package\tbash",
                 "file\tbash\t.bashrc\tlinked\t.bashrc\t"]
         bad = {
             "empty": [],

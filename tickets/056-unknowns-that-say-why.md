@@ -43,11 +43,11 @@ why, so the user can act on it.
 
 ## Done when
 
-- [ ] A test: a stow fixture where the `readlink` fails (an unreadable
+- [x] A test: a stow fixture where the `readlink` fails (an unreadable
       directory on the way); the stow check is unknown with a reason that
       names the path.
-- [ ] A test: `init` with the judge's limit patched low and a slow ignore
+- [x] A test: `init` with the judge's limit patched low and a slow ignore
       list; the output says the stow packages were not asked about,
       "judging took over ...", and `init` goes on to write the config when
       accepted.
-- [ ] The whole suite passes.
+- [x] The whole suite passes.
