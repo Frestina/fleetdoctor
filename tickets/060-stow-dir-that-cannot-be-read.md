@@ -50,11 +50,11 @@ Both were found in 059. The first was reproduced in its review.
 
 ## Done when
 
-- [ ] A test: a working stow link and the stow dir at mode 300; the stow
+- [x] A test: a working stow link and the stow dir at mode 300; the stow
       check is unknown on that machine with the reason, where the old code
       reads clean (show it fails on the old code).
-- [ ] A test: `~/a` at mode 600 with a stow link at `~/a/b/c`; the stow
+- [x] A test: `~/a` at mode 600 with a stow link at `~/a/b/c`; the stow
       check is unknown, not "not stowed".
-- [ ] With every directory at its usual mode, the stow tests pass
+- [x] With every directory at its usual mode, the stow tests pass
       unchanged.
-- [ ] The whole suite passes, and the handover gives the room left.
+- [x] The whole suite passes, and the handover gives the room left.

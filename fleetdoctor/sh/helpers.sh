@@ -189,13 +189,15 @@ fd_lines() {
 # resolves to $home (fd_home) or above: all of $HOME would be stow's, and no
 # check could tell what stow owns there. So does a stow dir, or an entry in
 # it, that cannot be searched (fd_seen): its names can be listed, but every
-# test of what is in it would say "not there".
+# test of what is in it would say "not there". And a stow dir that cannot be
+# read: its names cannot be listed, so it would seem to hold no package.
 fd_stow_roots() {
   local pkgdir r h
   h=$(readlink -f -- "$home") || fd_fail "cannot resolve" "$home"
   r=$(readlink -f -- "$1") || fd_fail "cannot resolve" "$1"
   fd_roots=("$r")
   fd_seen -- "$1/."
+  [[ -r $1 ]] || fd_fail "cannot read" "$1"
   for pkgdir in "$1"/*; do
     fd_seen -- "$pkgdir/."
     [[ -d $pkgdir ]] || continue

@@ -174,7 +174,8 @@ Paths already ruled out are not here; they are under
   052 measured the tests' worst case at 94977 bytes, about 5 KB left, after
   its own 245; a home path longer than the fixtures' takes from that. 059
   measured the largest call in the fix, guard, destructive and file tests
-  (a 64 KiB file.copy) at 98414 bytes, 1586 left, after its own 66.
+  (a 64 KiB file.copy) at 98414 bytes, 1586 left, after its own 66. 060
+  measured the same call at 98458 bytes, 1542 left, after its own 44.
 - **A stow dir that is `$HOME` or above.** 052 makes a package linked to
   `$HOME` or a directory holding it unknown, but not the stow dir itself
   resolving there (`dir = "~"`, or a link to `$HOME`), which would make all

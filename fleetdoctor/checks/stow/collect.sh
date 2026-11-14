@@ -28,7 +28,9 @@
 #   linked         <path> leads to the package's own entry, one link at a time
 #                  (a folded directory counts). Ending at the same file is not
 #                  enough when the entry is itself a link
-#   missing        nothing there, or only directories stow can make or unfold
+#   missing        nothing there, or only directories stow can make or unfold.
+#                  A directory on the way that cannot be searched ends the
+#                  collector instead (fd_seen)
 #   file, dir, other  a plain file, a directory, or something else. A plain
 #                  file's content is hashed, so a "leave it" rule notices an
 #                  edit; one that cannot be read ends the collector
@@ -42,7 +44,8 @@
 #
 # stale: a link whose first step into the stow dir finds nothing there, as
 # fd_follow sees it. A stow dir, or a directory in it on the way, that cannot
-# be searched ends the collector instead (fd_stow_roots, fd_follow).
+# be searched ends the collector instead (fd_stow_roots, fd_follow), and so
+# does a stow dir that cannot be read.
 # Looked for in $HOME itself, in ~/.config and ~/.local to FD_DEPTH, on one
 # filesystem, and in every directory holding a path a package would manage.
 # Links inside the stow dir itself are never reported, and neither is a link
@@ -164,6 +167,9 @@ for pkgdir in "$dir"/*/; do
         state=missing
       fi
     fi
+    # Missing only when looking says so: a directory on the way that cannot
+    # be searched makes every test above say "not there".
+    [[ $state == missing ]] && fd_seen -- "$t"
     if [[ $state == file && -z ${hashed[$at]:-} ]]; then
       hashed[$at]=1
       if [[ ! -r $home/$at ]] || ! sum=$(sha256sum <"$home/$at"); then

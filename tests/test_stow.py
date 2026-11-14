@@ -655,14 +655,15 @@ class UnknownTest(StowTest):
         self.assertEqual(machine_states(r)["crate"], "unknown")
         self.assertIn("Permission denied", r.machines["crate"].unknown["stow"])
 
-    def unsearchable(self, rel):
+    def unsearchable(self, rel, mode=0o600):
         """The directory at rel on crate made mode 600: its names can be
-        listed, but nothing in it can be looked at (ticket 059)."""
+        listed, but nothing in it can be looked at (ticket 059). At 300 it
+        can be searched, but its names cannot be listed (ticket 060)."""
         if os.geteuid() == 0:
-            self.skipTest("root searches every directory")
+            self.skipTest("root searches and reads every directory")
         d = self.fleet.path("crate", rel)
         self.addCleanup(d.chmod, d.stat().st_mode)
-        d.chmod(0o600)
+        d.chmod(mode)
 
     def assert_unknown_not_stale(self, r):
         self.assertEqual(self.found(r), {})
@@ -693,6 +694,34 @@ class UnknownTest(StowTest):
         self.assert_unknown_not_stale(r)
         self.assertEqual(r.machines["crate"].unknown["stow"],
                          "exit 1: cannot look at where ~/.vimrc leads: Permission denied")
+
+    def test_a_stow_dir_it_cannot_read_is_unknown_not_clean(self):
+        """Mode 300: every link into it still resolves, but no package can be
+        listed. Before 060 the check read clean on crate without having looked
+        at anything."""
+        self.stow_all()
+        self.unsearchable("dotfiles", 0o300)
+        r = self.run_()
+        self.assertEqual(self.found(r), {})
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "clean",
+                                          "crate": "unknown"})
+        self.assertEqual(r.machines["crate"].unknown["stow"],
+                         "exit 1: cannot read ~/dotfiles")
+
+    def test_a_directory_in_home_it_cannot_search_is_unknown_not_unstowed(self):
+        """~/a at mode 600 with ~/a/b/c a working stow link: before 060 the
+        walk down from $HOME read ~/a/b as missing, and the package was "not
+        stowed" with a stow.link fix (stow would fail there too)."""
+        self.stow_all()
+        self.dotfiles("crate", {"deep": {"a/b/c": "deep\n"}})
+        self.stow("crate", "deep")
+        self.unsearchable("a")
+        r = self.run_()
+        self.assertEqual(self.found(r), {})
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "clean",
+                                          "crate": "unknown"})
+        self.assertRegex(r.machines["crate"].unknown["stow"],
+                         r"^exit 1: stat: .*/a/b/c'?: Permission denied$")
 
     def test_a_readlink_that_fails_names_the_path(self):
         """GNU readlink fails without a word, so the collector names what it
