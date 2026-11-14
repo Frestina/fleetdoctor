@@ -2,6 +2,7 @@
 
 import datetime
 import os
+import shlex
 import shutil
 import tempfile
 import textwrap
@@ -602,6 +603,47 @@ class SshOptionsTest(ConfigTest):
                 self.assertError(f"ssh_options = {text!r}\n" + MACHINES,
                                  f"ssh_options: -{letter} is never allowed",
                                  "does not run the checks")
+
+    def test_the_o_spellings_that_stop_the_remote_command_are_refused(self):
+        """Ticket 054: on the main machine's config and a viewer's."""
+        settings = [
+            ("SessionType", "none"), ("SessionType", "subsystem"),
+            ("StdinNull", "yes"), ("StdinNull", "true"),
+            ("ForkAfterAuthentication", "yes"), ("ForkAfterAuthentication", "True"),
+            ("RemoteCommand", "uptime"), ("RemoteCommand", "None"),
+        ]
+        spellings = [
+            lambda k, v: f"-o{k}={v}",
+            lambda k, v: f"-o {k}={v}",
+            lambda k, v: f"-o '{k} {v}'",
+            lambda k, v: f"-o '{k.upper()} = {v}'",
+            lambda k, v: f"-4o {k.lower()}={v}",
+            lambda k, v: f"-o IdentityAgent=none -o{k}={v}",
+        ]
+        configs = [("main", MACHINES), ("viewer", 'main = "anvil"\n')]
+        for key, value in settings:
+            for spell in spellings:
+                text = spell(key, value)
+                for kind, rest in configs:
+                    with self.subTest(text=text, config=kind):
+                        self.assertError(f"ssh_options = {text!r}\n" + rest,
+                                         f"ssh_options: -o {key}={value} is never allowed",
+                                         "ssh does not run the checks")
+
+    def test_the_o_spellings_that_leave_the_remote_command_load(self):
+        cases = [
+            "-o SessionType=default", "-o 'sessiontype Default'",
+            "-o StdinNull=no", "-oStdinNull=false",
+            "-o ForkAfterAuthentication=no",
+            "-o RemoteCommand=none", "-o 'RemoteCommand none'",
+            "-o IdentityAgent=none",
+        ]
+        for text in cases:
+            for rest in (MACHINES, 'main = "anvil"\n'):
+                with self.subTest(text=text, config=rest):
+                    self.assertEqual(
+                        self.load(f"ssh_options = {text!r}\n" + rest).ssh_options,
+                        tuple(shlex.split(text)))
 
 
 class FileTest(ConfigTest):

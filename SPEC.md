@@ -137,8 +137,9 @@ ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o ForwardAgent=no [ssh_options] -- 
   approval on every hourly call. It may hold only ssh options: a config with
   `-A`, a `ForwardAgent` option, a bare word, or an option that stops the
   remote command from running (such as `-N`, `-n` or `-f`, or the same
-  written with `-o`: `SessionType=none`, `StdinNull=yes`,
-  `ForkAfterAuthentication=yes`, `RemoteCommand`) is refused. A
+  written with `-o` in any spelling ssh takes: `SessionType` other than
+  `default`, `StdinNull` or `ForkAfterAuthentication` set to `yes` or
+  `true`, `RemoteCommand` other than `none`) is refused. A
   viewer has its own `ssh_options`, under the same rules, for its call to the
   main machine: that call uses the viewer's agent, and the notification
   timer makes it every 10 minutes.

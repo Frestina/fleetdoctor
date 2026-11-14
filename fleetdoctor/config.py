@@ -987,12 +987,43 @@ def _ssh_options(value: str, where: str) -> tuple[str, ...]:
     except ValueError as e:
         raise ConfigError(f"{where}: {e}") from None
     for letter, arg in _ssh_args(words, where):
-        if letter == "o" and _keyword(arg) == "forwardagent":
+        if letter != "o":
+            continue
+        keyword = _keyword(arg)
+        if keyword == "forwardagent":
             raise ConfigError(
                 f"{where}: ForwardAgent is never allowed: Fleet doctor sets "
                 "ForwardAgent=no itself"
             )
+        name = _NO_COMMAND_OPTIONS.get(keyword)
+        if name and _stops_the_command(keyword, _value(arg)):
+            raise ConfigError(
+                f"{where}: -o {name}={_value(arg)} is never allowed: with it "
+                "ssh does not run the checks"
+            )
     return words
+
+
+# -o options that, set this way, keep ssh from running the checks: the
+# spelling of each keyword for messages.
+_NO_COMMAND_OPTIONS = {
+    "sessiontype": "SessionType",
+    "stdinnull": "StdinNull",
+    "forkafterauthentication": "ForkAfterAuthentication",
+    "remotecommand": "RemoteCommand",
+}
+
+
+def _stops_the_command(keyword: str, value: str) -> bool:
+    """Whether an -o option from _NO_COMMAND_OPTIONS, with this value, keeps
+    ssh from running the checks. ssh reads SessionType and the yes/no
+    options without case, but takes only "none", exactly, as no
+    RemoteCommand."""
+    if keyword == "sessiontype":
+        return value.lower() != "default"
+    if keyword == "remotecommand":
+        return value != "none"
+    return value.lower() in ("yes", "true")
 
 
 def _ssh_args(words: Sequence[str], where: str) -> Iterator[tuple[str, str | None]]:
@@ -1034,6 +1065,16 @@ def _keyword(arg: str) -> str:
     """The keyword of an -o value, lowercased: ssh takes "Key=value",
     "Key value" and "Key = value", in any case."""
     return re.split(r"[\s=]", arg.strip(), maxsplit=1)[0].lower()
+
+
+def _value(arg: str) -> str:
+    """The value of an -o value, as written: what follows the keyword and
+    its "=" or spaces, without the quotes ssh would take off."""
+    rest = re.split(r"[\s=]", arg.strip(), maxsplit=1)[1:]
+    value = re.sub(r"^\s*=?\s*", "", rest[0]) if rest else ""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    return value
 
 
 def sets_option(options: Sequence[str], keyword: str) -> bool:

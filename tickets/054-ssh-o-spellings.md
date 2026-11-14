@@ -36,8 +36,8 @@ it points the user at their machines when the cause is their config.
 
 ## Done when
 
-- [ ] A test: each of the four, in each spelling, is refused on the main
+- [x] A test: each of the four, in each spelling, is refused on the main
       machine's config and a viewer's, with the message.
-- [ ] `-o SessionType=default`, `-o StdinNull=no`, `-o RemoteCommand=none`
+- [x] `-o SessionType=default`, `-o StdinNull=no`, `-o RemoteCommand=none`
       and `-o IdentityAgent=none` load.
-- [ ] The whole suite passes.
+- [x] The whole suite passes.
