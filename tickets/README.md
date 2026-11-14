@@ -159,6 +159,17 @@ backlog waits for a layout or a user that needs it.
 | 059 | [A stow dir that can be read but not searched](059-stow-dir-that-cannot-be-searched.md) | 006, 013, 056 | done |
 | 060 | [A stow dir that can be searched but not read, and a locked directory in $HOME](060-stow-dir-that-cannot-be-read.md) | 059 | done |
 
+### M10 Back on the real fleet
+
+At the end, the version on main has run on the author's machines for two
+weeks, and what that use found is in tickets or the backlog. 061 is the
+user's to run on their own machines: an implementer session does not take
+it.
+
+| # | Ticket | Depends on | Status |
+| --- | --- | --- | --- |
+| 061 | [Back on the real fleet](061-back-on-the-real-fleet.md) | 051 to 060 | todo |
+
 ## Dependency graph
 
 ```mermaid
@@ -206,6 +217,7 @@ graph LR
   051 --> 058
   006 & 013 & 056 --> 059
   059 --> 060
+  057 & 058 & 060 --> 061
 ```
 
 006 to 011 are independent of each other and can be done in any order or in
