@@ -1,16 +1,19 @@
 """Each judge in a child process with a time limit (ticket 048)."""
 
+import fcntl
+import json
 import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from fleetdoctor import first_run, judging, run
+from fleetdoctor import first_run, judging, locks, run
 from fleetdoctor.checks import file, repo, stow, tool
 from fleetdoctor.config import Config, File, Repo, Stow, Tool
 from fleetdoctor.findings import Finding, Fix, Judgement
@@ -189,6 +192,122 @@ class JudgeAllTest(unittest.TestCase):
         for pid in children:
             with self.assertRaises(ChildProcessError):
                 os.waitpid(pid, os.WNOHANG)  # reaped already
+
+
+# Started by the test below as a run of its own: it holds a lock and has a
+# judge match a slow ignore line, which holds the interpreter all along.
+_RUN = """
+import os, re, sys
+from pathlib import Path
+from fleetdoctor import judging, locks
+from fleetdoctor.findings import Judgement
+lock, pid = map(Path, sys.argv[1:3])
+judging.LIMIT = 1
+judging.MARGIN = 1
+def slow(facts):
+    pid.write_text(str(os.getpid()))
+    re.match(sys.argv[3], sys.argv[4])
+    return Judgement()
+with locks.held(lock):
+    print(judging.judge_one(slow, {"anvil": ("a",)}), flush=True)
+"""
+
+
+class ChildAloneTest(unittest.TestCase):
+    """A judge's child holds nothing of the run's and ends on its own (053)."""
+
+    given = {"anvil": ("a",)}
+
+    def test_a_killed_run_leaves_no_lock_and_no_child(self):
+        tmp = Path(self.enterContext(_tempdir()))
+        lock, pid_file = tmp / "results.lock", tmp / "pid"
+        root = Path(__file__).resolve().parent.parent
+        proc = subprocess.Popen(
+            [sys.executable, "-c", _RUN, str(lock), str(pid_file),
+             SLOW_IGNORE.strip(), SLOW_NAME],
+            cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(proc.kill)
+        deadline = time.monotonic() + 10
+        while not pid_file.exists() or not pid_file.read_text():
+            if proc.poll() is not None:
+                self.fail(f"the run ended: {proc.stderr.read().decode()}")
+            self.assertLess(time.monotonic(), deadline, "the judge never started")
+            time.sleep(0.02)
+        started = time.monotonic()
+        child = int(pid_file.read_text())
+        self.addCleanup(_kill_quietly, child)
+        proc.kill()
+        # Nothing of the run is left open: its pipes close and its lock is free.
+        out, err = proc.communicate(timeout=2)
+        self.assertEqual((out, err), (b"", b""))
+        with open(lock, "rb") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if held
+        self.assertTrue(_running(child), "the child was gone before its limit")
+        # 1s limit, 1s margin: gone after 2s, give it one more.
+        while _running(child):
+            self.assertLess(time.monotonic() - started, 3, "the child is still there")
+            time.sleep(0.05)
+
+    def test_the_child_has_only_its_pipe_open(self):
+        def fds(facts):
+            seen = {}
+            # Listing opens a descriptor or two of its own, closed by now.
+            for fd in os.listdir("/proc/self/fd"):
+                try:
+                    seen[fd] = os.readlink(f"/proc/self/fd/{fd}")
+                except FileNotFoundError:
+                    pass
+            return Judgement(unknown={"anvil": json.dumps(seen)})
+        tmp = Path(self.enterContext(_tempdir()))
+        # The run's own: a lock held, another file, a pipe.
+        held = self.enterContext(locks.held(tmp / "results.lock"))
+        self.assertTrue(held)
+        self.enterContext(open(tmp / "other", "w"))
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        self.addCleanup(os.close, w)
+        v, _ = judging.judge_all([(fds, self.given)] * 2)  # a sibling's pipe too
+        seen = {int(k): t for k, t in json.loads(v.unknown["anvil"]).items()}
+        self.assertEqual({fd: seen.pop(fd, None) for fd in (0, 1, 2)},
+                         dict.fromkeys((0, 1, 2), "/dev/null"))
+        [target] = seen.values()
+        self.assertRegex(target, r"^pipe:\[\d+\]$")
+
+    def test_the_child_ends_itself_after_its_limit(self):
+        def slow(facts):
+            time.sleep(60)
+        alarm = mock.patch.object(judging, "_kill", side_effect=_away)
+        with alarm, mock.patch.object(judging, "MARGIN", 1):
+            started = time.monotonic()
+            v = judging.judge_one(slow, self.given, limit=0.5)
+        # The run left it alone at the limit, so the kernel ended it: 1s
+        # (0.5 rounded up) and 1s of margin.
+        self.assertEqual(v.unknown, dict.fromkeys(self.given, "judging took over 0.5s"))
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertEqual(_away.status, signal.SIGALRM)
+
+
+def _away(child):
+    """In place of judging._kill: wait for the child to end on its own."""
+    _, status = os.waitpid(child.pid, 0)
+    os.close(child.fd)
+    _away.status = os.WTERMSIG(status) if os.WIFSIGNALED(status) else None
+
+
+def _running(pid: int) -> bool:
+    """Whether pid is a process that has not ended (a zombie has)."""
+    try:
+        stat_ = Path(f"/proc/{pid}/stat").read_text()
+    except FileNotFoundError:
+        return False
+    return stat_.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def _kill_quietly(pid: int) -> None:
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 def _tempdir():

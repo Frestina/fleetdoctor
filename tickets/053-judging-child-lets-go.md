@@ -51,12 +51,12 @@ run started by hand can be hit by this.
 
 ## Done when
 
-- [ ] A test: a judge that sleeps past a patched 1-second limit, started
+- [x] A test: a judge that sleeps past a patched 1-second limit, started
       from a process that holds a lock file; kill that process with
       SIGKILL while the child works; the lock can be taken at once, and
       the child is gone within the limit plus the alarm's margin.
-- [ ] A test: the child's open descriptors (`/proc/self/fd`) are only its
+- [x] A test: the child's open descriptors (`/proc/self/fd`) are only its
       pipe and the three standard ones on `/dev/null`.
-- [ ] Judging with no slow judge takes about as long as before (say the
+- [x] Judging with no slow judge takes about as long as before (say the
       timings in the handover).
-- [ ] The whole suite passes.
+- [x] The whole suite passes.

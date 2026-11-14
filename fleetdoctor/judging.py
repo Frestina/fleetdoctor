@@ -21,9 +21,18 @@ Children inherit the run's nice value (rule 3), and no more of them run at
 once than this process may use CPUs. So judging takes at most LIMIT seconds
 for each such batch of checks, and the results lock, held while a run
 judges, is held no longer than that.
+
+A child keeps none of the run's open files but its pipe (ticket 053), so
+the run's locks go with the run, and an alarm ends it MARGIN seconds after
+its limit. A run killed while a child matches a slow ignore list (kill -9,
+or SIGTERM, which skips the run's cleanup) then leaves no lock held and
+nothing working on for long. The alarm's default action is the kernel's,
+so it ends a child whose regex holds the interpreter.
 """
 
+import fcntl
 import json
+import math
 import os
 import selectors
 import signal
@@ -36,6 +45,7 @@ from fleetdoctor import results
 from fleetdoctor.findings import Judgement
 
 LIMIT = 30  # seconds, for one judge
+MARGIN = 5  # seconds past its limit that a child ends itself
 _READ = 1 << 16
 
 
@@ -121,7 +131,7 @@ def _start(index: int, judge: Callable, given: Mapping[str, tuple[str, ...]],
     if pid == 0:  # the child: answer on w, then exit without cleaning up
         status = 1
         try:
-            os.close(r)
+            w = _alone(w, limit)
             # Ctrl-C and SIGHUP reach the child with the run; it just ends,
             # and the run, which got them too, kills what is left.
             for s in (signal.SIGINT, signal.SIGHUP):
@@ -135,6 +145,35 @@ def _start(index: int, judge: Callable, given: Mapping[str, tuple[str, ...]],
             os._exit(status)
     os.close(w)
     return _Child(index, pid, r, time.monotonic() + limit)
+
+
+def _alone(w: int, limit: float) -> int:
+    """In the child: let go of everything the run holds, and end after the limit.
+
+    Every descriptor but w, the answer's pipe, is closed, and stdin, stdout
+    and stderr point at /dev/null, so no lock and no pipe a caller reads is
+    kept. Returns w, moved above them if it was one of them.
+    """
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+    signal.alarm(math.ceil(limit) + MARGIN)
+    if w <= 2:
+        w = fcntl.fcntl(w, fcntl.F_DUPFD, 3)
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    os.closerange(3, w)
+    os.closerange(w + 1, _most_fds())
+    return w
+
+
+def _most_fds() -> int:
+    """One past the highest descriptor this process may have open."""
+    try:
+        most = os.sysconf("SC_OPEN_MAX")
+    except (ValueError, OSError):
+        most = -1
+    return most if most > 0 else 1 << 20
 
 
 def _answer(judge: Callable, given: Mapping[str, tuple[str, ...]]) -> dict:
