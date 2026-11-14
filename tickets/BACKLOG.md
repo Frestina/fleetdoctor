@@ -199,13 +199,3 @@ Paths already ruled out are not here; they are under
   collect, since a needs-key machine's lock may be held already there, and
   `repo.fix` keeps its "not a git fix" guard, which `_ACTIONS[fix.kind]`
   right after it leans on. Found in 050.
-- **A file or version that cannot be read still lets the others compare.**
-  Since 051 a machine whose facts do not read makes the machines it would
-  be compared with unknown. A machine whose facts read but say its config
-  file, or its tool's version file, cannot be read (`unreadable`,
-  `version-unreadable`) is unknown itself, and the others are still
-  compared among themselves: two agreeing copies read clean beside a third
-  nobody has seen, which `UnknownTest.test_an_unreadable_file_is_unknown_there`
-  asserts. The spec says only that such a machine is unknown. Whether the
-  others should be unknown too, as for facts that do not read, is a spec
-  call. Found in 051.

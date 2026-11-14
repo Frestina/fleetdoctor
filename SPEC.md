@@ -430,7 +430,15 @@ Notes on the table:
   has it, in which case there is no copy to offer as a fix. Content is
   compared only among the machines that have the file, by sha256 following
   links, with link targets read relative to `~`. A file that exists but cannot
-  be read is unknown on that machine. The source of `file.copy` is a machine
+  be read is unknown on that machine, and so is one whose content cannot be
+  told (a link to a directory). Such a machine could hold anything, so the
+  others are compared as before only when the largest group stays the
+  largest whatever the unknown machines hold: it has more machines than the
+  next group and the unknown ones together. Otherwise every machine in the
+  comparison is unknown too, "cannot compare with <machine>: <reason>",
+  never clean, and a machine without the file gets its finding with no copy
+  offered. Three machines with one unreadable then still compare; two do
+  not. The source of `file.copy` is a machine
   in the reference group: the main machine when it is in the group, otherwise
   the first in the config's machine list. A path that belongs to a stow
   package on a machine is the stow check's there, whatever state it is in, so
@@ -492,6 +500,9 @@ Notes on the table:
   not read makes each comparison it would be in unknown on the others,
   as for config files. The version is the version
   file's first line, compared across the machines that have the directory.
+  A machine whose version file cannot be read, or whose directory is not
+  one, is unknown, and counts in the comparisons it would be in as an
+  unreadable config file does.
   A command not found, a link to nothing, a missing directory or version
   file, and a process whose file has since been removed or replaced are
   findings; a process running nowhere is not. A process matches when it is
