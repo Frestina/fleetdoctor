@@ -44,12 +44,12 @@ but the result is a quiet clean, and the guard is a few lines.
 
 ## Done when
 
-- [ ] A test: a package directory that is a link to the fixture's `$HOME`;
+- [x] A test: a package directory that is a link to the fixture's `$HOME`;
       the stow check is unknown on that machine with the reason, and so are
       a `[[file]]` rule and the dangling-command check there. The fixture
       holds a stale link that read clean before this ticket.
-- [ ] The same with a link to `$HOME`'s parent.
-- [ ] A package linked into `~/Projects` reads as before.
-- [ ] The file-copy tests still pass, and the handover says how many bytes
+- [x] The same with a link to `$HOME`'s parent.
+- [x] A package linked into `~/Projects` reads as before.
+- [x] The file-copy tests still pass, and the handover says how many bytes
       are left under `collect.prepared`'s cap.
-- [ ] The whole suite passes.
+- [x] The whole suite passes.

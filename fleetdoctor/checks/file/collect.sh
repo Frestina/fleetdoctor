@@ -98,6 +98,7 @@ done
 dir=$(fd_expand "$FD_STOW")
 dir=${dir%/}
 [[ -d $dir ]] || exit 0
+fd_stow_roots "$dir"
 fd_put stow "$rel"
 
 if [[ -e $home/.stow-global-ignore ]]; then

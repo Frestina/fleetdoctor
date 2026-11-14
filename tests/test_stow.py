@@ -17,7 +17,7 @@ from fleetdoctor import collect, run
 from fleetdoctor.checks import for_config
 from fleetdoctor.checks import stow as stow_check
 from fleetdoctor.checks.stow import judge
-from fleetdoctor.config import Config, Stow
+from fleetdoctor.config import Config, File, Stow
 from tests.fleet import FleetTest, machine_states
 
 HOSTS = "192.0.2.10 anvil\n192.0.2.11 bench\n192.0.2.12 crate\n"
@@ -195,6 +195,63 @@ class StowedTest(StowTest):
         subprocess.run(["stow", "-d", home / "dotfiles", "-t", home, "starship", "vim"],
                        check=True, capture_output=True)
         self.assertNotIn("anvil", {f.machine for f in self.run_().findings})
+
+
+class HomeLinkTest(StowTest):
+    """A package directory that links to $HOME or above (ticket 052): all of
+    $HOME would be stow's, so every check that reads what stow owns is
+    unknown there, never clean."""
+
+    def setUp(self):
+        super().setUp()
+        self.stow_all()
+        # The stale link went unreported with all of crate's $HOME stow's.
+        # The copy that differs and the dangling command give the file and
+        # bin checks something to say, so unknown is not mistaken for clean.
+        self.fleet.link("crate", ".vim-old", "dotfiles/bash/.vim-old")
+        self.fleet.link("crate", ".local/bin/old-tool", "../../dotfiles/bash/old-tool")
+        os.remove(self.fleet.path("crate", ".bashrc"))
+        self.fleet.write("crate", ".bashrc", "alias ll='ls -la'\n")
+
+    def run_all(self):
+        config = Config(path=Path("x"), stow=Stow("~/dotfiles"),
+                        files=(File("~/.bashrc", self.names),))
+        return run.run(self.fleet.machines, for_config(config), state_dir=self.state)
+
+    def unknown_on_crate(self, where):
+        r = self.run_all()
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "clean",
+                                          "crate": "unknown"})
+        self.assertEqual({f.machine for f in r.findings}, set())
+        reason = f"all in ~/dotfiles links to {where}, which holds all of ~"
+        unknown = r.machines["crate"].unknown
+        self.assertEqual(set(unknown), {"stow", "file:~/.bashrc", "bin"})
+        for check, why in unknown.items():
+            self.assertIn(reason, why, check)
+
+    def test_a_package_linked_to_home(self):
+        self.fleet.link("crate", "dotfiles/all", "..")
+        self.unknown_on_crate("~")
+
+    def test_a_package_linked_above_home(self):
+        self.fleet.link("crate", "dotfiles/all", "../..")
+        self.unknown_on_crate(self.fleet.home("crate").parent.resolve())
+
+    def test_a_package_linked_into_home_reads_as_before(self):
+        self.fleet.mkdir("crate", "Projects/all")
+        self.fleet.link("crate", "dotfiles/all", "../Projects/all")
+        r = self.run_all()
+        self.assertEqual(machine_states(r)["crate"], "drift")
+        self.assertEqual(r.machines["crate"].unknown, {})
+        # The plain ~/.bashrc in bash's way and the stale command are the
+        # stow check's, so the file and bin checks leave them to it.
+        self.assertEqual({f.id for f in r.findings}, {
+            "stow:crate:~/.vim-old", "stow:crate:~/.bashrc",
+            "stow:crate:~/.local/bin/old-tool"})
+        # Into the package: a broken link there is a stale stow link.
+        self.fleet.link("crate", ".all-old", "Projects/all/.gone")
+        self.assertIn("stow:crate:~/.all-old",
+                      {f.id for f in self.run_all().findings})
 
 
 class OnlyTest(StowTest):

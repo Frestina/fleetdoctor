@@ -100,7 +100,7 @@ class RootsTest(unittest.TestCase):
             os.symlink(target, self.top / "dotfiles" / name)
 
     def owned(self, *paths):
-        script = (f"{HELPERS.read_text()}\nset -u\n"
+        script = (f"{HELPERS.read_text()}\nset -u\nhome={self.top}/home\n"
                   'fd_stow_roots "$1"; shift\n'
                   'printf "root %s\\n" "${fd_roots[@]}"\n'
                   'for p; do fd_owned "$p" && echo "yes $p" || echo "no $p"; done\n')

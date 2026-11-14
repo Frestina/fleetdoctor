@@ -169,14 +169,23 @@ fd_lines() {
 # its packages resolves to that is not already in one of those. A path is in
 # the stow dir when fd_owned says so. Every collector and fix of the stow and
 # bin checks takes it from here, so a fix acts on the stow dir its check saw.
-# A path it cannot resolve ends the script.
+# A path it cannot resolve ends the script, and so does a package that
+# resolves to $home (fd_home) or above: all of $HOME would be stow's, and no
+# check could tell what stow owns there.
 fd_stow_roots() {
-  local pkgdir r
+  local pkgdir r h
+  h=$(readlink -f -- "$home") || exit 1
   r=$(readlink -f -- "$1") || exit 1
   fd_roots=("$r")
   for pkgdir in "$1"/*/; do
     [[ -d $pkgdir ]] || continue
     r=$(readlink -f -- "$pkgdir") || exit 1
+    if [[ $h/ == "${r%/}"/* ]]; then
+      pkgdir=${pkgdir%/}
+      [[ $r == "$h" ]] && r="~"
+      echo "${pkgdir##*/} in ${1/#"$home"\//"~/"} links to $r, which holds all of ~" >&2
+      exit 1
+    fi
     fd_owned "$r" || fd_roots+=("$r")
   done
 }
