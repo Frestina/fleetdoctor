@@ -148,7 +148,7 @@ backlog waits for a layout or a user that needs it.
 
 | # | Ticket | Depends on | Status |
 | --- | --- | --- | --- |
-| 051 | [Unreadable facts in the file and tool checks](051-unreadable-facts-file-and-tool.md) | 008, 009, 030 | todo |
+| 051 | [Unreadable facts in the file and tool checks](051-unreadable-facts-file-and-tool.md) | 008, 009, 030 | done |
 | 052 | [A stow package linked to $HOME or above](052-stow-package-linked-to-home.md) | 006, 026, 032 | todo |
 | 053 | [A judging child lets go of the run's locks](053-judging-child-lets-go.md) | 048 | todo |
 | 054 | [The -o spellings of options that stop the remote command](054-ssh-o-spellings.md) | 003, 018 | todo |

@@ -31,6 +31,12 @@ Findings, all with the rule's path as subject:
   ones too, with no fix
 - a plain file where the others have a link, or the other way: no fix
 
+A machine whose facts do not read is unknown, and with `same = true` so is
+every machine with the file, which cannot be compared with it, as in the repo
+check: two machines agreeing is not clean while a third's file is not known.
+A machine without the file still gets its finding, with no fix, since which
+copy is right is not known.
+
 The source of a copy is the main machine when it is in the reference group,
 else the group's first machine in config order.
 
@@ -82,11 +88,13 @@ def judge(rule: File, stow: Stow | None, main: str | None,
     have: dict[str, _Facts] = {}  # machines with the file, in config order
     missing: list[str] = []
     stows: set[str] = set()  # machines where the stow check judges the path
+    unread: list[str] = []  # machines whose facts do not read
     for machine, lines in facts.items():
         try:
             f = _parse(lines)
         except ValueError as e:
             verdict.unknown[machine] = f"unreadable facts: {e}"
+            unread.append(machine)
             continue
         owners = _owners(stow, machine, f)
         if owners:
@@ -118,6 +126,21 @@ def judge(rule: File, stow: Stow | None, main: str | None,
         for machine in missing:
             verdict.findings.append(finding(
                 CHECK, machine, rule.path, f"{rule.path} is missing here",
+                {"state": "missing"},
+            ))
+        return verdict
+
+    if unread:
+        # Its file may differ from all of theirs: not known is not clean (rule 1).
+        for machine in have:
+            for other in unread:
+                verdict.add(Judgement(unknown={
+                    machine: f"cannot compare with {other}: its facts do not read"}))
+        for machine in missing:
+            verdict.findings.append(finding(
+                CHECK, machine, rule.path,
+                f"{rule.path} is missing here, and which copy is right is not known "
+                f"while the facts of {', '.join(unread)} do not read",
                 {"state": "missing"},
             ))
         return verdict

@@ -424,6 +424,60 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual({f.machine for f in verdict.findings}, {"good"})
 
 
+class UnreadTest(unittest.TestCase):
+    """A machine whose facts do not read, beside machines whose facts do."""
+
+    REASON = "cannot compare with crate: its facts do not read"
+    BAD = ["tool\tother"]
+
+    def judge(self, rule, lines):
+        verdict = judge.judge(rule, {"anvil": lines, "bench": lines, "crate": self.BAD})
+        self.assertTrue(verdict.unknown.pop("crate").startswith("unreadable facts: "))
+        return verdict
+
+    def test_each_comparison_is_unknown_beside_one_that_does_not_read(self):
+        here = f"~/{REL}/bin/{NAME}"
+        rules = {
+            "path": (Tool(NAME, path=PLUGIN, version_file="VERSION"),
+                     [f"path\tdir\t{PLUGIN}\t{PLUGIN}\t{PLUGIN}", "version\t1.0.0"]),
+            "command": (Tool(NAME, command=NAME),
+                        [f"command\tfound\t~/.local/bin/{NAME}\t{here}"]),
+            "process": (Tool(NAME, process=NAME), [f"process\t100\trunning\t{here}"]),
+        }
+        for what, (rule, lines) in rules.items():
+            with self.subTest(what):
+                verdict = self.judge(rule, ["tool\tfleetwidget", *lines])
+                self.assertEqual(verdict.findings, [])
+                # The path and the version are two comparisons, one reason.
+                self.assertEqual(verdict.unknown, {"anvil": self.REASON,
+                                                   "bench": self.REASON})
+
+    def test_findings_of_its_own_still_report(self):
+        old = f"~/old/{NAME}"
+        rule = Tool(NAME, command=NAME, path=PLUGIN, process=NAME)
+        verdict = self.judge(rule, [
+            "tool\tfleetwidget", f"command\tfound\t~/.local/bin/{NAME}\t{old}",
+            f"path\tdir\t{PLUGIN}\t~/dev/fleetwidget\t{PLUGIN}",
+            f"process\t100\tdeleted\t{old}",
+        ])
+        self.assertEqual(sorted(f.id for f in verdict.findings), [
+            f"tool:{m}:{s}:{NAME}" for m in ("anvil", "bench")
+            for s in ("command", "path", "process")])
+        path = next(f for f in verdict.findings if f.id == f"tool:anvil:path:{NAME}")
+        self.assertEqual(path.summary, f"{PLUGIN} is a link to ~/dev/fleetwidget, "
+                                       "not a directory of its own")
+        self.assertEqual(verdict.unknown, {"anvil": self.REASON, "bench": self.REASON})
+
+    def test_a_machine_in_no_comparison_is_not_unknown(self):
+        # Not running the process, anvil is in no comparison crate could change.
+        rule = Tool(NAME, process=NAME)
+        verdict = judge.judge(rule, {
+            "anvil": ["tool\tfleetwidget"], "bench": ["tool\tfleetwidget",
+                                                      f"process\t1\trunning\t/x/{NAME}"],
+            "crate": self.BAD})
+        self.assertEqual(set(verdict.unknown), {"bench", "crate"})
+
+
 class ForConfigTest(unittest.TestCase):
     def test_one_check_per_tool_rule(self):
         config = Config(

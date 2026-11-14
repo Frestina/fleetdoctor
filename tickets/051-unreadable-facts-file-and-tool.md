@@ -50,11 +50,11 @@ check, where requiring `recent` made it reachable.
 
 ## Done when
 
-- [ ] A test for each judge: three machines, two with the same file (or
+- [x] A test for each judge: three machines, two with the same file (or
       tool), the third's facts malformed; neither of the two reads clean,
       each unknown with the reason naming the third.
-- [ ] A test: a machine without the file beside one whose facts do not
+- [x] A test: a machine without the file beside one whose facts do not
       read gets its finding, with no fix.
-- [ ] With every machine's facts reading, the findings are as before: the
+- [x] With every machine's facts reading, the findings are as before: the
       file and tool tests pass unchanged.
-- [ ] The whole suite passes.
+- [x] The whole suite passes.

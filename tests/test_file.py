@@ -240,9 +240,58 @@ class UnknownTest(FileTest):
         }
         verdict = judge.judge(File(PATH, ("good", *bad)), None, None, {"good": good, **bad})
         self.assertEqual(verdict.findings, [])
-        self.assertEqual(set(verdict.unknown), set(bad))
-        for reason in verdict.unknown.values():
+        self.assertEqual(set(verdict.unknown), {"good", *bad})
+        for machine in bad:
+            reason = verdict.unknown[machine]
             self.assertTrue(reason.startswith("unreadable facts: "), reason)
+
+
+class UnreadTest(unittest.TestCase):
+    """A machine whose facts do not read, beside machines whose facts do."""
+
+    HAS = ["path\tfile\t/x", f"content\t{'a' * 64}\t3"]
+    MISSING = ["path\tmissing\t/x"]
+    BAD = ["path\tfifo\t/x"]
+
+    def test_two_that_agree_are_unknown_beside_one_that_does_not_read(self):
+        verdict = judge.judge(File(PATH, ("anvil", "bench", "crate")), None, "anvil",
+                              {"anvil": self.HAS, "bench": self.HAS, "crate": self.BAD})
+        self.assertEqual(verdict.findings, [])
+        reason = "cannot compare with crate: its facts do not read"
+        self.assertEqual(verdict.unknown["anvil"], reason)
+        self.assertEqual(verdict.unknown["bench"], reason)
+        self.assertTrue(verdict.unknown["crate"].startswith("unreadable facts: "))
+
+    def test_each_machine_that_does_not_read_is_named(self):
+        verdict = judge.judge(File(PATH, ("anvil", "bench", "crate")), None, "anvil",
+                              {"anvil": self.HAS, "bench": self.BAD, "crate": self.BAD})
+        self.assertEqual(verdict.unknown["anvil"],
+                         "cannot compare with bench: its facts do not read; "
+                         "cannot compare with crate: its facts do not read")
+
+    def test_missing_beside_one_that_does_not_read_has_no_copy(self):
+        verdict = judge.judge(File(PATH, ("anvil", "bench", "crate")), None, "anvil",
+                              {"anvil": self.HAS, "bench": self.MISSING, "crate": self.BAD})
+        self.assertEqual([(f.id, f.fixes, f.facts) for f in verdict.findings],
+                         [(f"file:bench:{PATH}", (), {"state": "missing"})])
+        self.assertEqual(verdict.findings[0].summary,
+                         f"{PATH} is missing here, and which copy is right is not known "
+                         "while the facts of crate do not read")
+        self.assertEqual(set(verdict.unknown), {"anvil", "crate"})
+
+    def test_a_dangling_link_still_reports(self):
+        dangling = ["path\tlink\t/x", "link\t~/gone\tmissing"]
+        verdict = judge.judge(File(PATH, ("anvil", "bench", "crate")), None, "anvil",
+                              {"anvil": self.HAS, "bench": dangling, "crate": self.BAD})
+        self.assertEqual([f.id for f in verdict.findings], [f"file:bench:{PATH}"])
+        self.assertEqual(verdict.findings[0].facts["state"], "dangling")
+        self.assertEqual(set(verdict.unknown), {"anvil", "crate"})
+
+    def test_with_same_false_nothing_is_compared(self):
+        verdict = judge.judge(File(PATH, ("anvil", "bench", "crate"), False), None, None,
+                              {"anvil": self.HAS, "bench": self.MISSING, "crate": self.BAD})
+        self.assertEqual(set(verdict.unknown), {"crate"})
+        self.assertEqual([f.id for f in verdict.findings], [f"file:bench:{PATH}"])
 
 
 class SameFalseTest(FileTest):

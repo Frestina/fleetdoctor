@@ -28,7 +28,10 @@ homes compare equal. With no largest group (three machines, three places),
 one finding across machines lists the groups.
 
 Facts come from the checked machine and are not trusted. Facts that do not
-read as collect.sh writes them make that machine unknown, never clean.
+read as collect.sh writes them make that machine unknown, never clean, and
+each comparison across machines it would be in is unknown on the others, as
+in the repo check. What a machine shows of its own, with no comparison, still
+reports.
 """
 
 import re
@@ -60,20 +63,22 @@ def judge(rule: Tool, facts: Mapping[str, Sequence[str]]) -> Judgement:
             parsed[machine] = _parse(rule, lines)
         except ValueError as e:
             verdict.unknown[machine] = f"unreadable facts: {e}"
+    unread = [m for m in facts if m not in parsed]
 
     roots: dict[str, str] = {}  # where the directory resolves, where it is one
     if rule.path is not None:
-        roots = _path(rule, parsed, verdict)
+        roots = _path(rule, parsed, unread, verdict)
     if rule.command is not None:
-        _command(rule, parsed, roots, verdict)
+        _command(rule, parsed, roots, unread, verdict)
     if rule.version_file is not None:
-        _version(rule, parsed, verdict)
+        _version(rule, parsed, unread, verdict)
     if rule.process is not None:
-        _process(rule, parsed, roots, verdict)
+        _process(rule, parsed, roots, unread, verdict)
     return verdict
 
 
-def _path(rule: Tool, parsed: Mapping[str, _Facts], verdict: Judgement) -> dict[str, str]:
+def _path(rule: Tool, parsed: Mapping[str, _Facts], unread: Sequence[str],
+          verdict: Judgement) -> dict[str, str]:
     subject = f"path:{rule.name}"
     roots = {}
     linked: dict[str, tuple[str, dict]] = {}  # a link, not a directory of its own
@@ -99,7 +104,7 @@ def _path(rule: Tool, parsed: Mapping[str, _Facts], verdict: Judgement) -> dict[
         else:
             _unknown(verdict, machine, f"{rule.path} is not a directory")
     differs = _compare(
-        subject, roots, verdict,
+        subject, roots, unread, verdict,
         lambda here, ref, on: f"{rule.path} resolves to {here} here and to {ref} on {on}",
         f"where {rule.path} resolves",
     )
@@ -114,7 +119,7 @@ def _path(rule: Tool, parsed: Mapping[str, _Facts], verdict: Judgement) -> dict[
 
 
 def _command(rule: Tool, parsed: Mapping[str, _Facts], roots: Mapping[str, str],
-             verdict: Judgement) -> None:
+             unread: Sequence[str], verdict: Judgement) -> None:
     subject = f"command:{rule.name}"
     found: dict[str, str] = {}
     for machine, f in parsed.items():
@@ -141,13 +146,14 @@ def _command(rule: Tool, parsed: Mapping[str, _Facts], roots: Mapping[str, str],
                 {"at": at, "resolves": resolves, "path": roots.get(machine)},
             ))
     _report(subject, _compare(
-        subject, found, verdict,
+        subject, found, unread, verdict,
         lambda here, ref, on: f"{rule.command} resolves to {here} here and to {ref} on {on}",
         f"where {rule.command} resolves",
     ), verdict)
 
 
-def _version(rule: Tool, parsed: Mapping[str, _Facts], verdict: Judgement) -> None:
+def _version(rule: Tool, parsed: Mapping[str, _Facts], unread: Sequence[str],
+             verdict: Judgement) -> None:
     subject = f"version:{rule.name}"
     versions: dict[str, str] = {}
     for machine, f in parsed.items():
@@ -165,14 +171,14 @@ def _version(rule: Tool, parsed: Mapping[str, _Facts], verdict: Judgement) -> No
             _unknown(verdict, machine,
                      f"cannot read {rule.path}/{rule.version_file}: {f.version[1]}")
     _report(subject, _compare(
-        subject, versions, verdict,
+        subject, versions, unread, verdict,
         lambda here, ref, on: f"{rule.name} is version {here} here and {ref} on {on}",
         f"{rule.name}'s version", show=_version_shown,
     ), verdict)
 
 
 def _process(rule: Tool, parsed: Mapping[str, _Facts], roots: Mapping[str, str],
-             verdict: Judgement) -> None:
+             unread: Sequence[str], verdict: Judgement) -> None:
     subject = f"process:{rule.name}"
     running: dict[str, list[str]] = {}
     wrong: dict[str, list[dict]] = {}  # machine to the processes at fault
@@ -197,7 +203,7 @@ def _process(rule: Tool, parsed: Mapping[str, _Facts], roots: Mapping[str, str],
                               for pid, state, where in bad]
 
     outside: dict[str, tuple[list[str], tuple[str, ...], list[str]]] = {}
-    c = group(running)
+    c = group({} if _unread(running, unread, verdict) else running)
     if c.split:
         listed = "; ".join(f"{', '.join(g.machines)}: {', '.join(g.value)}"
                            for g in c.groups)
@@ -240,14 +246,17 @@ def _process(rule: Tool, parsed: Mapping[str, _Facts], roots: Mapping[str, str],
         verdict.findings.append(finding(CHECK, machine, subject, "; ".join(parts), facts))
 
 
-def _compare(subject: str, values: Mapping[str, str], verdict: Judgement,
-             say: Callable[[str, str, str], str], what: str,
+def _compare(subject: str, values: Mapping[str, str], unread: Sequence[str],
+             verdict: Judgement, say: Callable[[str, str, str], str], what: str,
              show: Callable[[str], str] = str) -> dict[str, tuple[str, dict]]:
     """Compare machines; with no largest group, one finding lists the groups.
 
     Returns machine to (summary, facts), saying `say`, for each machine
-    outside the largest group, for the caller to report.
+    outside the largest group, for the caller to report. With a machine
+    whose facts do not read, nothing is compared.
     """
+    if _unread(values, unread, verdict):
+        return {}
     c = group(values)
     if c.split:
         listed = "; ".join(f"{', '.join(g.machines)}: {show(g.value)}" for g in c.groups)
@@ -267,6 +276,18 @@ def _compare(subject: str, values: Mapping[str, str], verdict: Judgement,
         )
         for machine, value in c.outside
     }
+
+
+def _unread(values: Mapping[str, object], unread: Sequence[str],
+            verdict: Judgement) -> bool:
+    """Whether a comparison has a machine whose facts do not read; if so,
+    every machine in it is unknown, never clean (rule 1)."""
+    if not unread or not values:
+        return False
+    for machine in values:
+        for other in unread:
+            _unknown(verdict, machine, f"cannot compare with {other}: its facts do not read")
+    return True
 
 
 def _report(subject: str, differs: Mapping[str, tuple[str, dict]],
@@ -297,7 +318,10 @@ def _version_shown(version: str) -> str:
 def _unknown(verdict: Judgement, machine: str, reason: str) -> None:
     reason = shown(reason)
     old = verdict.unknown.get(machine)
-    verdict.unknown[machine] = f"{old}; {reason}" if old else reason
+    if old is None:
+        verdict.unknown[machine] = reason
+    elif reason not in old.split("; "):  # one comparison after another
+        verdict.unknown[machine] = f"{old}; {reason}"
 
 
 def _parse(rule: Tool, lines: Sequence[str]) -> _Facts:
