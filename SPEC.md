@@ -1022,8 +1022,12 @@ default for anything listed), what holds on one machine only (`only`,
 (`reference`). Where no rule says, machines are compared with each other.
 
 The config is edited on the main machine, over ssh when the user is elsewhere.
-`fleetdoctor edit` opens it in `$EDITOR`, passing through to the main machine
-from a viewer.
+`fleetdoctor edit` opens it in `$VISUAL`, else `$EDITOR`, passing through to
+the main machine from a viewer. A call from a viewer runs where neither is
+usually set, since a shell's own setup sets them for interactive shells
+only, so with neither set it takes the first of `nvim`, `vim`, `nano` and
+`vi` on the `PATH`. With none of those, it says to set `EDITOR` on that
+machine, exit 2, and opens nothing.
 
 ### Defaults
 
@@ -1215,7 +1219,7 @@ Omarchy or `gum`.
 | `fleetdoctor leave <finding-id> [--always] [--note TEXT]` | Write a "leave it" rule. |
 | `fleetdoctor diff <finding-id>` | Fetch and show what a fix would change. |
 | `fleetdoctor news [--mark-shown [KEY...]] [--notify]` | Findings, unknowns and the stale notice not yet shown on this machine, each with a `key` in `--json`, which also carries the config's `notify`. `--mark-shown` records them as shown: those keys only when given, else everything it lists; it lists what it marked, and a key that is not news now is not marked, with a warning. `--notify`, on a viewer only, does what the notification timer does (see Notifications). Exits 0, or 2 on an error; `--notify` as below. |
-| `fleetdoctor edit` | Open the config in `$EDITOR`. |
+| `fleetdoctor edit` | Open the config in `$VISUAL` or `$EDITOR`, else the first of `nvim`, `vim`, `nano` and `vi` found (see Config). |
 | `fleetdoctor init` | First run, as above. |
 | `fleetdoctor timers [install\|remove\|status] [--notify]` | Manage the systemd user timers: the hourly run and the 5-minute retry on the main machine, the notification timer on a viewer (`--notify`, which runs on the viewer itself and needs no lingering; `install --notify` needs a viewer's config). `init` offers this; it can also be run later. `status` is the default, and exits 0 when both timers run and lingering is on, 1 when not, 2 when systemd cannot tell. `install` needs the main machine's config to load; `remove` and `status` need none, so a broken config never keeps the timers in place. |
 | `fleetdoctor uninstall` | Remove Fleet doctor from this machine, after asking (see Removing it). On a viewer it acts on the viewer, never on the main machine. |

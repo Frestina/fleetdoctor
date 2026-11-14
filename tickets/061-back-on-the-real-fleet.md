@@ -103,20 +103,25 @@ Show the results:
 fleetdoctor
 ```
 
-Try a fix, answering No. This is the one command with a part to fill in:
-type `fleetdoctor fix `, then paste one finding's id from the list above
-(such as `stow:desktop:starship`), then press Enter. If nothing is listed,
-skip it.
+Try a fix's question, answering No, which changes nothing. It needs a
+finding's id. List every finding, those left on purpose too:
 
 ```
-fleetdoctor fix 
+fleetdoctor --all
 ```
+
+This is the one command with a part to fill in: type `fleetdoctor fix `,
+paste one id from that list (such as `stow:desktop:starship`), press
+Enter, and answer `n`. With no finding listed at all, skip it.
 
 Open the config, then quit without saving:
 
 ```
 fleetdoctor edit
 ```
+
+Until 062 is done, this says "cannot run vi" when old-laptop has no
+`EDITOR` set over ssh (found here; see 062).
 
 Neither `fix` nor `edit` should end with "Connection to old-laptop
 closed." (057). Questions read as before, and Ctrl-C at one says what it
@@ -225,8 +230,8 @@ ticket or a backlog line, through the reviewer.
 
 ## Done when
 
-- [ ] Both machines updated, and both `timers status` exit 0.
-- [ ] `check` and `--all` read on old-laptop; every unknown says why, or
+- [x] Both machines updated, and both `timers status` exit 0.
+- [x] `check` and `--all` read on old-laptop; every unknown says why, or
       the ones that do not are written down.
 - [ ] From xps, `fleetdoctor`, a `fix` and an `edit` ran with no
       "Connection to ... closed." line.

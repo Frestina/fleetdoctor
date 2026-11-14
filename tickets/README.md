@@ -168,7 +168,8 @@ it.
 
 | # | Ticket | Depends on | Status |
 | --- | --- | --- | --- |
-| 061 | [Back on the real fleet](061-back-on-the-real-fleet.md) | 051 to 060 | todo |
+| 061 | [Back on the real fleet](061-back-on-the-real-fleet.md) | 051 to 060 | in progress |
+| 062 | [edit with no EDITOR set](062-edit-without-editor.md) | 005, 018 | todo |
 
 ## Dependency graph
 
@@ -218,6 +219,7 @@ graph LR
   006 & 013 & 056 --> 059
   059 --> 060
   057 & 058 & 060 --> 061
+  005 & 018 --> 062
 ```
 
 006 to 011 are independent of each other and can be done in any order or in
