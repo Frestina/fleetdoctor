@@ -139,6 +139,23 @@ the tests and the code.
 | 049 | [Tests that measure loosely](049-tests-that-measure-loosely.md) | 039 | done |
 | 050 | [Small Python cleanups](050-small-python-cleanups.md) | 041, 048 | done |
 
+### M9 Second sweep
+
+At the end, nothing left in the backlog can read clean without knowing or
+stop checking, `init` on the main machine writes a config whose hourly
+calls work, and no line says what did not happen. What stays in the
+backlog waits for a layout or a user that needs it.
+
+| # | Ticket | Depends on | Status |
+| --- | --- | --- | --- |
+| 051 | [Unreadable facts in the file and tool checks](051-unreadable-facts-file-and-tool.md) | 008, 009, 030 | todo |
+| 052 | [A stow package linked to $HOME or above](052-stow-package-linked-to-home.md) | 006, 026, 032 | todo |
+| 053 | [A judging child lets go of the run's locks](053-judging-child-lets-go.md) | 048 | todo |
+| 054 | [The -o spellings of options that stop the remote command](054-ssh-o-spellings.md) | 003, 018 | todo |
+| 055 | [init on the main machine asks skip and ssh options, and tries without the agent](055-init-main-options-and-skip.md) | 020, 035 | todo |
+| 056 | [Unknowns that say why](056-unknowns-that-say-why.md) | 036, 048, 055 | todo |
+| 057 | [Four lines that say the wrong thing](057-lines-that-say-the-wrong-thing.md) | 018, 019, 043, 045 | todo |
+
 ## Dependency graph
 
 ```mermaid
@@ -176,6 +193,13 @@ graph LR
   041 --> 044 & 046
   040 --> 045 & 048
   041 & 048 --> 050
+  008 & 009 & 030 --> 051
+  006 & 026 & 032 --> 052
+  048 --> 053
+  003 & 018 --> 054
+  020 & 035 --> 055
+  036 & 048 & 055 --> 056
+  018 & 019 & 043 & 045 --> 057
 ```
 
 006 to 011 are independent of each other and can be done in any order or in

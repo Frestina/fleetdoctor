@@ -136,7 +136,9 @@ ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o ForwardAgent=no [ssh_options] -- 
   `-o IdentityAgent=none` to keep a password manager's agent from asking for
   approval on every hourly call. It may hold only ssh options: a config with
   `-A`, a `ForwardAgent` option, a bare word, or an option that stops the
-  remote command from running (such as `-N`, `-n` or `-f`) is refused. A
+  remote command from running (such as `-N`, `-n` or `-f`, or the same
+  written with `-o`: `SessionType=none`, `StdinNull=yes`,
+  `ForkAfterAuthentication=yes`, `RemoteCommand`) is refused. A
   viewer has its own `ssh_options`, under the same rules, for its call to the
   main machine: that call uses the viewer's agent, and the notification
   timer makes it every 10 minutes.
@@ -404,7 +406,11 @@ Notes on the table:
   nothing at all where the package does not belong. A path whose first thing
   in the stow dir is not the package's entry is another package's file, even
   when that thing is a link leading out of the stow dir. A package directory
-  may be a link, and where it points counts as part of the stow dir. The
+  may be a link, and where it points counts as part of the stow dir; one
+  that resolves to `$HOME` or a directory above it would make all of
+  `$HOME` stow's, so every check that reads what stow owns there (stow,
+  config files, dangling commands) is unknown on that machine, naming the
+  package, never clean. The
   stow check's collector and every stow and `bin` fix take what is in the
   stow dir, and `$HOME`, from one copy on the checked machine
   (`sh/helpers.sh`), so a fix acts on the stow dir its check saw. Files
@@ -455,7 +461,12 @@ Notes on the table:
   gets a finding unless the rule's `machines` leaves it out. A file on a
   machine outside `machines`
   is not reported: listing machines says where a file is expected, not where
-  it is forbidden.
+  it is forbidden. A machine whose facts do not read is unknown, and since
+  nothing is known of its file, the machines it would be compared with are
+  unknown too, "cannot compare with <machine>: its facts do not read",
+  never clean, as in the repo check. A machine without the file still gets
+  its finding, since that needs no comparison, but with no copy offered:
+  which machines hold the right file is not known then.
 - **Why the location check looks in three places.** "A plugin is still
   running from an old location" can mean a command link in `~/.local/bin`
   pointing into an old checkout, a plugin directory linked to an old dev path,
@@ -477,7 +488,9 @@ Notes on the table:
   process must resolve inside the directory `path` resolves to on that
   machine. Where the directory resolves is also compared across machines;
   without `path`, the command and processes are compared across machines,
-  processes only among the machines running one. The version is the version
+  processes only among the machines running one. A machine whose facts do
+  not read makes each comparison it would be in unknown on the others,
+  as for config files. The version is the version
   file's first line, compared across the machines that have the directory.
   A command not found, a link to nothing, a missing directory or version
   file, and a process whose file has since been removed or replaced are
@@ -773,8 +786,9 @@ In detail:
   stops the command with nothing run. It writes nothing for a kind already
   approved there, and nothing for a fix that is not normal, saying why: such
   an approval would be ignored. For a `file.copy` from a machine other than
-  the main one it writes the approval and says that it covers only copies
-  from the main machine, so not the one just said yes to.
+  the main one it writes the approval, or finds it there already, and says
+  that it covers only copies from the main machine, so not the one just
+  said yes to.
 - `check --scheduled` always checks every machine, and takes no machine
   names.
 
@@ -1052,9 +1066,10 @@ starting config for the user to read and accept. Proposing changes nothing.
 
 On the main machine, in detail:
 
-- **The machines** are named, this machine marked, with how to leave some
-  out (`skip`). When none of them is this machine, `init` says so: this
-  machine is then not checked. A hosts file that does not read stops
+- **The machines** are named, this machine marked, and `init` asks which
+  to leave out (`skip`), by label, Enter for none, before anything is
+  checked, so a machine left out is never called. When none of them is
+  this machine, `init` says so: this machine is then not checked. A hosts file that does not read stops
   `init`, exit 2. With none, `init` says it is written with this machine,
   by its short host name, when the config is: one file, as HOSTS.md says
   every Fleet tool writes it.
@@ -1070,6 +1085,18 @@ On the main machine, in detail:
   a `VERSION` file, `version_file`; one per link in `~/.local/bin` with
   `command`. A link that resolves into a plugin is that plugin's command,
   and names its rule. Each says, as a comment, where it resolves here.
+- **ssh options** are asked once, before the check: options for the calls
+  to the checked machines, Enter for none, refused as the config refuses
+  them, and used by the check. After the check, unless the options set
+  `IdentityAgent`, `init` calls each machine that answered once more with
+  `-o IdentityAgent=none` added, a call that runs nothing but `true`, for
+  the reason a viewer's `init` does (see Without the agent): the timers
+  run under the user manager, whose agent may be locked, ask before each
+  use of a key, or be missing. When every one answers, `init` offers to
+  keep the option (`[Y/n]`). When some do not, it names them, says their
+  calls need the agent and the timers have it only if the user manager
+  does, keeps no option, and goes on. That call never stops `init`, and
+  without the check it is not made.
 - **The check** is the proposed config's checks in one call per machine,
   collectors only: it takes no lock, records no results and applies no
   fix, so nothing is written anywhere before the config is accepted. It
@@ -1081,7 +1108,8 @@ On the main machine, in detail:
   is judged on its own stow dir, so a machine whose stow dir lacks the
   package is named apart ("not in crate's ~/dotfiles") and gets a finding
   only once its stow dir holds the package and it is not stowed. A machine
-  where it cannot tell (unreachable, unknown) is named as not known, and
+  where it cannot tell (unreachable, unknown, or the stow judge past its
+  time limit) is named as not known, with why, and
   one with no stow dir in a note; neither counts either way. Other drift
   is not asked about; init says how much the first `fleetdoctor check`
   will report.
@@ -1172,7 +1200,9 @@ options as checks, plus the viewer's own `ssh_options`. So `timers` without
 (`fix` naming findings, which asks about each, and `edit`) use `ssh -t`
 when the viewer has a terminal, so the
 question appears in the user's terminal; without one they use `-T`, and a
-destructive fix refuses there as it would on the main machine. The path to
+destructive fix refuses there as it would on the main machine. A `-t` call
+adds `-o LogLevel=ERROR`, so ssh's "Connection to <main> closed." does not
+follow every answer; its errors still show. The path to
 `fleetdoctor` on the main machine is a config setting, `main_command`
 (default `~/.local/bin/fleetdoctor`), since `~/.local/bin` is often not on
 the `PATH` of a non-interactive ssh shell. It runs there under `nice -n 10`
@@ -1460,7 +1490,11 @@ that wants one reads `fleetdoctor news --json`.
   every machine it would have judged is unknown for that check, "judging
   took over 30s", never clean. So an ignore list built to take hours to
   match costs that one check, and the others still report. The run's own
-  time limit (see When it runs) stays behind it.
+  time limit (see When it runs) stays behind it. A judge's child keeps
+  none of the run's open files but the pipe its answer goes back on, so
+  the run's locks go with the run, and it ends itself a few seconds after
+  its limit: a run killed while a child judges does not hold up the runs
+  after it, and leaves nothing working on for long.
 
 ## Acceptance scenarios
 
