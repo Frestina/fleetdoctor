@@ -16,6 +16,7 @@ import datetime
 import io
 import json
 import os
+import pty
 import re
 import shlex
 import socket
@@ -224,6 +225,31 @@ class PassThroughTest(ViewerTest):
 class FixFromViewerTest(ViewerTest):
     """Scenario 12, with bench as xps: a fix approved there runs from the main
     machine, re-checks, and is fixed only when the re-check is clean."""
+
+    def test_from_a_terminal_ssh_adds_no_line_of_its_own(self):
+        # bench's stdin is a terminal, so fix goes as ssh -t, which would end
+        # with "Connection to anvil closed." without LogLevel=ERROR.
+        self.view("check")
+        master, slave = pty.openpty()
+        try:
+            os.write(master, b"y\n")
+            done = subprocess.run(
+                [str(COMMAND), "fix", ID], stdin=slave, capture_output=True, text=True,
+                env={**os.environ, "HOME": str(self.fleet.home("bench"))}, timeout=60)
+        finally:
+            os.close(slave)
+            os.close(master)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(done.stdout.endswith(f"fixed {ID}\n"), done.stdout)
+        tty, own = [], []
+        for c in self.fleet.calls("anvil"):
+            (tty if c[0] == "-t" else own).append(c)
+        [t] = tty
+        self.assertEqual(t[:3], ["-t", "-o", "LogLevel=ERROR"])
+        self.assertNotIn("-T", t)
+        self.assertEqual(len(own), 1)  # the check
+        self.assertEqual(own[0][0], "-T")
+        self.assertNotIn("LogLevel=ERROR", own[0])
 
     def test_fixed_when_the_recheck_is_clean(self):
         self.view("check")
@@ -524,9 +550,11 @@ class CommandTest(unittest.TestCase):
 
     def test_commands_that_ask_get_a_terminal(self):
         cmd = viewer.command(self.cfg(), ["edit"], tty=True)
-        self.assertEqual(cmd[:2], ["ssh", "-t"])
+        self.assertEqual(cmd[:4], ["ssh", "-t", "-o", "LogLevel=ERROR"])
         self.assertNotIn("-T", cmd)
-        self.assertEqual(viewer.command(self.cfg(), ["edit"])[:2], ["ssh", "-T"])
+        plain = viewer.command(self.cfg(), ["edit"])
+        self.assertEqual(plain[:2], ["ssh", "-T"])
+        self.assertNotIn("LogLevel=ERROR", plain)
         self.assertEqual(collect.SSH[1], "-T")  # left as it was
 
     def test_which_commands_ask(self):

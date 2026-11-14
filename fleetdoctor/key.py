@@ -52,14 +52,15 @@ from fleetdoctor.fix import Step, Then
 UNPACK = 's=$(printf %s "$0" | base64 -d) && eval "$s"'
 # In a new window: claim $1.started, made only if it is not there, and run
 # nothing when that fails: Fleet doctor stopped waiting and claimed it first,
-# or removed the directory. Else run the command, and when it exited 0 the
+# or removed the directory; 2>/dev/null comes first, so bash's own error
+# for that does not show. Else run the command, and when it exited 0 the
 # command line $2, if any. Then put their exit codes, spaced, at $1, whole:
 # written beside it and renamed in, so a reader never sees half of it. A
 # window closed meanwhile (SIGHUP) puts the codes it has so far, none while
 # the command still ran. Then wait for Enter, so the window stays open until
 # the user has read it.
 _WINDOW = ('status=$1 then=$2; shift 2; codes=; '
-           'set -C; if ! : >"$status.started" 2>/dev/null; then '
+           'set -C; if ! : 2>/dev/null >"$status.started"; then '
            'printf "Fleet doctor stopped waiting for this window; nothing was run.\\n'
            'press Enter to close "; read -r _; exit 1; fi; set +C; '
            'put() { printf %s "$codes" >"$status.part" && mv -f -- "$status.part" "$status"; }; '

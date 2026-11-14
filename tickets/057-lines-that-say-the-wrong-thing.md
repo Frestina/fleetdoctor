@@ -60,14 +60,14 @@ doctor does stays as it is.
 
 ## Done when
 
-- [ ] A test: an unreachable main machine and a failing `notify-send`; the
+- [x] A test: an unreachable main machine and a failing `notify-send`; the
       journal line says it did not go out, and the next run with
       `notify-send` working raises the notification.
-- [ ] A test: a late window whose directory is gone prints exactly the one
+- [x] A test: a late window whose directory is gone prints exactly the one
       line.
-- [ ] A test: `fix --approve` on a copy from another machine, with
+- [x] A test: `fix --approve` on a copy from another machine, with
       `file.copy` approved there already, says the approval does not cover
       it.
-- [ ] A test: a viewer's `fix <id>` from a terminal passes `-o
+- [x] A test: a viewer's `fix <id>` from a terminal passes `-o
       LogLevel=ERROR` with `-t`, and a `-T` call does not.
-- [ ] The whole suite passes.
+- [x] The whole suite passes.

@@ -596,6 +596,31 @@ class ApproveCopyTest(CommandTest):
                       f"{self.config}\n", out)
         self.assertNotIn("covers only", out)
 
+    def test_an_approval_there_already_says_it_does_not_cover_this_copy(self):
+        self.config.write_text(self.config.read_text() + approval("crate", kind="file.copy"))
+        for name in ("bench", "dock"):
+            self.fleet.write(name, self.REL, self.WHAT)
+        self.assertEqual(self.main("check")[0], 1)
+        before = self.config.read_bytes()
+        with mock.patch("sys.stdin", io.StringIO("y\n")):
+            code, out, err = self.main("fix", self.CRATE, "--approve")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertIn("file.copy is approved on crate already; nothing written; it covers "
+                      "only copies from the main machine, so not this one from bench\n", out)
+        self.assertEqual(self.fleet.path("crate", self.REL).read_text(), self.WHAT)
+
+    def test_an_approval_there_already_from_the_main_machine_is_as_before(self):
+        self.config.write_text(self.config.read_text() + approval("crate", kind="file.copy"))
+        for name in ("anvil", "bench", "dock"):
+            self.fleet.write(name, self.REL, self.WHAT)
+        self.assertEqual(self.main("check")[0], 1)
+        with mock.patch("sys.stdin", io.StringIO("y\n")):
+            code, out, err = self.main("fix", self.CRATE, "--approve")
+        self.assertEqual(code, 0, err)
+        self.assertIn("file.copy is approved on crate already; nothing written\n", out)
+        self.assertNotIn("covers only", out)
+
 
 class DestructiveStillAsksTest(CommandTest):
     """Scenario 10, first half: in auto mode with unattended fixes on, a

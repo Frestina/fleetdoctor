@@ -642,8 +642,9 @@ def _approve(cfg: config.Config,
     """Approve each kind said yes to on its finding's machine only.
 
     An approval of a fix that is not normal would be ignored, so none is
-    written; nor is one already there. One of a file.copy from a machine
-    other than the main one is written, and says it does not cover that copy.
+    written; nor is one already there. For a file.copy from a machine other
+    than the main one, the line says the approval, written or found, does
+    not cover that copy.
     """
     seen = set()
     for finding, x in said_yes:
@@ -654,19 +655,19 @@ def _approve(cfg: config.Config,
         if x.fix_class != "normal":
             print(f"not approved: {kind} on {machine}: {approve.IGNORED[x.fix_class]}; "
                   "an approval would be ignored, so none was written")
-        elif approve.covers(cfg, finding, x):
-            print(f"{kind} is approved on {machine} already; nothing written")
-        else:
-            cfg = config.add_approve(config.Approve(x.kind, (machine,)), cfg.path)
-            if x.kind == "file.copy" and approve.ignored(cfg, finding, x) is not None:
-                # Said yes to once, this copy still asks every time.
-                source = show.plain(approve.copied_from(finding)
-                                    or "a machine it does not name")
-                print(f"approved {kind} on {machine}; it covers only copies from the "
-                      f"main machine, so not this one from {source}")
-            else:
-                print(f"approved {kind} on {machine}; the rule is at the end of "
-                      f"{cfg.path}")
+            continue
+        # Said yes to once, a copy from elsewhere still asks every time.
+        elsewhere = x.kind == "file.copy" and approve.ignored(cfg, finding, x) is not None
+        but = ""
+        if elsewhere:
+            source = show.plain(approve.copied_from(finding) or "a machine it does not name")
+            but = f"; it covers only copies from the main machine, so not this one from {source}"
+        if approve.covers(cfg, finding, x):
+            print(f"{kind} is approved on {machine} already; nothing written{but}")
+            continue
+        cfg = config.add_approve(config.Approve(x.kind, (machine,)), cfg.path)
+        print(f"approved {kind} on {machine}"
+              + (but or f"; the rule is at the end of {cfg.path}"))
 
 
 def _fix_approved(args) -> int:

@@ -68,7 +68,10 @@ def command(cfg: Config, argv: Sequence[str], tty: bool = False) -> list[str]:
         where = shlex.quote(where)
     ssh = list(collect.SSH)
     if tty:
-        ssh[ssh.index("-T")] = "-t"
+        # Without LogLevel=ERROR, ssh -t ends each answer with "Connection to
+        # <main> closed."; its errors still show.
+        i = ssh.index("-T")
+        ssh[i:i + 1] = ["-t", "-o", "LogLevel=ERROR"]
     script = f"exec nice -n 10 {where} {shlex.join(argv)}"
     return [*ssh, *cfg.ssh_options, "--", cfg.target(cfg.main), key.packed(script)]
 

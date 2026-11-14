@@ -498,6 +498,18 @@ class WindowScriptTest(unittest.TestCase):
             self.assertFalse(ran.exists())
             self.assertFalse(status.exists())
 
+    def test_a_late_window_whose_directory_is_gone_says_only_its_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gone = Path(tmp) / "gone"  # Fleet doctor gave up and removed it
+            ran = Path(tmp) / "ran"
+            status, done = self.run_window(gone, "touch", str(ran))
+            self.assertEqual(done.returncode, 1)
+            self.assertEqual(done.stdout, "Fleet doctor stopped waiting for this window; "
+                             "nothing was run.\npress Enter to close ")
+            self.assertEqual(done.stderr, "")
+            self.assertFalse(ran.exists())
+            self.assertFalse(gone.exists())
+
 
 class ScratchTest(unittest.TestCase):
     """key.scratch: where a window writes its exit codes."""

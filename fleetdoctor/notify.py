@@ -43,6 +43,7 @@ from fleetdoctor.show import EXIT_ATTENTION, EXIT_CLEAN, SCHEMA
 
 SAID = "no-news-said"
 UNREACHABLE, NO_NEWS = "unreachable", "no news"  # what the note says was said
+NOW, BEFORE, NOT_SAID = "now", "before", "not said"  # what _say_once did
 OFFLINE = ("Network is unreachable", "Temporary failure in name resolution")  # ssh's words
 APP = "Fleet doctor"
 GROUP = 3  # more news than this goes in one notification
@@ -77,9 +78,13 @@ def run(cfg: Config) -> int:
                 print(f"cannot reach {cfg.main}, this machine is offline: {err}; trying "
                       "again at the next run", file=sys.stderr)
                 return EXIT_ATTENTION
-            if not _say_once(note, UNREACHABLE, f"Fleet doctor: cannot reach {cfg.main}",
-                             err or "ssh exited 255"):
+            said = _say_once(note, UNREACHABLE, f"Fleet doctor: cannot reach {cfg.main}",
+                             err or "ssh exited 255")
+            if said == BEFORE:
                 print(f"cannot reach {cfg.main}, said so already: {err}", file=sys.stderr)
+            elif said == NOT_SAID:
+                print(f"cannot reach {cfg.main}: {err}; the notification did not go out, "
+                      "so it is tried again at the next run", file=sys.stderr)
             return EXIT_ATTENTION
         if rc != 0:
             raise viewer.NoAnswer(f"no news from {cfg.main}: {err or f'exit {rc}'}")
@@ -105,19 +110,23 @@ def run(cfg: Config) -> int:
     return EXIT_CLEAN if len(went) == len(items) else EXIT_ATTENTION
 
 
-def _say_once(note: Path, said: str, summary: str, body: str) -> bool:
+def _say_once(note: Path, said: str, summary: str, body: str) -> str:
     """Raise this notification unless the note says it was said; note it
-    once it went out. Whether it was raised now."""
+    once it went out. NOW when it went out now, BEFORE when the note says
+    it went out already, NOT_SAID when it did not go out, so nothing is
+    noted and the next run tries again."""
     try:
         before = note.read_text().split("\n", 1)[0]
     except FileNotFoundError:
         before = None
-    if before == said or not send(summary, body):
-        return False
+    if before == said:
+        return BEFORE
+    if not send(summary, body):
+        return NOT_SAID
     note.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     now = results.stamp(datetime.datetime.now(datetime.timezone.utc))
     note.write_text(f"{said}\n{now}\n")
-    return True
+    return NOW
 
 
 def send(summary: str, body: str) -> bool:

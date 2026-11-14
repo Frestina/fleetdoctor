@@ -543,11 +543,21 @@ class UnreachableTest(ViewerTest):
     def test_a_notification_that_did_not_go_out_is_tried_again(self):
         self.fleet.unreachable("anvil")
         self.notifier.fail(1)
-        self.assertEqual(self.timer()[0], 1)
+        code, _, err = self.timer()
+        self.assertEqual(code, 1)
+        # The journal says it did not go out, not that it was said.
+        self.assertIn("cannot reach anvil: ssh: connect to host anvil port 22: No route to "
+                      "host; the notification did not go out, so it is tried again at the "
+                      "next run", err)
+        self.assertNotIn("said so already", err)
         self.assertFalse(self.said().exists())
-        self.assertEqual(self.timer()[0], 1)
+        code, _, err = self.timer()
+        self.assertEqual(code, 1)
+        self.assertNotIn("did not go out", err)
+        self.assertNotIn("said so already", err)
         self.assertTrue(self.said().exists())
         self.assertEqual(len(self.cannot_reach()), 2)
+        self.assertIn("cannot reach anvil, said so already", self.timer()[2])
 
     def test_nothing_is_said_while_this_machine_is_offline(self):
         self.check()

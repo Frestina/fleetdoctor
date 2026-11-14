@@ -154,7 +154,7 @@ backlog waits for a layout or a user that needs it.
 | 054 | [The -o spellings of options that stop the remote command](054-ssh-o-spellings.md) | 003, 018 | done |
 | 055 | [init on the main machine asks skip and ssh options, and tries without the agent](055-init-main-options-and-skip.md) | 020, 035 | done |
 | 056 | [Unknowns that say why](056-unknowns-that-say-why.md) | 036, 048, 055 | done |
-| 057 | [Four lines that say the wrong thing](057-lines-that-say-the-wrong-thing.md) | 018, 019, 043, 045 | todo |
+| 057 | [Four lines that say the wrong thing](057-lines-that-say-the-wrong-thing.md) | 018, 019, 043, 045 | done |
 | 058 | [An unreadable file that could tip the comparison](058-unreadable-file-tips-the-comparison.md) | 051 | done |
 | 059 | [A stow dir that can be read but not searched](059-stow-dir-that-cannot-be-searched.md) | 006, 013, 056 | done |
 | 060 | [A stow dir that can be searched but not read, and a locked directory in $HOME](060-stow-dir-that-cannot-be-read.md) | 059 | done |
