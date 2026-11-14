@@ -68,15 +68,15 @@ timers, whose viewer half 035 did. Today the main machine's `init`:
 
 ## Done when
 
-- [ ] A test: three machines, one skipped at the question; the fake ssh
+- [x] A test: three machines, one skipped at the question; the fake ssh
       sees no call to it, and the config has `skip = ["<it>"]`.
-- [ ] A test: a machine the fake ssh lets in only with `-o
+- [x] A test: a machine the fake ssh lets in only with `-o
       IdentityAgent=none` reads unreachable without options and is asked
       about once they are given; the config holds them.
-- [ ] A test: every machine answers without the agent, so `init` offers
+- [x] A test: every machine answers without the agent, so `init` offers
       the option and, on Enter, writes it. Another: one does not, so `init`
       names it and writes no option.
-- [ ] A test: with the check declined, no call is made at all.
-- [ ] A closed stdin at each new question writes what the defaults say,
+- [x] A test: with the check declined, no call is made at all.
+- [x] A closed stdin at each new question writes what the defaults say,
       and Ctrl-C at each writes nothing.
-- [ ] The whole suite passes.
+- [x] The whole suite passes.

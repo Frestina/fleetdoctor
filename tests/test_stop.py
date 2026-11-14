@@ -16,7 +16,7 @@ import threading
 import time
 from unittest import mock
 
-from fleetdoctor import collect, locks, results, stop, timers
+from fleetdoctor import collect, first_run, locks, results, stop, timers
 from tests import test_fix, test_init, test_show, test_uninstall
 from tests.fleet import fix_log, snapshot
 from tests.test_show import COMMAND
@@ -221,6 +221,15 @@ class InitStopTest(Assertions, test_init.InitTest):
             code, out, err = self.init(*self.answers())
         self.assertStopped(code, err, "stopped; nothing written")
         self.assertIn("checking...", out)
+        self.assertFalse(os.path.lexists(self.config))
+        self.assertEqual(snapshot(self.fleet.root / "homes"), before)
+
+    def test_ctrl_c_during_the_call_without_the_agent_writes_nothing(self):
+        before = snapshot(self.fleet.root / "homes")
+        with mock.patch.object(first_run, "_bare_call", side_effect=KeyboardInterrupt):
+            code, out, err = self.init(*self.answers())
+        self.assertStopped(code, err, "stopped; nothing written")
+        self.assertIn("again, without your ssh agent", out)
         self.assertFalse(os.path.lexists(self.config))
         self.assertEqual(snapshot(self.fleet.root / "homes"), before)
 

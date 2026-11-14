@@ -123,10 +123,11 @@ class FixPromptTest(FixTest):
 
 
 class InitPromptTest(InitTest):
-    """fleetdoctor init on the main machine: the main machine, the dotfiles,
-    the check, the two questions, writing, then the timers."""
+    """fleetdoctor init on the main machine: the main machine, skip, the
+    dotfiles, ssh options, the check, the two questions, keeping
+    IdentityAgent=none, writing, then the timers."""
 
-    ANSWERS = ("m", "", "y", "o", "")
+    ANSWERS = ("m", "", "", "", "y", "o", "", "")
 
     def init_with(self, stdin):
         out, err = io.StringIO(), io.StringIO()
@@ -145,6 +146,33 @@ class InitPromptTest(InitTest):
                     self.assertEqual((code, err), (0, ""))
                     self.assertTrue(out.endswith("Nothing written.\n"), out)
                     self.assertEqual(snapshot(self.fleet.root / "homes"), before)
+
+    def test_skip_ssh_options_and_keeping_take_the_default_or_stop(self):
+        # A closed stdin at skip or ssh options takes none, and the check,
+        # also asked then, is No; at keeping IdentityAgent=none it is No.
+        # Either way the config shown says so and, writing being No too,
+        # nothing is written. Ctrl-C at any of them ends init before it
+        # shows one.
+        for question, n in (("skip", 1), ("ssh options", 3), ("keep", 7)):
+            typed = "".join(f"{a}\n" for a in self.ANSWERS[:n])
+            for how, stdin in stopped_and_closed(typed).items():
+                with self.subTest(question, how=how):
+                    calls = len(self.fleet.calls())
+                    code, out, err = self.init_with(stdin)
+                    self.assertEqual((code, err), (0, ""))
+                    self.assertTrue(out.endswith("Nothing written.\n"), out)
+                    self.assertFalse(self.config.exists())
+                    if question != "keep":
+                        self.assertEqual(len(self.fleet.calls()), calls)
+                    if how == "Ctrl-C":
+                        self.assertNotIn("The proposed config", out)
+                        continue
+                    shown = out[out.index("The proposed config"):]
+                    self.assertNotIn("\nskip = ", shown)
+                    self.assertNotIn("ssh_options", shown)
+                    if question == "keep":
+                        self.assertIn("Keep -o IdentityAgent=none in the config? [Y/n] \n"
+                                      "Not kept.", out)
 
     def test_ctrl_c_at_the_timers_is_no_and_keeps_the_config(self):
         typed = "".join(f"{a}\n" for a in (*self.ANSWERS, "y"))

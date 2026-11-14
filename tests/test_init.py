@@ -71,10 +71,11 @@ class InitTest(FleetTest):
             code = cli.main(["init"])
         return code, out.getvalue(), err.getvalue()
 
-    def answers(self, starship="o", fleetdrop="", write="y", timers="n"):
-        """The main machine, the dotfiles, the check, the two questions,
-        writing and the timers."""
-        return ("m", "", "y", starship, fleetdrop, write, timers)
+    def answers(self, starship="o", fleetdrop="", write="y", timers="n", skip="",
+                options="", keep=""):
+        """The main machine, skip, the dotfiles, ssh options, the check, the
+        two questions, keeping IdentityAgent=none, writing and the timers."""
+        return ("m", skip, "", options, "y", starship, fleetdrop, keep, write, timers)
 
 
 class ScriptedTest(InitTest):
@@ -112,9 +113,15 @@ class ScriptedTest(InitTest):
                                 "anvil/.config/fleet/doctor/config.toml"})
         self.assertEqual(set(before) - set(after), set())
 
-        # One call to each other machine: the read-only check.
-        self.assertEqual(len(self.fleet.calls("bench")), 1)
-        self.assertEqual(len(self.fleet.calls("crate")), 1)
+        # Two calls to each other machine: the read-only check, then true
+        # without the agent, whose option was kept.
+        for name in ("bench", "crate"):
+            bare, check = sorted(self.fleet.calls(name), key=len)
+            self.assertEqual(check[check.index("--") + 1:], [name, "nice", "-n", "10",
+                                                              "bash", "-s"])
+            self.assertEqual(bare[bare.index("--") - 2:], ["-o", "IdentityAgent=none", "--",
+                                                            name, "true"])
+        self.assertEqual(cfg.ssh_options, ("-o", "IdentityAgent=none"))
         self.assertEqual(self.fleet.calls("dock"), [])
 
     def test_only_writes_the_only_rule_and_the_check_then_agrees(self):
@@ -175,18 +182,20 @@ class ScriptedTest(InitTest):
         self.assertIn(self.config.read_text(), shown)
 
     def test_no_check_without_permission(self):
-        code, out, err = self.init("", "", "n", "y", "n")
+        code, out, err = self.init("", "", "", "", "n", "y", "n")
         self.assertEqual(code, 0, err)
         self.assertEqual(self.fleet.calls(), [])
+        self.assertNotIn("without your ssh agent", out)
         self.assertNotIn("Shared or only?", out)
         self.assertEqual(config.load(self.config).stow.only, {})
 
     def test_an_unreachable_machine_is_not_known_and_not_clean(self):
         self.fleet.unreachable("crate")
         # crate cannot say whether it has fleetdrop, so it is not asked about.
-        code, out, err = self.init("", "", "y", "o", "y", "n")
+        code, out, err = self.init("", "", "", "", "y", "o", "", "y", "n")
         self.assertEqual(code, 0, err)
         self.assertIn("crate: unreachable: ", out)
+        self.assertIn("calling bench again, without your ssh agent", out)
         self.assertIn("starship is stowed on bench, not on anvil; not known on crate.", out)
         self.assertIn("1 machine unreachable", out)
         self.assertEqual(config.load(self.config).stow.only, {"starship": ("bench",)})
@@ -209,7 +218,7 @@ class HostsFileTest(InitTest):
         self.fleet.hosts("anvil local\nbench bench\ncrate crate\n")
         code, out, err = self.init(*self.answers())
         self.assertEqual(code, 0, err)
-        self.assertIn("skip = [...] in the config leaves some out.", out)
+        self.assertIn("Leave any of them out, so they are never checked (skip)?", out)
         self.assertIn("skip = [\"<label>\"] leaves some out", self.config.read_text())
 
     def test_without_one_this_machine_alone_and_it_is_written_with_the_config(self):
@@ -235,7 +244,7 @@ class HostsFileTest(InitTest):
 
     def test_when_none_of_them_is_this_machine_it_says_so(self):
         self.fleet.hosts("bench bench\ncrate crate\n")
-        code, out, err = self.init("m", "", "n", "y", "n")
+        code, out, err = self.init("m", "", "", "", "n", "y", "n")
         self.assertEqual(code, 0, err)
         self.assertIn("None of them is this machine", out)
         self.assertEqual(config.load(self.config).machine_names, ("bench", "crate"))
@@ -246,6 +255,132 @@ class HostsFileTest(InitTest):
         self.assertEqual(code, 2)
         self.assertIn("line 2: 'bench' has no ssh target; nothing written", err)
         self.assertFalse(self.config.exists())
+
+
+class SkipAndOptionsTest(InitTest):
+    """init on the main machine asks which machines to leave out and which
+    ssh options the calls need, and tries the machines without the agent
+    (ticket 055)."""
+
+    KEEP = "Keep -o IdentityAgent=none in the config? [Y/n]"
+
+    def ssh(self, script):
+        """A fake ssh first on the PATH: script, with no_agent set when
+        IdentityAgent=none is passed and alias the machine called, then the
+        fleet's fake ssh."""
+        bin_ = self.fleet.root / "agent-bin"
+        bin_.mkdir(exist_ok=True)
+        (bin_ / "ssh").write_text(
+            "#!/usr/bin/env bash\n"
+            "no_agent= alias= next=\n"
+            "for a; do\n"
+            "  [[ $next ]] && { alias=$a; next=; }\n"
+            "  [[ $a == -- && ! $alias ]] && next=1\n"
+            "  [[ $a == IdentityAgent=none ]] && no_agent=1\n"
+            "done\n"
+            + script
+            + f'exec {shlex.quote(str(BIN / "ssh"))} "$@"\n')
+        (bin_ / "ssh").chmod(0o755)
+        self.enterContext(mock.patch.dict(os.environ, {
+            "PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"}))
+
+    def test_a_machine_skipped_at_the_question_is_never_called(self):
+        code, out, err = self.init("m", "dock", "anvil bench crate", "crate", "", "", "y",
+                                   "o", "", "y", "n")
+        self.assertEqual(code, 0, err)
+        self.assertIn("  not in the hosts file: dock; the labels are anvil, bench, crate\n",
+                      out)
+        self.assertIn("  that leaves none to check\n", out)
+        self.assertIn("Check anvil, bench once now", out)
+        self.assertIn("The calls to bench use your ssh config.", out)
+        self.assertEqual(self.fleet.calls("crate"), [])
+        self.assertEqual(len(self.fleet.calls("bench")), 2)  # the check, then true
+        self.assertIn('skip = ["crate"]\n', self.config.read_text())
+        cfg = config.load(self.config)
+        self.assertEqual(cfg.machine_names, ("anvil", "bench"))
+        # Shared, as it is on anvil and bench: crate's lack is not asked about.
+        self.assertNotIn("fleetdrop is there", out)
+
+    def test_several_can_be_skipped_with_commas(self):
+        code, out, err = self.init("m", "bench,crate", "", "y", "n")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("once now", out)  # one machine left: nothing to compare
+        self.assertNotIn("ssh options", out)  # and it is this one, called without ssh
+        self.assertEqual(self.fleet.calls(), [])
+        self.assertEqual(config.load(self.config).machine_names, ("anvil",))
+
+    def test_options_reach_a_machine_that_needs_them(self):
+        # crate lets in only calls with IdentityAgent=none, as with an agent
+        # that asks before each use of a key.
+        self.ssh('[[ $alias == crate && ! $no_agent ]] && '
+                 '{ echo "someone@crate: Permission denied (publickey)." >&2; exit 255; }\n')
+        code, out, err = self.init("m", "", "", "", "y", "o", "n", "n")
+        self.assertEqual(code, 0, err)
+        self.assertIn("crate: unreachable: someone@crate: Permission denied (publickey).", out)
+        self.assertNotIn("fleetdrop is there", out)  # not known on crate
+        self.assertIn("Nothing written.", out)
+
+        code, out, err = self.init("m", "", "", "-A", "-o IdentityAgent=none", "y", "o", "",
+                                   "y", "n")
+        self.assertEqual(code, 0, err)
+        self.assertIn("ssh_options: -A is never allowed", out)
+        self.assertIn("fleetdrop is there on anvil, bench, not on crate.", out)
+        self.assertNotIn("without your ssh agent", out)  # the options set it already
+        self.assertNotIn(self.KEEP, out)
+        self.assertIn('ssh_options = "-o IdentityAgent=none"\n', self.config.read_text())
+        self.assertEqual(config.load(self.config).ssh_options, ("-o", "IdentityAgent=none"))
+
+    def test_every_machine_answering_without_the_agent_offers_the_option(self):
+        code, out, err = self.init(*self.answers(options="-o ConnectTimeout=9"))
+        self.assertEqual(code, 0, err)
+        self.assertIn("calling bench, crate again, without your ssh agent "
+                      "(-o IdentityAgent=none)...\n", out)
+        self.assertIn("bench, crate answer without your ssh agent too.", out)
+        self.assertIn("would ask every hour", out)
+        self.assertIn(self.KEEP, out)
+        self.assertEqual(config.load(self.config).ssh_options,
+                         ("-o", "ConnectTimeout=9", "-o", "IdentityAgent=none"))
+        for name in ("bench", "crate"):
+            bare, check = sorted(self.fleet.calls(name), key=len)
+            self.assertIn("ConnectTimeout=9", check)
+            self.assertNotIn("IdentityAgent=none", check)
+            self.assertEqual(bare[bare.index("--") - 4:],
+                             ["-o", "ConnectTimeout=9", "-o", "IdentityAgent=none", "--",
+                              name, "true"])
+
+    def test_declining_it_keeps_no_option(self):
+        code, out, err = self.init(*self.answers(keep="n"))
+        self.assertEqual(code, 0, err)
+        self.assertIn("Not kept.", out)
+        self.assertNotIn("ssh_options", self.config.read_text())
+
+    def test_a_machine_that_needs_the_agent_is_named_and_no_option_kept(self):
+        self.ssh('[[ $alias == crate && $no_agent ]] && '
+                 '{ echo "someone@crate: Permission denied (publickey)." >&2; exit 255; }\n')
+        code, out, err = self.init("m", "", "", "", "y", "o", "", "y", "n")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Without your ssh agent this machine does not answer, so its calls "
+                      "need it:\n  crate: someone@crate: Permission denied (publickey).\n",
+                      out)
+        self.assertIn("The timers have your agent only if your user manager does", out)
+        self.assertIn("No -o IdentityAgent=none is kept", out)
+        self.assertNotIn("Keep -o", out)
+        self.assertNotIn("ssh_options", self.config.read_text())
+
+    def test_a_call_that_cannot_run_never_stops_init(self):
+        with mock.patch.object(first_run, "_bare_call", return_value="cannot run ssh: x"):
+            code, out, err = self.init("m", "", "", "", "y", "o", "", "y", "n")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("  bench: cannot run ssh: x\n  crate: cannot run ssh: x\n", out)
+        self.assertIn("these machines do not answer, so their calls need it", out)
+        self.assertTrue(self.config.exists())
+
+    def test_with_the_check_declined_no_call_is_made(self):
+        code, out, err = self.init("m", "", "", "-o ConnectTimeout=9", "n", "y", "n")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.fleet.calls(), [])
+        self.assertNotIn("without your ssh agent", out)
+        self.assertEqual(config.load(self.config).ssh_options, ("-o", "ConnectTimeout=9"))
 
 
 class DeclineTest(InitTest):

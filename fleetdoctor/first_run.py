@@ -9,14 +9,18 @@ writes the viewer's config, and offers the notification timer.
 On the main machine it looks around this machine and proposes a starting config, asking about
 what it found rather than having the user read a reference:
 
-1. the machines in the hosts file. With none there, this machine alone, and
-   the hosts file is written with it when the config is
+1. the machines in the hosts file, and which to leave out (skip), before
+   any is called. With no hosts file, this machine alone, and the hosts
+   file is written with it when the config is
 2. the dotfiles directory: where links in $HOME point, else ~/dotfiles or
    ~/.dotfiles. Its stow packages and its git repo become rules
 3. a tool rule for each Omarchy plugin and each link in ~/.local/bin, with
    where it resolves here
-4. with the user's permission, one read-only check of the machines picked,
-   each difference a question: shared, or only on the machines that have it
+4. ssh options for the calls, then, with the user's permission, one
+   read-only check of the machines picked, each difference a question:
+   shared, or only on the machines that have it. Each machine that answered
+   is then called once more without the agent (IdentityAgent=none), as the
+   timers may have none, and the option is offered when all answer
 5. the config, shown and written only when accepted; then the timers, offered
 
 Nothing changes on any machine before the config is accepted (rule 2): the
@@ -40,6 +44,7 @@ import re
 import subprocess
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -207,10 +212,13 @@ class Proposal:
     repo: bool = False
     only: dict[str, list[str]] = field(default_factory=dict)
     tools: list[ToolRule] = field(default_factory=list)
+    skip: list[str] = field(default_factory=list)
+    ssh_options: str = ""
 
     @property
     def machines(self) -> list[str]:
-        return [m.name for m in self.hosts]
+        """The machines checked: the hosts file's, without skip."""
+        return [m.name for m in self.hosts if m.name not in self.skip]
 
     def text(self) -> str:
         out = [
@@ -220,6 +228,10 @@ class Proposal:
             f"# The machines are those in {shown(str(config.hosts_path()))}, which",
             "# every Fleet tool shares; skip = [\"<label>\"] leaves some out.",
         ]
+        if self.skip:
+            out.append(f"skip = {_list(self.skip)}")
+        if self.ssh_options:
+            out.append(f"ssh_options = {_str(self.ssh_options)}")
         if self.stow_dir is not None:
             here = ", ".join(self.packages) or "none yet"
             out += ["", "[stow]", f"dir = {_str(self.stow_dir)}",
@@ -479,6 +491,109 @@ def _check(p: Proposal) -> None:
           + (f", {len(seen.unreachable)} machine{'s' if len(seen.unreachable) != 1 else ''}"
              " unreachable" if seen.unreachable else "")
           + "; fleetdoctor check lists them once the config is written.")
+    _without_agent_main(p, [m for m in cfg.machines if not m.local and m.name in seen.facts])
+
+
+def _skip(hosts: Sequence[Machine]) -> list[str]:
+    """The machines to leave out, by label, asked before anything is called."""
+    names = [m.name for m in hosts]
+    if len(names) < 2:
+        return []
+    while True:
+        answer = ask.answer("Leave any of them out, so they are never checked (skip)? "
+                            "Labels, separated by spaces or commas, or Enter for none: ")
+        if not answer:
+            return []
+        said = {w for w in re.split(r"[\s,]+", answer) if w}
+        unknown = sorted(said - set(names))
+        if unknown:
+            print(f"  not in the hosts file: {', '.join(show.plain(w) for w in unknown)}; "
+                  f"the labels are {', '.join(names)}")
+        elif len(said) == len(names):
+            print("  that leaves none to check")
+        else:
+            return [n for n in names if n in said]
+
+
+def _main_ssh_options(p: Proposal, path: Path) -> str:
+    """Options for the calls to the checked machines, asked once when one of
+    them is reached over ssh; refused as the config refuses them."""
+    called = [m.name for m in p.hosts if m.name in p.machines and not m.local]
+    if not called:
+        return ""
+    print(f"\nThe calls to {', '.join(called)} use your ssh config. A machine reached "
+          "only with extra options needs them here, and -o IdentityAgent=none keeps "
+          "your ssh agent out of the calls.")
+    while True:
+        answer = ask.answer("ssh options for those calls, or Enter for none: ")
+        if not answer:
+            return ""
+        try:
+            config.from_text(f"ssh_options = {_str(answer)}\n", path, machines=p.hosts)
+        except config.ConfigError as e:
+            print(f"  {show.plain(str(e))}")
+            continue
+        return answer
+
+
+def _bare_call(machine: Machine, options: Sequence[str]) -> str | None:
+    """None when the machine answers a call with these options that runs
+    only true, within the check's deadline; else why not."""
+    cmd = [*collect.SSH, *options, "--", machine.ssh_target, "true"]
+    try:
+        done = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL,
+                              timeout=collect.DEADLINE)
+    except subprocess.TimeoutExpired:
+        return f"no answer in {collect.DEADLINE}s"
+    except OSError as e:
+        return f"cannot run ssh: {e.strerror}"
+    if done.returncode == 0:
+        return None
+    lines = [x.strip() for x in done.stderr.decode(errors="replace").split("\n") if x.strip()]
+    if lines:
+        return show.plain(lines[-1])
+    return (f"ssh exited {done.returncode}" if done.returncode == collect.SSH_ERROR_RC
+            else f"true exited {done.returncode}")
+
+
+def _without_agent_main(p: Proposal, answered: Sequence[Machine]) -> None:
+    """Call each machine that answered the check once more without the
+    agent, and offer to keep IdentityAgent=none when every one answers.
+
+    The check ran in the user's terminal, with the agent there and unlocked;
+    the timers run under the user manager, whose agent may be locked, ask
+    before each use of a key, or be missing. This call never stops init.
+    """
+    options = p.config().ssh_options
+    if not answered or config.sets_option(options, "IdentityAgent"):
+        return
+    names = ", ".join(m.name for m in answered)
+    print(f"\ncalling {names} again, without your ssh agent ({_NO_AGENT})...", flush=True)
+    tried = [*options, "-o", "IdentityAgent=none"]
+    with ThreadPoolExecutor(len(answered)) as pool:
+        why = dict(zip((m.name for m in answered),
+                       pool.map(lambda m: _bare_call(m, tried), answered)))
+    failed = {name: said for name, said in why.items() if said is not None}
+    if not failed:
+        print(f"{names} {'answers' if len(answered) == 1 else 'answer'} without your ssh "
+              "agent too. The timers run under your user manager, which may have the same "
+              "agent: a locked agent would make each call wait, and one that asks before "
+              "each use of a key would ask every hour. With "
+              f"{_NO_AGENT} the calls never use it.")
+        if ask.yes(f"Keep {_NO_AGENT} in the config?", default=True):
+            p.ssh_options = f"{p.ssh_options} {_NO_AGENT}".strip()
+        else:
+            print("Not kept.")
+        return
+    print("Without your ssh agent "
+          + ("this machine does" if len(failed) == 1 else "these machines do")
+          + " not answer, so "
+          + ("its calls need" if len(failed) == 1 else "their calls need") + " it:")
+    for name, said in failed.items():
+        print(f"  {name}: {said}")
+    print("The timers have your agent only if your user manager does: then they wait "
+          "while it is locked, or ask each time if it asks before each use of a key. "
+          f"No {_NO_AGENT} is kept; see \"The timers and your ssh agent\" in the README.")
 
 
 # On a viewer.
@@ -677,8 +792,7 @@ def _machines() -> tuple[Machine, ...]:
         raise InitError(f"{where} lists no machines; add them, then run fleetdoctor "
                         "init again; nothing written")
     said = ", ".join(f"{m.name} (this machine)" if m.local else m.name for m in listed)
-    print(f"The machines are those in {where}, which every Fleet tool shares: {said}. "
-          "skip = [...] in the config leaves some out.")
+    print(f"The machines are those in {where}, which every Fleet tool shares: {said}.")
     if not any(m.local for m in listed):
         print("None of them is this machine (a line with its hostname, or target "
               "local), so this machine is not checked.")
@@ -755,6 +869,7 @@ def _main_init(path: Path) -> int:
           "read. Nothing changes until you accept it.\n")
 
     p = Proposal(_machines())
+    p.skip = _skip(p.hosts)
 
     print()
     p.stow_dir = _stow_dir(home)
@@ -764,6 +879,7 @@ def _main_init(path: Path) -> int:
         p.repo = (where / ".git").exists()
     p.tools = tools(home)
 
+    p.ssh_options = _main_ssh_options(p, path)
     _check(p)
     text = p.text()
     p.config()  # it loads, or this stops here

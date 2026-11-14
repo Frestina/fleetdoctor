@@ -97,11 +97,22 @@ absolute path, so after a move both lead to nothing. To move it:
    It shows the config and writes it only when you say yes. Enter takes the
    default, which is no for everything that does something.
 
-   That one-off check uses no `ssh_options`: `init` does not ask for any.
-   A machine reached only with them (such as `-o IdentityAgent=none`) reads
-   unreachable there and is not asked about, and a locked ssh agent makes
-   each call wait. Say no to the check in that case, put `ssh_options` in
-   the config it writes, and run `fleetdoctor check`.
+   Three of its questions shape the calls to the other machines:
+
+   - **Which machines to leave out**, by label, before any is called: a
+     machine in the hosts file Fleet doctor should never check, such as a
+     Pi server. They go in the config as `skip`, and are never called.
+   - **ssh options** for the calls, Enter for none: those a machine needs
+     to be reached at all, or `-o IdentityAgent=none` to keep your ssh agent
+     out of them. The check uses them, and the config keeps them as
+     `ssh_options`.
+   - **Keeping `-o IdentityAgent=none`**: after the check, `init` calls each
+     machine that answered once more without your agent. The check ran in
+     your terminal, with your agent unlocked; the hourly run may have no
+     agent, or a locked one (see
+     [The timers and your ssh agent](#the-timers-and-your-ssh-agent)). When
+     every machine answers, `init` offers to keep the option; when some do
+     not, it names them, and their calls need the agent.
 
 3. **Run `fleetdoctor check`.** It checks every machine now and shows the
    results. The first run usually reports a few things: read them, then fix
@@ -383,10 +394,12 @@ ssh agent depends on the user manager, not on your terminal:
   makes each call wait, and one that asks before each use of a key asks
   each time, every hour or every 10 minutes.
 
-On a viewer, `fleetdoctor init` tries the main machine without the agent,
-with `-o IdentityAgent=none`, and when that answers it offers to keep that
-option in the viewer's config. When it does not answer, `init` says the
-calls need the agent; give them a key that works without it, as below.
+`fleetdoctor init` tries the calls without the agent, with
+`-o IdentityAgent=none`: on the main machine each checked machine that
+answered its check, on a viewer the main machine. When every one answers,
+it offers to keep that option in the config. When some do not, `init`
+names them and says their calls need the agent; give them a key that works
+without it, as below.
 
 Try a call the way the services will, before relying on them, with each
 machine's ssh target from the hosts file (its second field) and any
