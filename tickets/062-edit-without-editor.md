@@ -51,5 +51,5 @@ machine. On the main machine itself it works only where the shell sets
 - [x] A test: from a viewer, the call passes through as now (no editor
       chosen on the viewer).
 - [x] The whole suite passes.
-- [ ] Live, by the user: from xps, `fleetdoctor edit` opens old-laptop's
+- [x] Live, by the user: from xps, `fleetdoctor edit` opens old-laptop's
       config in nvim.

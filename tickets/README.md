@@ -169,7 +169,7 @@ it.
 | # | Ticket | Depends on | Status |
 | --- | --- | --- | --- |
 | 061 | [Back on the real fleet](061-back-on-the-real-fleet.md) | 051 to 060 | in progress |
-| 062 | [edit with no EDITOR set](062-edit-without-editor.md) | 005, 018 | in progress |
+| 062 | [edit with no EDITOR set](062-edit-without-editor.md) | 005, 018 | done |
 
 ## Dependency graph
 

@@ -233,11 +233,11 @@ ticket or a backlog line, through the reviewer.
 - [x] Both machines updated, and both `timers status` exit 0.
 - [x] `check` and `--all` read on old-laptop; every unknown says why, or
       the ones that do not are written down.
-- [ ] From xps, `fleetdoctor`, a `fix` and an `edit` ran with no
+- [x] From xps, `fleetdoctor`, a `fix` and an `edit` ran with no
       "Connection to ... closed." line.
-- [ ] Whether the timers use Bitwarden's agent is known on both machines,
+- [x] Whether the timers use Bitwarden's agent is known on both machines,
       and if they do, whether it asks or waits.
-- [ ] Scenario 11 seen once: the forwarded agent still works after an
+- [x] Scenario 11 seen once: the forwarded agent still works after an
       hourly run.
 - [ ] Two weeks of use are over. Every notification that was wrong or
       noisy, and every drift found by accident, has been brought to the
