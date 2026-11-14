@@ -209,3 +209,11 @@ Paths already ruled out are not here; they are under
   collect, since a needs-key machine's lock may be held already there, and
   `repo.fix` keeps its "not a git fix" guard, which `_ACTIONS[fix.kind]`
   right after it leans on. Found in 050.
+- **The bar widget, `fleetdoctor-omarchy`.** A bar icon and popup on a
+  viewer, in its own repo as cronward's widget is, built to the spec's The
+  bar widget. It waits for 061: the two weeks test whether the
+  notifications alone are right, and a widget on screen at the same time
+  would hide which of the two showed a drift first. What the user wished
+  they could see at a glance in those weeks is its brief. The ticket here
+  is only for what its JSON lacks, if anything; the widget itself is
+  built in its own repo.

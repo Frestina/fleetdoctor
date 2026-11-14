@@ -30,8 +30,9 @@ what is supposed to be shared, what is supposed to differ and on which machine,
 and which fixes may be applied without asking. Fleet doctor runs on demand,
 every hour, and as soon as an unreachable machine answers again. It ships as
 its own command, `fleetdoctor`, and tells the user about new drift with
-desktop notifications. It is one of the Fleet tools, and stays a tool of its
-own beside fleetlog (see Fleet tools).
+desktop notifications; on Omarchy a bar widget from its own repo can show the
+results too (see The bar widget). It is one of the Fleet tools, and stays a
+tool of its own beside fleetlog (see Fleet tools).
 
 ### Terms
 
@@ -1328,7 +1329,7 @@ conventions ask of every tool:
 ### JSON
 
 `--json` output is a contract with whatever displays it (the notification
-timer, or a script), so it carries a version and
+timer, the bar widget, or a script), so it carries a version and
 only grows in backwards-compatible ways within one version:
 
 ```json
@@ -1395,14 +1396,45 @@ others. Two of them touch what Fleet doctor looks at:
   can differ only in when they last looked.
 
 Fleet doctor stays a tool of its own, used through `fleetdoctor` and
-notifications, and nothing else displays its results. Merging it into
-fleetlog is under Rejected.
+notifications. Merging it into fleetlog is under Rejected.
+
+### The bar widget
+
+On Omarchy, a viewer can also show the results in the bar, with a widget
+that lives in its own repo, `fleetdoctor-omarchy`, as cronward's does. It
+is the one thing besides `fleetdoctor` and the notifications that displays
+Fleet doctor's results, and it is a display only:
+
+- It reads `fleetdoctor --json` and nothing else: not the results files,
+  not the far side. On a viewer that call reaches the main machine as any
+  viewer call does. It decides nothing, so what the JSON does not say, it
+  does not show.
+- It never shows clean without knowing (rule 1). The icon reads clean only
+  when the JSON does: no open finding, no unknown, every machine checked
+  and reached, and `stale` false. Unknowns, an unreachable machine, stale
+  results, and a call that fails or whose answer does not read each show as
+  a state of their own, never as clean.
+- It fixes nothing itself (rule 2). A fix opens a terminal running
+  `fleetdoctor fix <id>`, where the questions, the needs-key windows and
+  Ctrl-C work as they do at the command line.
+- It marks nothing shown. Notifications, and what counts as news, stay the
+  timer's (see Notifications).
+- By itself it asks the main machine at most every 10 minutes, and again
+  when its popup opens. Each ask is a new ssh connection under `ufw limit`,
+  and results change once an hour.
+- It shows text from checked machines as text (see Security).
+- It needs nothing of Fleet doctor beyond its JSON. What it needs that the
+  JSON lacks is a Fleet doctor ticket, added within `schema` 1's rules.
+
+Fleet doctor works the same with the widget installed or not, and this
+repo holds no part of it.
 
 ## Notifications
 
 Findings reach the user through a desktop notification once per new
-finding on each viewer, as `notify` says. Nothing shows a badge: a script
-that wants one reads `fleetdoctor news --json`.
+finding on each viewer, as `notify` says. Fleet doctor shows no badge of
+its own: the bar widget (see The bar widget) shows the results, and a
+script that wants news reads `fleetdoctor news --json`.
 
 - The machine the user is sitting at asks the main machine for news. The main
   machine never pushes into another machine's desktop session: it cannot know
@@ -1421,8 +1453,8 @@ that wants one reads `fleetdoctor news --json`.
 - The timer takes `notify` from the main machine's answer. `auto`,
   `notification` and `both` are notifications on every viewer with the
   timer. `badge` raises no notification and marks nothing, so no news
-  reaches a viewer by itself; it leaves the news to a script reading
-  `news --json`.
+  reaches a viewer by itself; it leaves the results to the bar widget and
+  the news to a script reading `news --json`.
 - When the timer cannot reach the main machine, it says so in one
   notification, "Fleet doctor: cannot reach <main>", once per outage. While
   the main machine is off nothing is checked anywhere, which the user must
