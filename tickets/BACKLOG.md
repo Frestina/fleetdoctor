@@ -171,6 +171,13 @@ Paths already ruled out are not here; they are under
   2.3 KB; the next helpers of any size use it up, and the file-copy tests
   are then the first to say so. Then: send each script only the helpers it
   calls, or raise the cap toward Linux's 128 KiB per argument. Found in 046.
+  052 measured the tests' worst case at 94977 bytes, about 5 KB left, after
+  its own 245; a home path longer than the fixtures' takes from that.
+- **A stow dir that is `$HOME` or above.** 052 makes a package linked to
+  `$HOME` or a directory holding it unknown, but not the stow dir itself
+  resolving there (`dir = "~"`, or a link to `$HOME`), which would make all
+  of `$HOME` stow's in the same way. Nobody writes such a layout; the same
+  test on the stow dir in `fd_stow_roots` would close it. Found in 052.
 - **One machine's slow ignore list costs the stow check everywhere.** The
   stow judge judges every machine in one call, so when one machine's
   ignore list passes the 30s limit, stow is unknown on every machine, not
