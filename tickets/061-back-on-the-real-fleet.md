@@ -39,20 +39,30 @@ sets this ticket to `done` when the user says the period is over.
 
 ## Scope
 
-Each step says which machine it runs on. Commands go in a terminal on
-that machine.
+Each step says which machine it runs on. Every command below is one line
+in its own box: copy the whole line and paste it into a terminal on that
+machine, as it is. Words such as `dirname`, `readlink` and `grep` are
+commands, not things to replace. Only one command has a part to fill in,
+in step 3, and it says so.
 
-**1. Update, on old-laptop and on xps.** Pull main in the Fleet doctor
-checkout. This finds the checkout from the link `install.sh` made, so it
-works wherever the checkout is:
+**1. Update, on old-laptop and on xps.**
+
+Pull main in the Fleet doctor checkout. This finds the checkout through
+the link `install.sh` made, so it works wherever the checkout is:
 
 ```
-cd "$(dirname "$(readlink -f ~/.local/bin/fleetdoctor)")/.." && git pull --ff-only
+git -C "$(dirname "$(readlink -f ~/.local/bin/fleetdoctor)")/.." pull --ff-only
+```
+
+Then check that the new version answers:
+
+```
 fleetdoctor --version
 ```
 
-`install.sh` needs no rerun: the link points into the checkout. Then check
-the timers. On old-laptop:
+`install.sh` needs no rerun: the link points into the checkout.
+
+Check the timers. On old-laptop:
 
 ```
 fleetdoctor timers status; echo "exit $?"
@@ -64,117 +74,151 @@ On xps:
 fleetdoctor timers status --notify; echo "exit $?"
 ```
 
-Both should say `exit 0`.
+Both should end with `exit 0`.
 
 **2. First look, on old-laptop.**
 
+Run a check now:
+
 ```
 fleetdoctor check; echo "exit $?"
-fleetdoctor --all
 ```
 
 `exit 0` is clean, `exit 1` is something to look at, and `exit 2` is an
-error. Every unknown should say why (056). None should be a bare
-"exit 1". Anything reported that is not real drift, or real drift that is
-not reported, is a finding for this ticket.
+error. Then show everything, the findings left on purpose too:
+
+```
+fleetdoctor --all
+```
+
+Every unknown should say why (056). None should be a bare "exit 1".
+Anything reported that is not real drift, or real drift that is not
+reported, is a finding for this ticket.
 
 **3. From xps.**
 
+Show the results:
+
 ```
 fleetdoctor
-fleetdoctor fix <id>
+```
+
+Try a fix, answering No. This is the one command with a part to fill in:
+type `fleetdoctor fix `, then paste one finding's id from the list above
+(such as `stow:desktop:starship`), then press Enter. If nothing is listed,
+skip it.
+
+```
+fleetdoctor fix 
+```
+
+Open the config, then quit without saving:
+
+```
 fleetdoctor edit
 ```
 
-For `fix`, copy an id from the first command's output, such as
-`stow:desktop:starship`, and answer No when it asks. If nothing is listed,
-skip it. In `edit`, quit without saving. Neither should end with
-"Connection to old-laptop closed." (057). Questions read as before, and
-Ctrl-C at one says what it did not change.
+Neither `fix` nor `edit` should end with "Connection to old-laptop
+closed." (057). Questions read as before, and Ctrl-C at one says what it
+did not change.
 
-**4. The agent.** Bitwarden's agent is the ssh agent on these machines.
-Whether the timers can use it depends on the user manager's environment.
+**4. The agent.**
 
-On old-laptop:
+Bitwarden's agent is the ssh agent on these machines. Whether the timers
+can use it depends on the user manager's environment. On old-laptop, and
+then on xps, run:
 
 ```
 systemctl --user show-environment | grep SSH_AUTH_SOCK
+```
+
+No output means the timers there have no agent. A line means they have
+one. Then see whether the config keeps it out of the calls:
+
+```
 grep ssh_options ~/.config/fleet/doctor/config.toml
 ```
 
-No `SSH_AUTH_SOCK` line means the timers have no agent. A line there, with
-`ssh_options` lacking `-o IdentityAgent=none`, means they use Bitwarden.
-Then watch whether it asks for approval every hour, or whether runs wait
-while it is locked. Each run, and how long it took:
+If the first printed a line and this one shows no `-o IdentityAgent=none`,
+the timers use Bitwarden. Watch whether it asks for approval every hour,
+or whether runs wait while it is locked. Each hourly run today, and how
+long it took, on old-laptop:
 
 ```
 journalctl --user -u fleetdoctor-check --since today
 ```
 
-On xps, the same for the notification timer, which runs every 10 minutes:
+The notification timer today, every 10 minutes, on xps:
 
 ```
-systemctl --user show-environment | grep SSH_AUTH_SOCK
-grep ssh_options ~/.config/fleet/doctor/config.toml
 journalctl --user -u fleetdoctor-notify --since today
 ```
 
-**5. Scenario 11, once, from xps.** Shortly before a full hour (the hourly
-run starts at :00), open a session into desktop with the agent forwarded,
-and check that the agent answers there. `desktop` here is how you reach it
-with ssh; if that differs, use its target from `~/.config/fleet/hosts`
-(the second field on its line):
+**5. Scenario 11, once, from xps.**
+
+Shortly before a full hour (the hourly run starts at :00), open a session
+into desktop with the agent forwarded. `desktop` is how you reach it with
+ssh; if that is a different name, use its target from
+`~/.config/fleet/hosts` (the second word on its line):
 
 ```
 ssh -A desktop
+```
+
+In that session on desktop, check that the agent answers (it lists your
+keys):
+
+```
 ssh-add -l
 ```
 
-Leave that session open until a few minutes past the hour. On old-laptop,
-check that the hourly run has happened since:
+Leave the session open until a few minutes past the hour. On old-laptop,
+in another terminal, check that the hourly run happened since:
 
 ```
 journalctl --user -u fleetdoctor-check -n 5
 ```
 
-Then, back in the session on desktop, the agent should still answer:
+Back in the session on desktop, the agent should still answer:
 
 ```
 ssh-add -l
 ```
 
-**6. Two weeks of leaving it alone.** Keep both timers on, use the
-machines as usual, and note:
+**6. Two weeks of leaving it alone.**
 
-- every notification on xps: was it right, was it news, was it noise? To
-  list what went out:
+Keep both timers on, use the machines as usual, and note:
 
-  ```
-  journalctl --user -u fleetdoctor-notify --since "2 weeks ago" | grep notified
-  ```
-
+- every notification on xps: was it right, was it news, was it noise?
 - any drift found by accident, by hitting it before Fleet doctor said so.
   That is the most important thing this ticket can find.
 - anything on old-laptop that looks disturbed: the long-running service, or load
   during the hourly run (scenario 9 says the defaults change nothing).
-  What each run cost:
+- any journal line on either machine that says something untrue.
 
-  ```
-  journalctl --user -u fleetdoctor-check --since "2 weeks ago" | grep -i consumed
-  ```
+Every notification that went out, on xps:
 
-- any journal line on either machine that says something untrue. To read
-  all of them on old-laptop:
+```
+journalctl --user -u fleetdoctor-notify --since "2 weeks ago" | grep notified
+```
 
-  ```
-  journalctl --user -u 'fleetdoctor-*' --since "2 weeks ago"
-  ```
+What each hourly run cost, on old-laptop:
 
-  and on xps:
+```
+journalctl --user -u fleetdoctor-check --since "2 weeks ago" | grep -i consumed
+```
 
-  ```
-  journalctl --user -u fleetdoctor-notify --since "2 weeks ago"
-  ```
+All of Fleet doctor's journal lines, on old-laptop:
+
+```
+journalctl --user -u 'fleetdoctor-*' --since "2 weeks ago"
+```
+
+And on xps:
+
+```
+journalctl --user -u fleetdoctor-notify --since "2 weeks ago"
+```
 
 **Not in this ticket:** fixing what is found. Each finding becomes a
 ticket or a backlog line, through the reviewer.
