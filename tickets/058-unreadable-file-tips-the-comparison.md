@@ -48,6 +48,10 @@ behaviour.
 - 051's case, facts that do not read at all, stays as it is: every machine
   in the comparison is unknown.
 - `same = false` compares nothing, so nothing changes there.
+- Review follow-ups: the link-or-plain-file comparison (`_kinds`) among
+  the machines whose content agrees falls under the same rule. An
+  unreadable copy outside the stow check could hold the reference's
+  content and so join that comparison.
 
 ## Done when
 
@@ -62,3 +66,7 @@ behaviour.
 - [x] `test_an_unreadable_file_is_unknown_there` changes only where its
       machines now fall under the rule (say so in the handover).
 - [x] The whole suite passes.
+- [x] A test: four machines, two links and one plain file with the same
+      content, and one unreadable plain file outside the stow check; the
+      two links are not clean (unknown, with the reason), where today they
+      read clean beside the plain file's finding.

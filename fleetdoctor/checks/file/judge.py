@@ -36,7 +36,9 @@ hold anything. The others are compared as before only when the largest group
 stays the largest whatever the unknown machines hold (findings.could_change);
 otherwise every machine with the file is unknown too, and a machine without
 it gets its finding with no fix. Three machines with one unreadable still
-compare; two do not.
+compare; two do not. Whether a link or a plain file is a comparison of its
+own, among the machines whose content agrees, and an unreadable copy stow
+does not own could join it: the same rule applies there.
 
 A machine whose facts do not read is unknown, and with `same = true` so is
 every machine with the file, which cannot be compared with it, as in the repo
@@ -68,6 +70,7 @@ from fleetdoctor.checks.stow import judge as stow_judge
 from fleetdoctor.config import File, Stow
 from fleetdoctor.findings import (
     ACROSS,
+    Comparison,
     Finding,
     Fix,
     Group,
@@ -105,6 +108,7 @@ def judge(rule: File, stow: Stow | None, main: str | None,
     stows: set[str] = set()  # machines where the stow check judges the path
     unread: list[str] = []  # machines whose facts do not read
     unsure: dict[str, str] = {}  # machines whose content is not known, to why
+    copies: list[str] = []  # of those, unreadable files stow does not own
     for machine, lines in facts.items():
         try:
             f = _parse(lines)
@@ -138,6 +142,7 @@ def judge(rule: File, stow: Stow | None, main: str | None,
         elif f.unreadable is not None and rule.same:
             verdict.unknown[machine] = f"cannot read {rule.path}: {f.unreadable}"
             unsure[machine] = f"cannot read {rule.path} there"
+            copies.append(machine)
         else:
             have[machine] = f
 
@@ -210,8 +215,17 @@ def judge(rule: File, stow: Stow | None, main: str | None,
                     f"copy {rule.path} from {source} over the one here")
             if have[machine].kind == "file" and machine not in stows else None,
         ))
-    verdict.findings.extend(_kinds(
-        rule.path, {m: have[m] for m in ref.machines if m not in stows}))
+    agree = {m: have[m] for m in ref.machines if m not in stows}
+    kinds = group({m: f.kind for m, f in agree.items()})
+    if could_change(kinds, len(copies)):
+        # An unreadable copy could hold the same content, and so join the
+        # links and plain files compared here.
+        for machine in agree:
+            for other in copies:
+                verdict.add(Judgement(unknown={
+                    machine: f"cannot compare with {other}: {unsure[other]}"}))
+        return verdict
+    verdict.findings.extend(_kinds(rule.path, agree, kinds))
     return verdict
 
 
@@ -235,9 +249,9 @@ def _missing(path: str, machine: str, have: Mapping[str, _Facts],
     )
 
 
-def _kinds(path: str, agree: Mapping[str, _Facts]) -> list[Finding]:
-    """Links and plain files among machines whose content agrees."""
-    c = group({m: f.kind for m, f in agree.items()})
+def _kinds(path: str, agree: Mapping[str, _Facts], c: Comparison) -> list[Finding]:
+    """Links and plain files among machines whose content agrees, grouped
+    by kind in c."""
     if not c.groups:
         return []
     if c.split:

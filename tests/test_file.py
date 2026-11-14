@@ -357,6 +357,32 @@ class TipTest(unittest.TestCase):
         self.assertEqual(verdict.findings, [])
         self.assertEqual(set(verdict.unknown), {"anvil", "bench", "crate"})
 
+    LINK = ["path\tlink\t/x", "link\t~/dotfiles/x\tfile", f"content\t{'a' * 64}\t3"]
+    REASON_DRUM = f"cannot compare with drum: cannot read {PATH} there"
+
+    def test_an_unreadable_copy_could_tip_links_against_plain_files(self):
+        # drum's copy could have anvil's content: two links, two plain files.
+        verdict = self.judge(anvil=self.LINK, bench=self.LINK, crate=self.A,
+                             drum=self.LOCKED)
+        self.assertEqual(verdict.findings, [])
+        self.assertEqual(verdict.unknown, {
+            "anvil": self.REASON_DRUM, "bench": self.REASON_DRUM,
+            "crate": self.REASON_DRUM,
+            "drum": f"cannot read {PATH}: permission denied",
+        })
+
+    def test_links_against_plain_files_still_compare_when_it_cannot_tip(self):
+        verdict = self.judge(anvil=self.LINK, bench=self.LINK, crate=self.A,
+                             drum=self.LOCKED, edge=self.LINK)
+        self.assertEqual([f.id for f in verdict.findings], [f"file:crate:{PATH}"])
+        self.assertEqual(set(verdict.unknown), {"drum"})
+
+    def test_a_directory_cannot_join_links_and_plain_files(self):
+        verdict = self.judge(anvil=self.LINK, bench=self.LINK, crate=self.A,
+                             drum=self.A, edge=["path\tdir\t/x"])
+        self.assertEqual([f.id for f in verdict.findings], [f"file:*:{PATH}"])
+        self.assertEqual(set(verdict.unknown), {"edge"})
+
     def test_a_directory_counts_as_unknown(self):
         verdict = self.judge(anvil=self.A, crate=["path\tdir\t/x"])
         self.assertEqual(verdict.unknown["anvil"],
