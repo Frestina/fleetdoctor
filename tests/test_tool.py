@@ -253,6 +253,16 @@ class VersionTest(ToolTest):
         self.assertEqual(machine_states(r)["bench"], "unknown")
         self.assertIn(f"cannot read {PLUGIN}/VERSION: ", r.machines["bench"].unknown[ID])
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_an_unreadable_version_file_beside_one_other_leaves_it_unknown(self):
+        self.install("bench", "crate")
+        self.fleet.path("crate", f"{REL}/VERSION").chmod(0)
+        r = self.run_(machines=("bench", "crate"))
+        self.assertEqual(self.found(r), {})
+        self.assertEqual(machine_states(r)["bench"], "unknown")
+        self.assertEqual(r.machines["bench"].unknown,
+                         {ID: f"cannot compare with crate: cannot read {PLUGIN}/VERSION there"})
+
 
 class ProcessTest(ToolTest):
     def setUp(self):
@@ -476,6 +486,57 @@ class UnreadTest(unittest.TestCase):
                                                       f"process\t1\trunning\t/x/{NAME}"],
             "crate": self.BAD})
         self.assertEqual(set(verdict.unknown), {"bench", "crate"})
+
+
+class TipTest(unittest.TestCase):
+    """A version file that cannot be read, or a directory that is not one,
+    where it could change the outcome."""
+
+    RULE = Tool(NAME, path=PLUGIN, version_file="VERSION")
+    DIR = f"path\tdir\t{PLUGIN}\t{PLUGIN}\t{PLUGIN}"
+    LOCKED = ["tool\tfleetwidget", DIR, "version-unreadable\tpermission denied"]
+    MISSING = ["tool\tfleetwidget", DIR, "version-missing"]
+    REASON = f"cannot compare with crate: cannot read {PLUGIN}/VERSION there"
+
+    def version(self, v):
+        return ["tool\tfleetwidget", self.DIR, f"version\t{v}"]
+
+    def judge(self, rule=RULE, **facts):
+        return judge.judge(rule, facts)
+
+    def test_two_that_agree_beside_one_unreadable_still_compare(self):
+        verdict = self.judge(anvil=self.version("1"), bench=self.version("1"),
+                             crate=self.LOCKED)
+        self.assertEqual(verdict.findings, [])
+        self.assertEqual(verdict.unknown,
+                         {"crate": f"cannot read {PLUGIN}/VERSION: permission denied"})
+
+    def test_one_beside_one_unreadable_is_unknown(self):
+        verdict = self.judge(anvil=self.version("1"), crate=self.LOCKED)
+        self.assertEqual(verdict.findings, [])
+        self.assertEqual(verdict.unknown["anvil"], self.REASON)
+
+    def test_a_two_one_split_beside_one_unreadable_is_unknown(self):
+        verdict = self.judge(anvil=self.version("1"), bench=self.version("1"),
+                             crate=self.LOCKED, dock=self.version("2"), edge=self.MISSING)
+        for machine in ("anvil", "bench", "dock"):
+            self.assertEqual(verdict.unknown[machine], self.REASON)
+        self.assertEqual([(f.id, f.fixes) for f in verdict.findings],
+                         [(f"tool:edge:version:{NAME}", ())])
+        self.assertEqual(verdict.findings[0].summary, f"{PLUGIN}/VERSION is not here")
+
+    def test_a_directory_that_is_not_one_counts_in_the_path_comparison(self):
+        rule = Tool(NAME, path=PLUGIN)
+        other = ["tool\tfleetwidget", f"path\tother\t{PLUGIN}\t{PLUGIN}"]
+        verdict = self.judge(rule, anvil=["tool\tfleetwidget", self.DIR], crate=other)
+        self.assertEqual(verdict.findings, [])
+        self.assertEqual(verdict.unknown, {
+            "anvil": f"cannot compare with crate: {PLUGIN} is not a directory there",
+            "crate": f"{PLUGIN} is not a directory",
+        })
+        dir_ = ["tool\tfleetwidget", self.DIR]
+        verdict = self.judge(rule, anvil=dir_, bench=dir_, crate=other)
+        self.assertEqual(set(verdict.unknown), {"crate"})
 
 
 class ForConfigTest(unittest.TestCase):

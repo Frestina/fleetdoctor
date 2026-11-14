@@ -180,6 +180,16 @@ class UnknownTest(FileTest):
                          {ID: f"cannot read {PATH}: permission denied"})
         self.assertEqual(machine_states(r)["bench"], "clean")
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_an_unreadable_file_beside_one_other_leaves_it_unknown(self):
+        self.write("bench", "crate")
+        self.fleet.path("crate", REL).chmod(0)
+        r = self.run_(machines=("bench", "crate"))
+        self.assertEqual(self.found(r), {})
+        self.assertEqual(machine_states(r)["bench"], "unknown")
+        self.assertEqual(r.machines["bench"].unknown,
+                         {ID: f"cannot compare with crate: cannot read {PATH} there"})
+
     @unittest.skipIf(os.geteuid() == 0, "root enters every directory")
     def test_a_directory_it_cannot_enter_is_unknown_not_missing(self):
         self.write(*self.names)
@@ -292,6 +302,76 @@ class UnreadTest(unittest.TestCase):
                               {"anvil": self.HAS, "bench": self.MISSING, "crate": self.BAD})
         self.assertEqual(set(verdict.unknown), {"crate"})
         self.assertEqual([f.id for f in verdict.findings], [f"file:bench:{PATH}"])
+
+
+class TipTest(unittest.TestCase):
+    """A file that cannot be read, where its copy could change the outcome."""
+
+    A = ["path\tfile\t/x", f"content\t{'a' * 64}\t3"]
+    B = ["path\tfile\t/x", f"content\t{'b' * 64}\t3"]
+    LOCKED = ["path\tfile\t/x", "unreadable\tpermission denied"]
+    MISSING = ["path\tmissing\t/x"]
+    REASON = f"cannot compare with crate: cannot read {PATH} there"
+
+    def judge(self, **facts):
+        return judge.judge(File(PATH, tuple(facts)), None, "anvil", facts)
+
+    def test_two_that_agree_beside_one_unreadable_still_compare(self):
+        verdict = self.judge(anvil=self.A, bench=self.A, crate=self.LOCKED)
+        self.assertEqual(verdict.findings, [])
+        self.assertEqual(verdict.unknown, {"crate": f"cannot read {PATH}: permission denied"})
+
+    def test_one_beside_one_unreadable_is_unknown(self):
+        verdict = self.judge(anvil=self.A, crate=self.LOCKED)
+        self.assertEqual(verdict.findings, [])
+        self.assertEqual(verdict.unknown["anvil"], self.REASON)
+
+    def test_a_two_one_split_beside_one_unreadable_is_unknown(self):
+        verdict = self.judge(anvil=self.A, bench=self.A, crate=self.LOCKED, dock=self.B,
+                             edge=self.MISSING)
+        self.assertEqual(verdict.unknown["anvil"], self.REASON)
+        self.assertEqual(verdict.unknown["bench"], self.REASON)
+        self.assertEqual(verdict.unknown["dock"], self.REASON)
+        self.assertEqual([(f.id, f.fixes, f.facts) for f in verdict.findings],
+                         [(f"file:edge:{PATH}", (), {"state": "missing"})])
+        self.assertEqual(verdict.findings[0].summary,
+                         f"{PATH} is missing here, and which copy is right is not known "
+                         "without the content on crate")
+
+    def test_a_three_one_split_beside_one_unreadable_still_compares(self):
+        verdict = self.judge(anvil=self.A, bench=self.A, crate=self.LOCKED, dock=self.B,
+                             edge=self.A)
+        self.assertEqual([f.id for f in verdict.findings], [f"file:dock:{PATH}"])
+        self.assertEqual(set(verdict.unknown), {"crate"})
+
+    def test_missing_beside_only_an_unreadable_copy_has_no_copy(self):
+        verdict = self.judge(anvil=self.MISSING, crate=self.LOCKED)
+        self.assertEqual(verdict.findings[0].summary,
+                         f"{PATH} is missing here, and which copy is right is not known "
+                         "without the content on crate")
+        self.assertEqual(set(verdict.unknown), {"crate"})
+
+    def test_two_that_do_not_agree_beside_one_unreadable_are_unknown(self):
+        # Not one finding across the machines: crate's copy could be a majority.
+        verdict = self.judge(anvil=self.A, bench=self.B, crate=self.LOCKED)
+        self.assertEqual(verdict.findings, [])
+        self.assertEqual(set(verdict.unknown), {"anvil", "bench", "crate"})
+
+    def test_a_directory_counts_as_unknown(self):
+        verdict = self.judge(anvil=self.A, crate=["path\tdir\t/x"])
+        self.assertEqual(verdict.unknown["anvil"],
+                         f"cannot compare with crate: {PATH} is a directory there, not a file")
+
+    def test_each_unknown_machine_is_named(self):
+        verdict = self.judge(anvil=self.A, bench=self.LOCKED, crate=self.LOCKED)
+        self.assertEqual(verdict.unknown["anvil"],
+                         f"cannot compare with bench: cannot read {PATH} there; "
+                         f"cannot compare with crate: cannot read {PATH} there")
+
+    def test_facts_that_do_not_read_come_first(self):
+        verdict = self.judge(anvil=self.A, bench=self.LOCKED, crate=["path\tfifo\t/x"])
+        self.assertEqual(verdict.unknown["anvil"],
+                         "cannot compare with crate: its facts do not read")
 
 
 class SameFalseTest(FileTest):

@@ -31,6 +31,13 @@ Findings, all with the rule's path as subject:
   ones too, with no fix
 - a plain file where the others have a link, or the other way: no fix
 
+A machine whose file cannot be read, or is not a file, is unknown, and could
+hold anything. The others are compared as before only when the largest group
+stays the largest whatever the unknown machines hold (findings.could_change);
+otherwise every machine with the file is unknown too, and a machine without
+it gets its finding with no fix. Three machines with one unreadable still
+compare; two do not.
+
 A machine whose facts do not read is unknown, and with `same = true` so is
 every machine with the file, which cannot be compared with it, as in the repo
 check: two machines agreeing is not clean while a third's file is not known.
@@ -59,7 +66,15 @@ from fleetdoctor.checks import (
 )
 from fleetdoctor.checks.stow import judge as stow_judge
 from fleetdoctor.config import File, Stow
-from fleetdoctor.findings import ACROSS, Finding, Fix, Group, Judgement, group
+from fleetdoctor.findings import (
+    ACROSS,
+    Finding,
+    Fix,
+    Group,
+    Judgement,
+    could_change,
+    group,
+)
 
 CHECK = "file"
 _SIZE = re.compile(r"0|[1-9][0-9]{0,18}")
@@ -89,6 +104,7 @@ def judge(rule: File, stow: Stow | None, main: str | None,
     missing: list[str] = []
     stows: set[str] = set()  # machines where the stow check judges the path
     unread: list[str] = []  # machines whose facts do not read
+    unsure: dict[str, str] = {}  # machines whose content is not known, to why
     for machine, lines in facts.items():
         try:
             f = _parse(lines)
@@ -106,6 +122,7 @@ def judge(rule: File, stow: Stow | None, main: str | None,
                     have[machine] = f
                 elif rule.same:
                     verdict.unknown[machine] = f"cannot read {rule.path}: {f.unreadable}"
+                    unsure[machine] = f"cannot read {rule.path} there"
             continue
         if f.kind == "missing":
             missing.append(machine)
@@ -117,8 +134,10 @@ def judge(rule: File, stow: Stow | None, main: str | None,
             ))
         elif f.resolves != "file":
             verdict.unknown[machine] = f"{rule.path} is {_WHAT[f.resolves]}, not a file"
+            unsure[machine] = f"{rule.path} is {_WHAT[f.resolves]} there, not a file"
         elif f.unreadable is not None and rule.same:
             verdict.unknown[machine] = f"cannot read {rule.path}: {f.unreadable}"
+            unsure[machine] = f"cannot read {rule.path} there"
         else:
             have[machine] = f
 
@@ -146,6 +165,19 @@ def judge(rule: File, stow: Stow | None, main: str | None,
         return verdict
 
     c = group({m: f.content for m, f in have.items()})
+    if could_change(c, len(unsure)):
+        # The unknown copies could make another group the largest, or none.
+        for machine in have:
+            for other, why in unsure.items():
+                verdict.add(Judgement(unknown={machine: f"cannot compare with {other}: {why}"}))
+        for machine in missing:
+            verdict.findings.append(finding(
+                CHECK, machine, rule.path,
+                f"{rule.path} is missing here, and which copy is right is not known "
+                f"without the content on {', '.join(unsure)}",
+                {"state": "missing"},
+            ))
+        return verdict
     ref = c.reference
     source = None
     if ref is not None:

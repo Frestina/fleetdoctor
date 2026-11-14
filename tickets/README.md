@@ -155,7 +155,7 @@ backlog waits for a layout or a user that needs it.
 | 055 | [init on the main machine asks skip and ssh options, and tries without the agent](055-init-main-options-and-skip.md) | 020, 035 | todo |
 | 056 | [Unknowns that say why](056-unknowns-that-say-why.md) | 036, 048, 055 | todo |
 | 057 | [Four lines that say the wrong thing](057-lines-that-say-the-wrong-thing.md) | 018, 019, 043, 045 | todo |
-| 058 | [An unreadable file that could tip the comparison](058-unreadable-file-tips-the-comparison.md) | 051 | todo |
+| 058 | [An unreadable file that could tip the comparison](058-unreadable-file-tips-the-comparison.md) | 051 | done |
 
 ## Dependency graph
 

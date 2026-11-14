@@ -51,14 +51,14 @@ behaviour.
 
 ## Done when
 
-- [ ] A test: three machines, one unreadable, two that agree; the two read
+- [x] A test: three machines, one unreadable, two that agree; the two read
       clean, as now.
-- [ ] A test: two machines, one unreadable; the other is unknown with the
+- [x] A test: two machines, one unreadable; the other is unknown with the
       reason.
-- [ ] A test: four machines, one unreadable, two that agree and one that
+- [x] A test: four machines, one unreadable, two that agree and one that
       differs; all three are unknown, and a fifth without the file gets its
       finding with no copy.
-- [ ] The same three cases for a tool's version file.
-- [ ] `test_an_unreadable_file_is_unknown_there` changes only where its
+- [x] The same three cases for a tool's version file.
+- [x] `test_an_unreadable_file_is_unknown_there` changes only where its
       machines now fall under the rule (say so in the handover).
-- [ ] The whole suite passes.
+- [x] The whole suite passes.

@@ -221,6 +221,20 @@ def group(values: Mapping[str, object], reference: str | None = None) -> Compari
     return Comparison(groups, ref, reference)
 
 
+def could_change(c: Comparison, unknown: int) -> bool:
+    """Whether `unknown` more machines, whose values are not known, could change
+    what a comparison with no named reference says.
+
+    It stands whatever they hold only when the largest group has more machines
+    than the next group and the unknown ones together, a missing group counting
+    0. With no known values at all, any unknown one could be the reference.
+    """
+    if not unknown:
+        return False
+    a, b = (*(len(g.machines) for g in c.groups[:2]), 0, 0)[:2]
+    return a <= b + unknown
+
+
 def compare(
     check: str,
     subject: str,

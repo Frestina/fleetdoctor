@@ -31,7 +31,9 @@ Facts come from the checked machine and are not trusted. Facts that do not
 read as collect.sh writes them make that machine unknown, never clean, and
 each comparison across machines it would be in is unknown on the others, as
 in the repo check. What a machine shows of its own, with no comparison, still
-reports.
+reports. A version file that cannot be read, or a directory that is not one,
+is unknown on that machine, and the others are compared as for config files:
+only when the unknown machines could not change the outcome.
 """
 
 import re
@@ -40,7 +42,7 @@ from dataclasses import dataclass, field
 
 from fleetdoctor.checks import fields, finding, shown
 from fleetdoctor.config import Tool
-from fleetdoctor.findings import ACROSS, Judgement, group
+from fleetdoctor.findings import ACROSS, Judgement, could_change, group
 
 CHECK = "tool"
 _PID = re.compile(r"[1-9][0-9]{0,9}")
@@ -82,6 +84,7 @@ def _path(rule: Tool, parsed: Mapping[str, _Facts], unread: Sequence[str],
     subject = f"path:{rule.name}"
     roots = {}
     linked: dict[str, tuple[str, dict]] = {}  # a link, not a directory of its own
+    unsure: dict[str, str] = {}  # not a directory, so where it resolves is not known
     for machine, f in parsed.items():
         kind = f.path[0]
         if kind == "dir":
@@ -103,8 +106,9 @@ def _path(rule: Tool, parsed: Mapping[str, _Facts], unread: Sequence[str],
             ))
         else:
             _unknown(verdict, machine, f"{rule.path} is not a directory")
+            unsure[machine] = f"{rule.path} is not a directory there"
     differs = _compare(
-        subject, roots, unread, verdict,
+        subject, roots, unread, unsure, verdict,
         lambda here, ref, on: f"{rule.path} resolves to {here} here and to {ref} on {on}",
         f"where {rule.path} resolves",
     )
@@ -146,7 +150,7 @@ def _command(rule: Tool, parsed: Mapping[str, _Facts], roots: Mapping[str, str],
                 {"at": at, "resolves": resolves, "path": roots.get(machine)},
             ))
     _report(subject, _compare(
-        subject, found, unread, verdict,
+        subject, found, unread, {}, verdict,
         lambda here, ref, on: f"{rule.command} resolves to {here} here and to {ref} on {on}",
         f"where {rule.command} resolves",
     ), verdict)
@@ -156,6 +160,7 @@ def _version(rule: Tool, parsed: Mapping[str, _Facts], unread: Sequence[str],
              verdict: Judgement) -> None:
     subject = f"version:{rule.name}"
     versions: dict[str, str] = {}
+    unsure: dict[str, str] = {}  # version files that cannot be read
     for machine, f in parsed.items():
         if f.version is None:  # no directory to read it from
             continue
@@ -170,8 +175,9 @@ def _version(rule: Tool, parsed: Mapping[str, _Facts], unread: Sequence[str],
         else:
             _unknown(verdict, machine,
                      f"cannot read {rule.path}/{rule.version_file}: {f.version[1]}")
+            unsure[machine] = f"cannot read {rule.path}/{rule.version_file} there"
     _report(subject, _compare(
-        subject, versions, unread, verdict,
+        subject, versions, unread, unsure, verdict,
         lambda here, ref, on: f"{rule.name} is version {here} here and {ref} on {on}",
         f"{rule.name}'s version", show=_version_shown,
     ), verdict)
@@ -247,17 +253,25 @@ def _process(rule: Tool, parsed: Mapping[str, _Facts], roots: Mapping[str, str],
 
 
 def _compare(subject: str, values: Mapping[str, str], unread: Sequence[str],
-             verdict: Judgement, say: Callable[[str, str, str], str], what: str,
+             unsure: Mapping[str, str], verdict: Judgement,
+             say: Callable[[str, str, str], str], what: str,
              show: Callable[[str], str] = str) -> dict[str, tuple[str, dict]]:
     """Compare machines; with no largest group, one finding lists the groups.
 
     Returns machine to (summary, facts), saying `say`, for each machine
     outside the largest group, for the caller to report. With a machine
-    whose facts do not read, nothing is compared.
+    whose facts do not read, nothing is compared. unsure maps each machine
+    unknown in this comparison to why; when they could change it
+    (findings.could_change), every machine in it is unknown, never clean.
     """
     if _unread(values, unread, verdict):
         return {}
     c = group(values)
+    if could_change(c, len(unsure)):
+        for machine in values:
+            for other, why in unsure.items():
+                _unknown(verdict, machine, f"cannot compare with {other}: {why}")
+        return {}
     if c.split:
         listed = "; ".join(f"{', '.join(g.machines)}: {show(g.value)}" for g in c.groups)
         verdict.findings.append(finding(
