@@ -43,13 +43,13 @@ machine. On the main machine itself it works only where the shell sets
 
 ## Done when
 
-- [ ] A test: neither variable set, a `PATH` holding only a fake `nano`;
+- [x] A test: neither variable set, a `PATH` holding only a fake `nano`;
       `edit` runs it on the config.
-- [ ] A test: `VISUAL` and `EDITOR` both set; `VISUAL` wins.
-- [ ] A test: neither set and none of the four on the `PATH`; exit 2 with
+- [x] A test: `VISUAL` and `EDITOR` both set; `VISUAL` wins.
+- [x] A test: neither set and none of the four on the `PATH`; exit 2 with
       the message, no config directory made.
-- [ ] A test: from a viewer, the call passes through as now (no editor
+- [x] A test: from a viewer, the call passes through as now (no editor
       chosen on the viewer).
-- [ ] The whole suite passes.
+- [x] The whole suite passes.
 - [ ] Live, by the user: from xps, `fleetdoctor edit` opens old-laptop's
       config in nvim.

@@ -159,7 +159,7 @@ fleetdoctor leave <id> --always   # stop reporting it whatever it becomes
 fleetdoctor leave <id> --note "why"   # either, with a note kept beside the rule in the config
 fleetdoctor news                  # what has not been shown to you yet
 fleetdoctor news --mark-shown [key...]   # record it as shown: those keys only, when given
-fleetdoctor edit                  # open the config in $EDITOR
+fleetdoctor edit                  # open the config in your editor
 fleetdoctor --version
 ```
 
@@ -167,6 +167,11 @@ For scripts, `--json` works with the results (`fleetdoctor --json`),
 `fleetdoctor check --json` and `fleetdoctor news --json`, which gives each
 item the key `--mark-shown` takes. The other commands have no `--json`,
 and refuse it with exit 2.
+
+`fleetdoctor edit` opens the config on the main machine in `$VISUAL`, else
+`$EDITOR`, else the first of `nvim`, `vim`, `nano` and `vi` found there.
+From a viewer it runs over ssh, where your shell's setup has usually not set
+either variable, so the list is what it falls back on.
 
 Setting up, the timers, and what they run:
 

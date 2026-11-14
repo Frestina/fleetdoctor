@@ -122,7 +122,8 @@ class FakeFleetTest(FleetTest):
 
     def test_no_caller_git_or_ssh_variables(self):
         caller = {"GIT_SSH_COMMAND": "ssh -A", "GIT_DIR": "/elsewhere/.git",
-                  "SSH_AUTH_SOCK": "/run/agent.sock", "SSH_ASKPASS": "/usr/bin/askpass"}
+                  "SSH_AUTH_SOCK": "/run/agent.sock", "SSH_ASKPASS": "/usr/bin/askpass",
+                  "VISUAL": "/usr/bin/nvim"}
         with mock.patch.dict(os.environ, caller):
             with FakeFleet() as fleet:
                 # Here, and on the far side of the fake ssh.
@@ -135,6 +136,7 @@ class FakeFleetTest(FleetTest):
                     self.assertEqual([k for k in env if k.startswith(("GIT_", "SSH_"))],
                                      [])
                     self.assertEqual(env["EDITOR"], str(BIN / "editor"))
+                    self.assertNotIn("VISUAL", env)
                 self.assertEqual(fleet.calls("bench")[0][-1], "env")
             # Back as they were once the fleet is gone.
             self.assertEqual(os.environ["GIT_SSH_COMMAND"], "ssh -A")

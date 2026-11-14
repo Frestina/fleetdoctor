@@ -571,6 +571,18 @@ class CommandTest(unittest.TestCase):
                 self.assertEqual(cli.main(argv), 0)
                 passed.assert_called_once_with(cfg, argv, asks=asks, hand_back=hand_back)
 
+    def test_edit_chooses_no_editor_on_the_viewer(self):
+        cfg = self.cfg()
+        with mock.patch.dict(os.environ, {"PATH": "/nonexistent"}), \
+                mock.patch.object(cli, "_viewer_config", lambda args: cfg), \
+                mock.patch.object(viewer, "pass_through", return_value=0) as passed, \
+                mock.patch.object(cli, "_editor", side_effect=AssertionError) as chosen:
+            for name in ("VISUAL", "EDITOR"):
+                os.environ.pop(name, None)  # the patch puts them back when it stops
+            self.assertEqual(cli.main(["edit"]), 0)
+        passed.assert_called_once_with(cfg, ["edit"], asks=True, hand_back=False)
+        chosen.assert_not_called()
+
     def test_main_command_runs_under_nice(self):
         script = viewer.command(self.cfg(main_command="/opt/fd/bin/fleetdoctor"),
                                 ["check"])[-1]

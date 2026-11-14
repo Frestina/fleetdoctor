@@ -26,7 +26,7 @@ No test sees the caller's GIT_* or SSH_* variables either: GIT_SSH_COMMAND
 or GIT_DIR would send a git inside a fixture to a real ssh or another repo,
 and SSH_AUTH_SOCK would hand it the caller's agent. $EDITOR is
 tests/bin/editor, which opens nothing and fails, for the same reason as the
-terminal. A test that needs any of these sets its own after the fleet's.
+terminal, and the caller's $VISUAL, which would win over it, is gone. A test that needs any of these sets its own after the fleet's.
 
     class MyTest(FleetTest):
         def test_something(self):
@@ -75,7 +75,7 @@ class FakeFleet:
     def __enter__(self):
         self._env.start()
         for key in [k for k in os.environ if k.startswith(("GIT_", "SSH_"))
-                    or k.startswith("XDG_") and k.endswith("_HOME")]:
+                    or k.startswith("XDG_") and k.endswith("_HOME") or k == "VISUAL"]:
             del os.environ[key]  # the patch puts them back when it stops
         return self
 

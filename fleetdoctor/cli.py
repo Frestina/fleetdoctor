@@ -11,6 +11,7 @@ import json
 import os
 import secrets
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -801,12 +802,33 @@ def _uninstall(args) -> int:
     return uninstall.run()
 
 
+EDITORS = ("nvim", "vim", "nano", "vi")
+
+
+def _editor() -> list[str]:
+    """$VISUAL, else $EDITOR, else the first usual editor on the PATH.
+
+    A call from a viewer comes through ssh's bash -c, which reads none of the
+    shell setup that sets EDITOR, so the list is what makes it work there.
+    """
+    for name in ("VISUAL", "EDITOR"):
+        value = os.environ.get(name)
+        if value:
+            editor = shlex.split(value)
+            if not editor:
+                raise _Error(f"{name} is set but empty")
+            return editor
+    for name in EDITORS:
+        if shutil.which(name):
+            return [name]
+    raise _Error(f"no editor found on {socket.gethostname()}: set EDITOR there "
+                 f"({', '.join(EDITORS[:-1])} and {EDITORS[-1]} are not on the PATH)")
+
+
 def _edit() -> int:
-    """Open the config in $EDITOR, then say whether it still loads."""
+    """Open the config in an editor, then say whether it still loads."""
     path = config.config_path()
-    editor = shlex.split(os.environ.get("EDITOR") or "vi")
-    if not editor:
-        raise _Error("EDITOR is set but empty")
+    editor = _editor()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
         done = subprocess.run([*editor, str(path)])

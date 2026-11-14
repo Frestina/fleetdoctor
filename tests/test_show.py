@@ -488,6 +488,63 @@ class EditTest(CommandTest):
         self.assertEqual(code, 2)
         self.assertIn("exited with 4", err)
 
+    def test_visual_wins_over_editor(self):
+        visual = self.fleet.root / "visual"
+        visual.write_text('#!/bin/sh\necho "# visual" >>"$1"\n')
+        visual.chmod(0o700)
+        config = self.config_dir / "fleet" / "doctor" / "config.toml"
+        with self.editor("exit 4\n"), mock.patch.dict(os.environ, {"VISUAL": str(visual)}):
+            self.assertEqual(self.main("edit"), (0, "", ""))
+        self.assertTrue(config.read_text().endswith("# visual\n"))
+
+    def test_empty_variables_count_as_unset(self):
+        visual = self.fleet.root / "visual"
+        visual.write_text('#!/bin/sh\necho "# visual" >>"$1"\n')
+        visual.chmod(0o700)
+        with self.editor("exit 4\n"), mock.patch.dict(os.environ, {"VISUAL": ""}):
+            self.assertIn("exited with 4", self.main("edit")[2])
+        with mock.patch.dict(os.environ, {"VISUAL": str(visual), "EDITOR": ""}):
+            self.assertEqual(self.main("edit")[0], 0)
+        with mock.patch.dict(os.environ, {"VISUAL": "  "}):
+            code, _, err = self.main("edit")
+        self.assertEqual((code, err), (2, "fleetdoctor: VISUAL is set but empty\n"))
+
+    def only_on_path(self, *names):
+        """Neither variable set, and a PATH holding only fakes of these."""
+        path = self.fleet.root / "path"
+        path.mkdir()
+        for name in names:
+            (path / name).write_text(f'#!/bin/sh\necho "# {name} $#" >>"$1"\n')
+            (path / name).chmod(0o700)
+        env = mock.patch.dict(os.environ, {"PATH": str(path)})
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ("VISUAL", "EDITOR"):
+            os.environ.pop(name, None)  # the patch puts them back when it stops
+
+    def test_neither_set_takes_a_usual_editor_from_the_path(self):
+        self.only_on_path("nano", "vi")
+        config = self.config_dir / "fleet" / "doctor" / "config.toml"
+        self.assertEqual(self.main("edit"), (0, "", ""))
+        self.assertTrue(config.read_text().endswith("# nano 1\n"))
+
+    def test_the_order_of_the_usual_editors(self):
+        self.only_on_path("vi", "nano", "vim", "nvim")
+        config = self.config_dir / "fleet" / "doctor" / "config.toml"
+        self.assertEqual(self.main("edit")[0], 0)
+        self.assertTrue(config.read_text().endswith("# nvim 1\n"))
+
+    def test_no_editor_at_all(self):
+        config = self.config_dir / "fleet" / "doctor" / "config.toml"
+        config.unlink()
+        config.parent.rmdir()
+        self.only_on_path()
+        with mock.patch.object(cli.socket, "gethostname", return_value="anvil"):
+            self.assertEqual(self.main("edit"), (
+                2, "", "fleetdoctor: no editor found on anvil: set EDITOR there "
+                       "(nvim, vim, nano and vi are not on the PATH)\n"))
+        self.assertFalse(config.parent.exists())
+
     def test_works_on_a_broken_or_missing_config(self):
         config = self.write_config(text="[stow\n")
         with self.editor("printf 'mode = \"manual\"\\n' >\"$2\"\n"):
