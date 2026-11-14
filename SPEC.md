@@ -404,7 +404,10 @@ Notes on the table:
   stow dir, or a directory in it on the way to the target, cannot be
   searched (mode 600, say), nothing in it can be looked at, so the stow
   check is unknown on that machine, never a stale link, and never "not
-  stowed".
+  stowed". A stow dir whose names cannot be read (mode 300) is unknown
+  too, never a stow dir with no packages, and so is a directory in
+  `$HOME` on the way to a package's path that cannot be searched, never
+  "not stowed".
 - **Stow links, in detail.** Each machine is judged on its own stow dir. A
   file counts as stowed when its path in `$HOME` leads to the package's own
   entry: followed one link at a time, with parent directories resolved so

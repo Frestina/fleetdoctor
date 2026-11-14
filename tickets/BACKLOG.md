@@ -208,19 +208,3 @@ Paths already ruled out are not here; they are under
   collect, since a needs-key machine's lock may be held already there, and
   `repo.fix` keeps its "not a git fix" guard, which `_ACTIONS[fix.kind]`
   right after it leans on. Found in 050.
-- **A stow dir that can be searched but not read reads clean.** At mode
-  300 its names cannot be listed, so the `*/` glob in `fd_stow_roots` and
-  the stow collector finds no package and says nothing. Links into it
-  still resolve, so none is stale, and the stow check reads clean on that
-  machine without having looked at anything. `[[ -r $dir ]]`, or listing
-  it with `fd_found`, in `fd_stow_roots` would make it unknown. The same
-  for a package directory is already unknown (find fails on it). Found in
-  059.
-- **A directory in `$HOME` that cannot be searched reads "not stowed".**
-  059 covers the stow dir. The walk down from `$HOME` in the stow
-  collector reads `[[ ! -e $p ]]` as missing, so with `~/a` at mode 600
-  and `~/a/b/c` a working stow link, the package is "not stowed" with a
-  `stow.link` fix. The stale-link scan's find catches it only when a
-  directory it scans is the locked one (`~/.config`, or a direct parent of
-  a managed path). `fd_seen -- "$p"` before each "missing" would make it
-  unknown. Found in 059.
