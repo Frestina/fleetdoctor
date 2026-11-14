@@ -655,6 +655,45 @@ class UnknownTest(StowTest):
         self.assertEqual(machine_states(r)["crate"], "unknown")
         self.assertIn("Permission denied", r.machines["crate"].unknown["stow"])
 
+    def unsearchable(self, rel):
+        """The directory at rel on crate made mode 600: its names can be
+        listed, but nothing in it can be looked at (ticket 059)."""
+        if os.geteuid() == 0:
+            self.skipTest("root searches every directory")
+        d = self.fleet.path("crate", rel)
+        self.addCleanup(d.chmod, d.stat().st_mode)
+        d.chmod(0o600)
+
+    def assert_unknown_not_stale(self, r):
+        self.assertEqual(self.found(r), {})
+        self.assertEqual(machine_states(r), {"anvil": "clean", "bench": "clean",
+                                          "crate": "unknown"})
+        self.assertIn("Permission denied", r.machines["crate"].unknown["stow"])
+
+    def test_a_stow_dir_it_cannot_search_is_unknown_not_stale(self):
+        # Before 059 every working link into it was a stale link, each with a
+        # stow.remove-stale-link fix.
+        self.stow_all()
+        self.unsearchable("dotfiles")
+        self.assert_unknown_not_stale(self.run_())
+
+    def test_a_package_it_cannot_search_is_unknown(self):
+        # Before 059 the package was not listed, and its links were stale.
+        self.stow_all()
+        self.unsearchable("dotfiles/bash")
+        self.assert_unknown_not_stale(self.run_())
+
+    def test_a_directory_in_the_stow_dir_it_cannot_search_is_unknown_not_stale(self):
+        """No package: the link scan itself must not read it as gone."""
+        self.stow_all()
+        self.fleet.write("crate", "dotfiles/.old/vimrc", "set number\n")
+        self.fleet.link("crate", ".vimrc", "dotfiles/.old/vimrc")
+        self.unsearchable("dotfiles/.old")
+        r = self.run_()
+        self.assert_unknown_not_stale(r)
+        self.assertEqual(r.machines["crate"].unknown["stow"],
+                         "exit 1: cannot look at where ~/.vimrc leads: Permission denied")
+
     def test_a_readlink_that_fails_names_the_path(self):
         """GNU readlink fails without a word, so the collector names what it
         could not resolve (ticket 056). Each readlink here comes after a test
@@ -765,7 +804,7 @@ class WithoutStowTest(StowTest):
         bin_ = self.fleet.root / "bin"
         bin_.mkdir()
         for tool in ("bash", "nice", "timeout", "tail", "cat", "find", "xargs", "readlink",
-                     "sha256sum"):
+                     "stat", "sha256sum"):
             (bin_ / tool).symlink_to(shutil.which(tool))
         self.stow_all()
         os.remove(self.fleet.path("anvil", ".profile"))

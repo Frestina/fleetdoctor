@@ -47,6 +47,8 @@ for pkg in "${FD_PACKAGES[@]}"; do
     echo "not a stow package name: $pkg" >&2
     exit 1
   fi
+  # A stow dir or package it cannot search would read as not there.
+  fd_seen -- "$dir/$pkg/."
   if [[ ! -d $dir/$pkg ]]; then
     echo "$pkg is not in $FD_DIR here" >&2
     exit 1
@@ -75,8 +77,8 @@ fi
 
 # Where it is, once links are followed: in $HOME, and not in the stow dir.
 parent=${path%/*}
-chome=$(readlink -f -- "$home") || exit 1
-real=$(readlink -f -- "$parent") || exit 1
+chome=$(readlink -f -- "$home") || fd_fail "cannot resolve" "$home"
+real=$(readlink -f -- "$parent") || fd_fail "cannot resolve" "$parent"
 if [[ $real != "$chome" && $real != "$chome"/* ]]; then
   echo "$shown is outside \$HOME once links are followed, in $real; left alone" >&2
   exit 1
@@ -86,6 +88,8 @@ if fd_owned "$real"; then
   echo "$shown is inside $FD_DIR; left alone" >&2
   exit 1
 fi
+fd_seen -- "$path"
+[[ $FD_ACTION == adopt ]] && fd_seen -- "$own"
 if [[ ! -e $path && ! -L $path ]]; then
   echo "$shown is gone since it was shown; nothing was changed" >&2
   exit 1

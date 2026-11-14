@@ -24,6 +24,9 @@ if [[ $FD_PACKAGE == */* || $FD_PACKAGE == -* || $FD_PACKAGE == . || $FD_PACKAGE
   echo "not a stow package name: $FD_PACKAGE" >&2
   exit 1
 fi
+# A stow dir or package it cannot search would read as not there, or as
+# holding nothing.
+fd_seen -- "$dir/$FD_PACKAGE/."
 if [[ ! -d $dir/$FD_PACKAGE ]]; then
   echo "$FD_PACKAGE is not in $FD_DIR here" >&2
   exit 1

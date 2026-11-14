@@ -63,8 +63,8 @@ else
   mode=$((8#$FD_MODE & 0666 & ~$(umask)))
 fi
 parent=${path%/*}
-chome=$(readlink -f -- "$home") || exit 1
-real=$(readlink -m -- "$parent") || exit 1
+chome=$(readlink -f -- "$home") || fd_fail "cannot resolve" "$home"
+real=$(readlink -m -- "$parent") || fd_fail "cannot resolve" "$parent"
 if [[ $real != "$chome" && $real != "$chome"/* ]]; then
   echo "$FD_PATH is outside \$HOME once links are followed, in $real" >&2
   exit 1

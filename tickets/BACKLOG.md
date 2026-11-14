@@ -172,7 +172,9 @@ Paths already ruled out are not here; they are under
   are then the first to say so. Then: send each script only the helpers it
   calls, or raise the cap toward Linux's 128 KiB per argument. Found in 046.
   052 measured the tests' worst case at 94977 bytes, about 5 KB left, after
-  its own 245; a home path longer than the fixtures' takes from that.
+  its own 245; a home path longer than the fixtures' takes from that. 059
+  measured the largest call in the fix, guard, destructive and file tests
+  (a 64 KiB file.copy) at 98414 bytes, 1586 left, after its own 66.
 - **A stow dir that is `$HOME` or above.** 052 makes a package linked to
   `$HOME` or a directory holding it unknown, but not the stow dir itself
   resolving there (`dir = "~"`, or a link to `$HOME`), which would make all
@@ -206,20 +208,19 @@ Paths already ruled out are not here; they are under
   collect, since a needs-key machine's lock may be held already there, and
   `repo.fix` keeps its "not a git fix" guard, which `_ACTIONS[fix.kind]`
   right after it leans on. Found in 050.
-- **Silent readlink exits in fixes and a diff read.** 056 gave each
-  `readlink ... || exit 1` in the collectors and helpers.sh a line naming
-  the path (`fd_fail`). The same pattern is left in
-  `stow/fix-remove-stale-link.sh`, `stow/fix-replace.sh`,
-  `file/fix-copy.sh` and `file/diff-read.sh`, where a failed fix or read
-  says only "exit 1". Each is a one-line change to `fd_fail`. Found in 056.
-- **A directory that can be read but not searched reads wrong in the stow
-  check.** find lists a mode 600 directory's names (from readdir) without
-  an error, but nothing in it can be looked at, so the tests after it
-  (`-L`, `-d`, the `*/` glob) say "not there" instead of failing. A stow
-  dir of mode 600 shows no packages, and every real stow link into it is
-  reported as a stale link with a `stow.remove-stale-link` fix, which
-  would remove links that are fine. A package subdirectory of mode 600
-  makes the package "not stowed". Neither reads clean, but both say the
-  wrong thing and the first offers a wrong fix. `fd_seen` on the stow dir
-  and on each directory find lists would make both unknown. Found in 056
-  while looking for a readlink that a locked directory makes fail.
+- **A stow dir that can be searched but not read reads clean.** At mode
+  300 its names cannot be listed, so the `*/` glob in `fd_stow_roots` and
+  the stow collector finds no package and says nothing. Links into it
+  still resolve, so none is stale, and the stow check reads clean on that
+  machine without having looked at anything. `[[ -r $dir ]]`, or listing
+  it with `fd_found`, in `fd_stow_roots` would make it unknown. The same
+  for a package directory is already unknown (find fails on it). Found in
+  059.
+- **A directory in `$HOME` that cannot be searched reads "not stowed".**
+  059 covers the stow dir. The walk down from `$HOME` in the stow
+  collector reads `[[ ! -e $p ]]` as missing, so with `~/a` at mode 600
+  and `~/a/b/c` a working stow link, the package is "not stowed" with a
+  `stow.link` fix. The stale-link scan's find catches it only when a
+  directory it scans is the locked one (`~/.config`, or a direct parent of
+  a managed path). `fd_seen -- "$p"` before each "missing" would make it
+  unknown. Found in 059.

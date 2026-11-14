@@ -218,6 +218,20 @@ class StowTest(BinTest):
             bin_id("bench", "python3.12"): [(KIND, "normal")],
         })
 
+    @unittest.skipIf(os.geteuid() == 0, "root searches every directory")
+    def test_a_stow_dir_it_cannot_search_is_unknown(self):
+        """Which links are the dotfiles' cannot be told (ticket 059)."""
+        self.stow_tools("bench")
+        self.dangle("bench")
+        dotfiles = self.fleet.path("bench", "dotfiles")
+        self.addCleanup(dotfiles.chmod, dotfiles.stat().st_mode)
+        dotfiles.chmod(0o600)
+        code, data = self.json("check")
+        self.assertEqual(code, 1)
+        self.assertEqual({u["check"] for u in data["unknowns"] if u["machine"] == "bench"},
+                         {"bin", "stow"})
+        self.assertEqual([f["id"] for f in data["findings"] if ":bench:" in f["id"]], [])
+
     def test_where_the_stow_scan_does_not_reach_it_reports_too(self):
         self.use(STOW + "scan_depth = 1\n")
         self.stow_tools("bench")

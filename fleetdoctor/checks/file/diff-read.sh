@@ -18,6 +18,6 @@ if [[ $FD_PATH != "~/"* ]]; then
 fi
 path=$(fd_expand "$FD_PATH")
 if [[ $FD_FOLLOW == yes && -L $path ]]; then
-  path=$(readlink -f -- "$path") || exit 1
+  path=$(readlink -f -- "$path") || fd_fail "cannot resolve" "$path"
 fi
 fd_show path "$path" "$FD_MAX"

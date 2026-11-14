@@ -400,7 +400,11 @@ Notes on the table:
   that reaches one: its first step into the stow dir finds something there,
   and what that link points at is the dotfiles' business. When the stow dir
   is missing on a machine, that is the one finding: its links are not
-  reported as stale.
+  reported as stale. A target is gone only when looking says so: where the
+  stow dir, or a directory in it on the way to the target, cannot be
+  searched (mode 600, say), nothing in it can be looked at, so the stow
+  check is unknown on that machine, never a stale link, and never "not
+  stowed".
 - **Stow links, in detail.** Each machine is judged on its own stow dir. A
   file counts as stowed when its path in `$HOME` leads to the package's own
   entry: followed one link at a time, with parent directories resolved so
@@ -553,6 +557,9 @@ Notes on the table:
   something there, such as a stow link to a package's own file that is
   itself a link to nothing: removing it would unstow that file, and with
   `stow.link` approved too the two fixes would undo each other every run.
+  A stow dir there that cannot be searched, as in the stow check, makes
+  this check unknown on that machine too, since which links are the
+  dotfiles' cannot be told.
   `bin.remove-dangling-link` removes the path only while it is still a link
   directly in `~/.local/bin` that leads to nothing and is not the dotfiles'
   as above; a link already gone is nothing to do. Its diff says in words
@@ -876,8 +883,9 @@ In detail:
   than was approved, so with a `~/.stowrc` on the machine they fail before
   stow runs (see the backlog's "Reading `.stowrc`"). `stow.remove-stale-link` removes
   the path only while it is still a link, in `$HOME` once links are followed,
-  pointing into the stow dir at nothing; a link already gone is nothing to
-  do. `bin.remove-dangling-link` likewise removes the path only while it is
+  pointing into the stow dir at nothing, and only when that nothing was
+  seen: a directory on the way it cannot search makes it fail and change
+  nothing; a link already gone is nothing to do. `bin.remove-dangling-link` likewise removes the path only while it is
   still a link directly in `~/.local/bin` that leads to nothing, and leaves
   a link that resolves again, or a plain file in its place, as it is.
 - `git.push` and `git.pull-ff` run only while the repo is still on the

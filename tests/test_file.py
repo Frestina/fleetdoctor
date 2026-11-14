@@ -463,6 +463,23 @@ class StowOwnedTest(FileTest):
         self.assertIn(f"stow\t{REL}", r.machines["crate"].facts[ID])
         self.assertIn("package\tfleetdrop\tlinked", r.machines["crate"].facts[ID])
 
+    @unittest.skipIf(os.geteuid() == 0, "root searches every directory")
+    def test_a_stow_dir_it_cannot_search_is_unknown(self):
+        """Mode 600: its names can be listed, nothing in it looked at. A link
+        into it, and a plain file a package of it may hold, are both unknown
+        (ticket 059)."""
+        self.stow("anvil", "bench")
+        self.write("crate")
+        for name in ("bench", "crate"):
+            d = self.fleet.path(name, "dotfiles")
+            self.addCleanup(d.chmod, d.stat().st_mode)
+            d.chmod(0o600)
+        r = self.run_()
+        self.assertEqual(self.found(r), {})
+        for name in ("bench", "crate"):
+            self.assertEqual(machine_states(r)[name], "unknown")
+            self.assertIn("Permission denied", r.machines[name].unknown[ID])
+
     def test_a_path_stow_ignores_is_not_owned(self):
         for name in ("anvil", "bench"):
             self.fleet.write(name, "README.md", "about\n")

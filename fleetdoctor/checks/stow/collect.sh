@@ -2,7 +2,7 @@
 # The stow links collector. collect.py sets FD_DIR (the stow dir as the config
 # writes it, ~ not yet expanded) and FD_DEPTH (scan_depth) before it.
 #
-# It reads with find and readlink only: stow itself need not be installed to
+# It reads with find, readlink and stat only: stow itself need not be installed to
 # check. It prints facts with fd_put, one per line, fields separated by tabs.
 # In every field a backslash, tab or newline is written \\, \t or \n. Paths
 # in $HOME are relative to it.
@@ -40,7 +40,9 @@
 # "In the stow dir" here means in it once links are resolved, or in a
 # directory one of its packages links to.
 #
-# stale: a link whose first step into the stow dir finds nothing there.
+# stale: a link whose first step into the stow dir finds nothing there, as
+# fd_follow sees it. A stow dir, or a directory in it on the way, that cannot
+# be searched ends the collector instead (fd_stow_roots, fd_follow).
 # Looked for in $HOME itself, in ~/.config and ~/.local to FD_DEPTH, on one
 # filesystem, and in every directory holding a path a package would manage.
 # Links inside the stow dir itself are never reported, and neither is a link
@@ -200,5 +202,13 @@ for l in "${links[@]}" "${!watch[@]}"; do
   # A link inside the stow dir, seen through a folded directory or reached
   # from $HOME, is the dotfiles' own, not a stale link in $HOME.
   [[ -L $fd_hop ]] && continue
+  # Gone only when looking says so: a directory on the way it cannot search
+  # makes every test above say "not there".
+  fd_follow "$l"
+  if [[ $fd_state == unseen ]]; then
+    echo "cannot look at where ~/$(printf %q "${l#"$home"/}") leads: $fd_why" >&2
+    exit 1
+  fi
+  [[ $fd_state == nothing ]] || continue
   fd_put stale "${l#"$home"/}" "$(readlink -- "$l")"
 done

@@ -85,6 +85,24 @@ class StaleLinkTest(GuardTest):
         self.fleet.write("bench", ".bashrc", "mine\n")
         self.refused("~/.bashrc is no longer a link; left alone")
 
+    @unittest.skipIf(os.geteuid() == 0, "root searches every directory")
+    def test_a_working_link_into_a_stow_dir_it_cannot_search_stays(self):
+        """Before 059, every test the fix made read "not there", and it
+        removed the link."""
+        self.fleet.write("bench", "dotfiles/bash/.bashrc", "alias ll='ls -l'\n")
+        dotfiles = self.fleet.path("bench", "dotfiles")
+        mode = dotfiles.stat().st_mode
+        dotfiles.chmod(0o600)
+        try:
+            code, out, err = self.fix(self.ID)
+        finally:
+            dotfiles.chmod(mode)
+        self.assertEqual(code, 1, out + err)
+        self.assert_refused(self.ID, out, "cannot look at where ~/.bashrc leads: "
+                            "Permission denied; left alone")
+        self.assertTrue(self.link.is_symlink())
+        self.assertEqual(self.link.read_text(), "alias ll='ls -l'\n")
+
 
 @unittest.skipUnless(shutil.which("stow"), "stow is not installed")
 class ReplaceTest(GuardTest, DestructiveTest):

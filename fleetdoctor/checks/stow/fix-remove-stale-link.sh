@@ -5,8 +5,10 @@
 #
 # It removes the path only while it is still what the stow check reported: a
 # link, in $HOME once links are followed and not inside the stow dir, whose
-# first step into the stow dir finds nothing. Anything else at the path is
-# left alone and the fix fails. A link already gone is nothing to do.
+# first step into the stow dir finds nothing, as fd_follow sees it. Anything
+# else at the path is left alone and the fix fails, and so is a link it
+# cannot follow (a directory on the way it cannot search), since then
+# "nothing there" may be wrong. A link already gone is nothing to do.
 set -u
 
 fd_home
@@ -31,13 +33,20 @@ if [[ ! -L $link ]]; then
   echo "$shown is already gone"
   exit 0
 fi
-if [[ -e $link ]]; then
-  echo "$shown points at something that exists again; left alone" >&2
-  exit 1
-fi
+fd_follow "$link"
+case $fd_state in
+  resolves)
+    echo "$shown points at something that exists again; left alone" >&2
+    exit 1
+    ;;
+  unseen)
+    echo "cannot look at where $shown leads: $fd_why; left alone" >&2
+    exit 1
+    ;;
+esac
 
-chome=$(readlink -f -- "$home") || exit 1
-parent=$(readlink -f -- "${link%/*}") || exit 1
+chome=$(readlink -f -- "$home") || fd_fail "cannot resolve" "$home"
+parent=$(readlink -f -- "${link%/*}") || fd_fail "cannot resolve" "${link%/*}"
 if [[ $parent != "$chome" && $parent != "$chome"/* ]]; then
   echo "$shown is outside \$HOME once links are followed, in $parent; left alone" >&2
   exit 1

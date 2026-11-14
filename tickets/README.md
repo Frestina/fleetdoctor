@@ -156,6 +156,7 @@ backlog waits for a layout or a user that needs it.
 | 056 | [Unknowns that say why](056-unknowns-that-say-why.md) | 036, 048, 055 | done |
 | 057 | [Four lines that say the wrong thing](057-lines-that-say-the-wrong-thing.md) | 018, 019, 043, 045 | todo |
 | 058 | [An unreadable file that could tip the comparison](058-unreadable-file-tips-the-comparison.md) | 051 | done |
+| 059 | [A stow dir that can be read but not searched](059-stow-dir-that-cannot-be-searched.md) | 006, 013, 056 | done |
 
 ## Dependency graph
 
@@ -202,6 +203,7 @@ graph LR
   036 & 048 & 055 --> 056
   018 & 019 & 043 & 045 --> 057
   051 --> 058
+  006 & 013 & 056 --> 059
 ```
 
 006 to 011 are independent of each other and can be done in any order or in
