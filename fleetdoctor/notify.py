@@ -25,8 +25,9 @@ can leave the network up and the route to the main machine not yet there
 off. The first run that cannot reach it notes when the outage began (its
 Clocks) and says nothing; a run that still cannot reach it WAIT seconds of
 awake time on, with no sleep or reboot since, says so. A sleep or a reboot
-since, or clocks that cannot be read, make the run the first of its outage,
-so a notice is held back, never lost for good.
+since makes the run the first of its outage. Clocks that cannot be read say
+it at once, as before the wait: held back while they cannot be read, the
+notice could be held back for good (rule 1).
 
 The note in the state dir (SAID) holds which of the two it has said, if
 either, so the other is said once too, and the start of an outage not said
@@ -217,19 +218,22 @@ def _cannot_reach(cfg: Config, path: Path, err: str) -> None:
         print(f"cannot reach {cfg.main}, said so already: {err}", file=sys.stderr)
         return
     now, since = clocks(), note.since
-    if now is None or since is None or now.boot != since.boot or now.awake < since.awake \
+    why = ""
+    if now is None:
+        # Held back while the clocks cannot be read, it could be held back
+        # for good (rule 1): said at once, as before the wait.
+        why = " (this machine's clocks do not read, so it is said without waiting)"
+    elif since is None or now.boot != since.boot or now.awake < since.awake \
             or now.asleep - since.asleep > _SLEPT:
-        # The first run of this outage; with no clocks, none is noted, so
-        # the next run that can read them starts the count.
-        write_note(path, dataclasses.replace(note, since=now,
-                                             since_at=_now() if now else ""))
+        # The first run of this outage.
+        write_note(path, dataclasses.replace(note, since=now, since_at=_now()))
         since = now
-    if since is None or now.awake - since.awake < WAIT:
+    if now is not None and now.awake - since.awake < WAIT:
         print(f"cannot reach {cfg.main}: {err}; says so if it still cannot in "
               f"{WAIT // 60} minutes", file=sys.stderr)
         return
     if _say(path, note, UNREACHABLE, f"Fleet doctor: cannot reach {cfg.main}", err):
-        print(f"notified: cannot reach {cfg.main}: {err}")
+        print(f"notified: cannot reach {cfg.main}: {err}{why}")
     else:
         print(f"cannot reach {cfg.main}: {err}; the notification did not go out, "
               "so it is tried again at the next run", file=sys.stderr)

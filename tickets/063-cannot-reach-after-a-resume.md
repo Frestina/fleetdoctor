@@ -46,9 +46,10 @@ it came after a clean one (12-01 12:19 and 14:28, 12-13 18:42 and 18:43).
   - Awake time is `CLOCK_MONOTONIC`, which stops in a suspend. A sleep
     shows as `CLOCK_BOOTTIME` less `CLOCK_MONOTONIC` having grown (allow a
     second for rounding); a reboot as a new
-    `/proc/sys/kernel/random/boot_id`. Where either cannot be read, take
-    the run as the first of its outage, so a notice is held back, never
-    lost for good: the next run that can read them starts the count.
+    `/proc/sys/kernel/random/boot_id`. Where either cannot be read, say
+    "cannot reach" at once, as before 063, and say why in its journal
+    line: held back while they cannot be read, the notice could be held
+    back for good (rule 1).
 - The start lives in the note, `no-news-said`, alongside what was said, so
   a "no news" already said is not said again because an outage began
   after it. A note that does not read as either is taken as no note.
@@ -61,6 +62,8 @@ it came after a clean one (12-01 12:19 and 14:28, 12-13 18:42 and 18:43).
   the note now holds. The README's notification timer step says a lid
   open does not raise "cannot reach" and a main machine that is off is
   heard about about 10 minutes on.
+- Review follow-ups: clocks that cannot be read say "cannot reach" at
+  once instead of holding it back on every run.
 
 ## Not in this ticket
 
@@ -86,6 +89,9 @@ it came after a clean one (12-01 12:19 and 14:28, 12-13 18:42 and 18:43).
 - [x] A test: a "no news" already said, then an outage: the outage is held
       back as above, and "no news" is not said again while the note stays.
 - [x] A test: "no news" going out prints its `notified:` line.
+- [x] Review: with clocks that cannot be read, the first failing run
+      raises "cannot reach" once, its `notified:` line says the clocks did
+      not read, and the next run says "said so already".
 - [x] The whole suite passes.
 - [ ] Live, by the user: on xps, a few lid opens over a day raise no
       "cannot reach old-laptop", and

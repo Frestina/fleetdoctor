@@ -647,20 +647,30 @@ class UnreachableTest(ViewerTest):
         self.clock.wait(300)
         self.assertIn(self.NOTIFIED, self.timer()[1])
 
-    def test_clocks_that_do_not_read_hold_it_back(self):
+    def test_clocks_that_do_not_read_say_it_at_once(self):
+        # Held back on every run, it would never be said (rule 1).
+        self.check()
+        self.fleet.unreachable("anvil")
+        self.clock.unreadable = True
+        code, out, err = self.timer()
+        self.assertEqual(code, 1, err)
+        self.assertEqual(out, self.NOTIFIED + " (this machine's clocks do not read, so it is "
+                         "said without waiting)\n")
+        self.assertNotIn("says so if", err)
+        self.assertEqual(len(self.cannot_reach()), 1)
+        self.assertEqual(self.note().said, notify.UNREACHABLE)
+        self.clock.wait(600)
+        code, out, err = self.timer()
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("cannot reach anvil, said so already", err)
+        self.assertEqual(len(self.cannot_reach()), 1)
+
+    def test_clocks_that_stop_reading_mid_outage_say_it_at_once(self):
         self.fleet.unreachable("anvil")
         self.assertHeld(self.timer())
-        self.clock.wait(600)
         self.clock.unreadable = True
-        for _ in range(2):
-            self.assertHeld(self.timer())
-            self.assertIsNone(self.note().since)
-        # The next run that can read them starts the count.
-        self.clock.unreadable = False
-        self.assertHeld(self.timer())
-        self.assertEqual(self.note().since, self.clock.now)
-        self.clock.wait(300)
-        self.assertIn(self.NOTIFIED, self.timer()[1])
+        self.assertIn("clocks do not read", self.timer()[1])
+        self.assertEqual(len(self.cannot_reach()), 1)
 
     def test_news_after_a_held_back_run_ends_the_outage(self):
         self.check()
