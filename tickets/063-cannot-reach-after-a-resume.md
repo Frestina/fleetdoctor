@@ -70,23 +70,23 @@ it came after a clean one (12-01 12:19 and 14:28, 12-13 18:42 and 18:43).
 
 ## Done when
 
-- [ ] A test: a first run that cannot reach the main machine raises
+- [x] A test: a first run that cannot reach the main machine raises
       nothing, prints the held-back line, exits 1, and notes the start.
-- [ ] A test: a run 5 minutes of awake time later, still unreachable,
+- [x] A test: a run 5 minutes of awake time later, still unreachable,
       raises "cannot reach" once, and prints its `notified:` line; the run
       after that says "said so already".
-- [ ] A test: a run under 5 minutes after the start raises nothing.
-- [ ] A test: a sleep between the two runs (boot time grown, awake time
+- [x] A test: a run under 5 minutes after the start raises nothing.
+- [x] A test: a sleep between the two runs (boot time grown, awake time
       not), and in another a new boot id, makes the second run the first
       of its outage: nothing raised.
-- [ ] A test: a run that gets news after a held-back run removes the note
+- [x] A test: a run that gets news after a held-back run removes the note
       and raises no "cannot reach".
-- [ ] A test: an offline run between two failing runs leaves the start as
+- [x] A test: an offline run between two failing runs leaves the start as
       it was, so the third run raises the notice 5 minutes after the first.
-- [ ] A test: a "no news" already said, then an outage: the outage is held
+- [x] A test: a "no news" already said, then an outage: the outage is held
       back as above, and "no news" is not said again while the note stays.
-- [ ] A test: "no news" going out prints its `notified:` line.
-- [ ] The whole suite passes.
+- [x] A test: "no news" going out prints its `notified:` line.
+- [x] The whole suite passes.
 - [ ] Live, by the user: on xps, a few lid opens over a day raise no
       "cannot reach old-laptop", and
       `journalctl --user -u fleetdoctor-notify --since today | grep "says so if"`

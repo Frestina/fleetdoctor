@@ -170,7 +170,7 @@ it.
 | --- | --- | --- | --- |
 | 061 | [Back on the real fleet](061-back-on-the-real-fleet.md) | 051 to 060 | done |
 | 062 | [edit with no EDITOR set](062-edit-without-editor.md) | 005, 018 | done |
-| 063 | [No "cannot reach" on every lid open](063-cannot-reach-after-a-resume.md) | 019, 029 | todo |
+| 063 | [No "cannot reach" on every lid open](063-cannot-reach-after-a-resume.md) | 019, 029 | done |
 
 ## Dependency graph
 

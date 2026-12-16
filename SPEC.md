@@ -1481,8 +1481,10 @@ script that wants news reads `fleetdoctor news --json`.
   with no sleep or reboot in between. The first run that cannot reach it
   notes when the outage began and says nothing yet; a later run that still
   cannot reach it, 5 minutes on, says so. A sleep or a reboot since that
-  first run makes the next failing run the first again, and a run that
-  gets news ends the outage. An offline run leaves the start as it was. A
+  first run makes the next failing run the first again, and so do clocks
+  that cannot be read, so the notice is held back, never lost for good. A
+  run that gets news ends the outage. An offline run, or one where the main
+  machine answers without news, leaves the start as it was. A
   main machine that is off is then heard about at the second run after it
   went, about 10 minutes on; a lid open no longer raises the notice while
   the network comes back. Every notice that goes out leaves a `notified:`

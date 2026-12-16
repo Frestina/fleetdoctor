@@ -12,6 +12,7 @@ it is given, and fails when told to.
 """
 
 import contextlib
+import dataclasses
 import datetime
 import html
 import io
@@ -21,7 +22,9 @@ import shlex
 import shutil
 import socket
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from fleetdoctor import cli, news, notify, results, timers, viewer
@@ -512,50 +515,198 @@ class NotifySettingTest(ViewerTest):
             self.assertEqual(notify.how(setting), setting)
 
 
+class Clock:
+    """Stands in for notify.clocks: one boot of the viewer, with the seconds
+    it has been awake and asleep, or no clocks to read (unreadable)."""
+
+    def __init__(self):
+        self.now = notify.Clocks("2f6c1b9e-5d0a-4c3e-9b7a-0d1e2f3a4b5c", 1000.0, 0.0)
+        self.unreadable = False
+
+    def __call__(self):
+        return None if self.unreadable else self.now
+
+    def wait(self, seconds):
+        """Awake for this long."""
+        self.now = dataclasses.replace(self.now, awake=self.now.awake + seconds)
+
+    def sleep(self, seconds):
+        """Suspended for this long: boot time grows, awake time does not."""
+        self.now = dataclasses.replace(self.now, asleep=self.now.asleep + seconds)
+
+    def reboot(self):
+        self.now = notify.Clocks("7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d", 20.0, 0.0)
+
+
 class UnreachableTest(ViewerTest):
+    """The main machine cannot be reached: said once it has stayed so for
+    5 minutes of the viewer being awake (ticket 063). The timer runs in this
+    process, so the clock it reads is a Clock."""
+
+    HELD = ("cannot reach anvil: ssh: connect to host anvil port 22: No route to host; "
+            "says so if it still cannot in 5 minutes")
+    NOTIFIED = "notified: cannot reach anvil: ssh: connect to host anvil port 22: No route to host"
+
+    def setUp(self):
+        super().setUp()
+        self.clock = Clock()
+
+    def timer(self, home="bench"):
+        env = {"HOME": str(self.fleet.home(home)), **self.notifier.env()}
+        with mock.patch.dict(os.environ, env), mock.patch.object(notify, "clocks", self.clock), \
+                mock.patch.object(socket, "gethostname", return_value=home):
+            return self.main("news", "--notify")
+
     def cannot_reach(self):
         return [c for c in self.notifier.calls() if c[2] == "Fleet doctor: cannot reach anvil"]
+
+    def note(self):
+        return notify.read_note(self.said())
+
+    def assertHeld(self, run):
+        code, out, err = run
+        self.assertEqual(code, 1, err)
+        self.assertIn(self.HELD, err)
+        self.assertNotIn("notified", out)
+
+    def test_the_first_run_holds_it_back(self):
+        self.check()
+        self.fleet.unreachable("anvil")
+        self.assertHeld(self.timer())
+        self.assertEqual(self.notifier.calls(), [])
+        note = self.note()
+        self.assertEqual((note.said, note.since), (None, self.clock.now))
+        self.assertTrue(note.since_at)
 
     def test_once_per_outage(self):
         self.check()
         self.fleet.unreachable("anvil")
-        code, _, err = self.timer()
+        self.assertHeld(self.timer())
+        self.clock.wait(300)
+        code, out, err = self.timer()
         self.assertEqual(code, 1, err)
         [call] = self.notifier.calls()
         self.assertEqual(call[:3], ["--app-name=Fleet doctor", "--",
                                     "Fleet doctor: cannot reach anvil"])
         self.assertIn("No route to host", call[3])
-        self.assertTrue(self.said().exists())
+        self.assertEqual(out, self.NOTIFIED + "\n")
+        self.assertEqual(self.note().said, notify.UNREACHABLE)
         for _ in range(2):
-            code, _, err = self.timer()
-            self.assertEqual(code, 1)
+            self.clock.wait(600)
+            code, out, err = self.timer()
+            self.assertEqual((code, out), (1, ""))
             self.assertIn("cannot reach anvil, said so already", err)
         self.assertEqual(len(self.notifier.calls()), 1)
 
-        # It answers: the note goes. Then it goes away again: said again.
+        # It answers: the note goes. Then it goes away again: said again,
+        # 5 minutes on.
         self.fleet.back("anvil")
         self.assertEqual(self.timer()[0], 0)
         self.assertFalse(self.said().exists())
         self.fleet.unreachable("anvil")
+        self.assertHeld(self.timer())
+        self.clock.wait(300)
         self.assertEqual(self.timer()[0], 1)
         self.assertEqual(len(self.cannot_reach()), 2)
 
+    def test_under_5_minutes_raises_nothing(self):
+        self.fleet.unreachable("anvil")
+        self.assertHeld(self.timer())
+        self.clock.wait(299)
+        self.assertHeld(self.timer())
+        self.assertEqual(self.notifier.calls(), [])
+        self.clock.wait(1)
+        self.assertIn(self.NOTIFIED, self.timer()[1])
+        self.assertEqual(len(self.cannot_reach()), 1)
+
+    def test_a_sleep_makes_the_next_run_the_first(self):
+        self.fleet.unreachable("anvil")
+        self.assertHeld(self.timer())
+        self.clock.wait(600)
+        self.clock.sleep(3600)
+        self.assertHeld(self.timer())
+        self.assertEqual(self.note().since, self.clock.now)
+        self.clock.wait(300)
+        self.assertIn(self.NOTIFIED, self.timer()[1])
+        self.assertEqual(len(self.cannot_reach()), 1)
+
+    def test_a_second_of_rounding_is_not_a_sleep(self):
+        self.fleet.unreachable("anvil")
+        self.assertHeld(self.timer())
+        self.clock.wait(300)
+        self.clock.sleep(1)
+        self.assertIn(self.NOTIFIED, self.timer()[1])
+
+    def test_a_reboot_makes_the_next_run_the_first(self):
+        self.fleet.unreachable("anvil")
+        self.assertHeld(self.timer())
+        self.clock.reboot()
+        self.clock.wait(600)
+        self.assertHeld(self.timer())
+        self.assertEqual(self.note().since, self.clock.now)
+        self.clock.wait(300)
+        self.assertIn(self.NOTIFIED, self.timer()[1])
+
+    def test_clocks_that_do_not_read_hold_it_back(self):
+        self.fleet.unreachable("anvil")
+        self.assertHeld(self.timer())
+        self.clock.wait(600)
+        self.clock.unreadable = True
+        for _ in range(2):
+            self.assertHeld(self.timer())
+            self.assertIsNone(self.note().since)
+        # The next run that can read them starts the count.
+        self.clock.unreadable = False
+        self.assertHeld(self.timer())
+        self.assertEqual(self.note().since, self.clock.now)
+        self.clock.wait(300)
+        self.assertIn(self.NOTIFIED, self.timer()[1])
+
+    def test_news_after_a_held_back_run_ends_the_outage(self):
+        self.check()
+        self.fleet.unreachable("anvil")
+        self.assertHeld(self.timer())
+        self.fleet.back("anvil")
+        self.clock.wait(300)
+        self.assertEqual(self.timer()[0], 0)
+        self.assertFalse(self.said().exists())
+        self.assertEqual(self.cannot_reach(), [])
+        # A new outage counts from its own start.
+        self.fleet.unreachable("anvil")
+        self.assertHeld(self.timer())
+        self.assertEqual(self.cannot_reach(), [])
+
+    def test_an_offline_run_leaves_the_start(self):
+        self.fleet.unreachable("anvil")
+        self.assertHeld(self.timer())
+        before = self.said().read_text()
+        self.clock.wait(150)
+        self.fleet.offline("ssh: connect to host anvil port 22: Network is unreachable")
+        self.assertIn("this machine is offline", self.timer()[2])
+        self.assertEqual(self.said().read_text(), before)
+        self.fleet.online()
+        self.clock.wait(150)
+        self.assertIn(self.NOTIFIED, self.timer()[1])
+        self.assertEqual(len(self.cannot_reach()), 1)
+
     def test_a_notification_that_did_not_go_out_is_tried_again(self):
         self.fleet.unreachable("anvil")
+        self.assertHeld(self.timer())
+        self.clock.wait(300)
         self.notifier.fail(1)
-        code, _, err = self.timer()
-        self.assertEqual(code, 1)
+        code, out, err = self.timer()
+        self.assertEqual((code, out), (1, ""))
         # The journal says it did not go out, not that it was said.
         self.assertIn("cannot reach anvil: ssh: connect to host anvil port 22: No route to "
                       "host; the notification did not go out, so it is tried again at the "
                       "next run", err)
         self.assertNotIn("said so already", err)
-        self.assertFalse(self.said().exists())
-        code, _, err = self.timer()
+        self.assertIsNone(self.note().said)
+        code, out, err = self.timer()
         self.assertEqual(code, 1)
+        self.assertIn(self.NOTIFIED, out)
         self.assertNotIn("did not go out", err)
-        self.assertNotIn("said so already", err)
-        self.assertTrue(self.said().exists())
+        self.assertEqual(self.note().said, notify.UNREACHABLE)
         self.assertEqual(len(self.cannot_reach()), 2)
         self.assertIn("cannot reach anvil, said so already", self.timer()[2])
 
@@ -582,6 +733,8 @@ class UnreachableTest(ViewerTest):
     def test_an_outage_said_before_going_offline_is_not_said_again(self):
         self.check()
         self.fleet.unreachable("anvil")
+        self.assertHeld(self.timer())
+        self.clock.wait(300)
         self.assertEqual(self.timer()[0], 1)
         self.fleet.offline("ssh: connect to host anvil port 22: Network is unreachable")
         self.assertEqual(self.timer()[0], 1)
@@ -593,6 +746,8 @@ class UnreachableTest(ViewerTest):
     def test_unreachable_then_no_news_is_said_once_each(self):
         self.check()
         self.fleet.unreachable("anvil")
+        self.assertHeld(self.timer())
+        self.clock.wait(300)
         for _ in range(2):
             self.assertEqual(self.timer()[0], 1)
         self.fleet.back("anvil")
@@ -607,8 +762,79 @@ class UnreachableTest(ViewerTest):
         self.assertEqual(self.timer()[0], 0)
         self.assertFalse(self.said().exists())
         self.fleet.unreachable("anvil")
+        self.assertHeld(self.timer())
+        self.clock.wait(300)
         self.assertEqual(self.timer()[0], 1)
         self.assertEqual(len(self.cannot_reach()), 2)
+
+    def test_no_news_said_then_an_outage(self):
+        self.check()
+        self.fleet.path("anvil", ".local/bin/fleetdoctor").unlink()
+        self.assertEqual(self.timer()[0], 2)
+        self.fleet.unreachable("anvil")
+        self.assertHeld(self.timer())
+        note = self.note()
+        self.assertEqual((note.said, note.since), (notify.NO_NEWS, self.clock.now))
+        # The main machine answers, still without news: not said again.
+        self.fleet.back("anvil")
+        code, out, _ = self.timer()
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(self.note().said, notify.NO_NEWS)
+        self.assertEqual([c[2] for c in self.notifier.calls()],
+                         ["Fleet doctor: no news from anvil"])
+        # Gone again, 5 minutes of being awake after the outage began.
+        self.fleet.unreachable("anvil")
+        self.clock.wait(300)
+        self.assertIn(self.NOTIFIED, self.timer()[1])
+        self.assertEqual([c[2] for c in self.notifier.calls()],
+                         ["Fleet doctor: no news from anvil", "Fleet doctor: cannot reach anvil"])
+
+    def test_the_real_command_and_clocks_hold_it_back(self):
+        self.fleet.unreachable("anvil")
+        code, out, err = self.view("news", "--notify")
+        self.assertHeld((code, out, err))
+        here = notify.clocks()
+        if here is not None:
+            self.assertEqual(self.note().since.boot, here.boot)
+            self.assertLessEqual(self.note().since.awake, here.awake)
+
+
+class NoteTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="fleetdoctor-test-"))
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.path = self.dir / "state" / notify.SAID
+
+    def test_it_reads_back_what_was_written(self):
+        since = notify.Clocks("2f6c1b9e-5d0a-4c3e-9b7a-0d1e2f3a4b5c", 1234.5678, 0.25)
+        for note in (notify.Note(notify.NO_NEWS, "2026-12-01T12:19:00Z"),
+                     notify.Note(since=since, since_at="2026-12-01T12:20:00Z"),
+                     notify.Note(notify.NO_NEWS, "2026-12-01T12:19:00Z", since,
+                                 "2026-12-01T12:20:00Z")):
+            notify.write_note(self.path, note)
+            self.assertEqual(notify.read_note(self.path), note)
+        notify.write_note(self.path, notify.Note())
+        self.assertFalse(self.path.exists())
+        self.assertEqual(notify.read_note(self.path), notify.Note())
+
+    def test_a_note_from_before_reads(self):
+        self.path.parent.mkdir()
+        self.path.write_text("unreachable\n2026-12-01T12:19:00Z\n")
+        self.assertEqual(notify.read_note(self.path),
+                         notify.Note(notify.UNREACHABLE, "2026-12-01T12:19:00Z"))
+
+    def test_a_note_that_does_not_read_is_no_note(self):
+        self.path.parent.mkdir()
+        for text in ("cannot reach\n", "unreachable\n", "unreachable\nyesterday\n",
+                     "outage 2f6c b c 2026-12-01T12:20:00Z\n",
+                     "outage 2f6c 1 nan 2026-12-01T12:20:00Z\n",
+                     "outage 2f6c 1 2\n", "outage $(x) 1 2 2026-12-01T12:20:00Z\n",
+                     "no news\n2026-12-01T12:19:00Z\nsomething else\n",
+                     "outage 2f6c 1 2 2026-12-01T12:20:00Z\nmore\n"):
+            self.path.write_text(text)
+            self.assertEqual(notify.read_note(self.path), notify.Note(), text)
+        self.path.write_bytes(b"\xff\xfe")
+        self.assertEqual(notify.read_note(self.path), notify.Note())
 
 
 class NoNewsTest(ViewerTest):
@@ -618,11 +844,20 @@ class NoNewsTest(ViewerTest):
         return [c for c in self.notifier.calls() if c[2] == "Fleet doctor: no news from anvil"]
 
     def assertSaidOnce(self, *said):
-        for _ in range(2):
-            code, _, err = self.timer()
+        for n in range(2):
+            code, out, err = self.timer()
             self.assertEqual(code, 2, err)
             for text in said:
                 self.assertIn(html.unescape(text), err)
+            if n == 0:
+                # The journal line, once, naming the main machine once.
+                [line] = out.splitlines()
+                self.assertTrue(line.startswith("notified: no news from anvil: "), line)
+                self.assertEqual(line.count("no news from"), 1, line)
+                for text in said:
+                    self.assertIn(html.unescape(text), line)
+            else:
+                self.assertEqual(out, "")
         [call] = self.no_news()
         self.assertEqual(call[:2], ["--app-name=Fleet doctor", "--"])
         for text in said:

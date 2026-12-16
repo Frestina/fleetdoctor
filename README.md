@@ -139,7 +139,10 @@ absolute path, so after a move both lead to nothing. To move it:
    [Requirements](#requirements).
 3. Say yes to the notification timer: every 10 minutes it asks the main
    machine for news and raises a desktop notification for each new finding,
-   once on each viewer.
+   once on each viewer. When it cannot reach the main machine it says so
+   once, after 5 minutes of the viewer being awake: a lid open does not
+   raise "cannot reach" while the network comes back, and you hear of a
+   main machine that is off about 10 minutes after it went.
 
 From then on, every command on the viewer runs on the main machine, with its
 config and results, and asks its questions in your terminal.
@@ -457,7 +460,8 @@ re-check of what they fixed. Nothing restarts or signals a process.
 **On a viewer:** the hosts file, `~/.config/fleet/doctor/config.toml` with
 `main`, `~/.config/systemd/user/fleetdoctor-notify.{service,timer}` if you
 installed it, and `~/.local/state/fleet/doctor/no-news-said`, a note that it
-already told you it cannot reach the main machine.
+already told you it cannot reach the main machine or gets no news from it,
+and when an outage it has not told you about yet began.
 
 **Everywhere it is installed:** the link `~/.local/bin/fleetdoctor`.
 
