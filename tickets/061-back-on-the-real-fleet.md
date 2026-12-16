@@ -239,7 +239,33 @@ ticket or a backlog line, through the reviewer.
       and if they do, whether it asks or waits.
 - [x] Scenario 11 seen once: the forwarded agent still works after an
       hourly run.
-- [ ] Two weeks of use are over. Every notification that was wrong or
+- [x] Two weeks of use are over. Every notification that was wrong or
       noisy, and every drift found by accident, has been brought to the
       reviewer, or the user says there was none.
-- [ ] Each of those is a new ticket or a backlog line.
+- [x] Each of those is a new ticket or a backlog line.
+
+## What the two weeks found
+
+Read from the journals on 2026-12-16 and 17, with the user's answers. The
+journals no longer held the whole period: xps's starts on 2026-11-19 and
+old-laptop's at its reboot on 2026-12-08, so step 6's `--since "2 weeks
+ago"` commands could not cover it.
+
+- **Six notifications on xps, each real drift.** Three times machines
+  behind another's dotfiles, each after a real commit; once desktop's
+  `alacritty.toml`, `foot.ini` and `ghostty/config` as plain files where
+  the stow links should be; twice uncommitted changes in the dotfiles.
+- **The uncommitted changes are noise** to the user, who sees them in
+  fleetlog: `local_work = false` on the dotfiles rule, a change to the
+  config on old-laptop. No ticket.
+- **Desktop's terminal configs** are still reported every hour, and the
+  user does not know whether they were changed on purpose. `fleetdoctor
+  diff` on each settles replace, adopt or leave. No ticket. Drift notified
+  once and then left drops out of sight, which is for the bar widget.
+- **"Cannot reach old-laptop" on almost every lid open**, while old-laptop
+  was up, and those notices left no journal line: ticket 063.
+- **old-laptop:** 196 hourly runs and the retries with no failure, about
+  1.6 s of CPU each; nothing disturbed, the user says. A run while xps
+  slept took the 60 s deadline and gave ssh's timeout as xps's reason:
+  true.
+- **No drift found by accident**, the user says.

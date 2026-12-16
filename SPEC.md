@@ -231,7 +231,8 @@ Classes), and `~/.config/fleet/doctor/config.toml` holding
 `main_command` (see Command) and `ssh_options` (see The ssh call). With the
 notification timer, `~/.local/state/fleet/doctor/no-news-said` notes that
 the viewer has already said it cannot reach the main machine, or gets no
-news from it (see Notifications). Nothing else that matters lives there.
+news from it, or when an outage it has not said yet began (see
+Notifications). Nothing else that matters lives there.
 `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` are honoured.
 
 ## Checks
@@ -1472,6 +1473,21 @@ script that wants news reads `fleetdoctor news --json`.
   Offline is ssh failing with "Network is unreachable" or "Temporary failure
   in name resolution". The note stays as it was, and `fleetdoctor` itself
   still says it cannot reach the main machine, exit 2.
+- A resume can also leave the network up but the route to the main machine
+  not yet there, as over Tailscale, and ssh then fails as it does when the
+  main machine is off ("Connection timed out"), so ssh's words cannot tell
+  the two apart. "Cannot reach" is therefore said only once the main
+  machine has not answered through 5 minutes of the viewer being awake,
+  with no sleep or reboot in between. The first run that cannot reach it
+  notes when the outage began and says nothing yet; a later run that still
+  cannot reach it, 5 minutes on, says so. A sleep or a reboot since that
+  first run makes the next failing run the first again, and a run that
+  gets news ends the outage. An offline run leaves the start as it was. A
+  main machine that is off is then heard about at the second run after it
+  went, about 10 minutes on; a lid open no longer raises the notice while
+  the network comes back. Every notice that goes out leaves a `notified:`
+  line in the journal, as news does, and a run that holds one back says
+  so there.
 - The main machine records what has been shown in `shown.json`, for each
   viewer by its host name, keyed by finding id and fingerprint, so a finding
   goes out once on each viewer, and a finding that changes is news again.
