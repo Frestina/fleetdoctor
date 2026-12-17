@@ -52,8 +52,7 @@ rather than guessing.
 - **Sibling repos to follow.** `../fleetwatch` (its `bin/fleetwatch`
   and `ARCHITECTURE.md` are the pattern for collecting over ssh) and
   `../fleetdrop` (the pattern for `install.sh`).
-- **GitHub.** Repos here belong to the Frestina account; `gh` needs the token
-  given in `../CLAUDE.md`.
+- **GitHub.** Repos here belong to the Frestina account.
 - **How the user works.** They do not always know the technical answer. When
   they ask "what do you recommend?", give one recommendation and the reason,
   grounded in their actual setup where possible, not a list of options.
