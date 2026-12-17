@@ -209,13 +209,14 @@ Paths already ruled out are not here; they are under
   collect, since a needs-key machine's lock may be held already there, and
   `repo.fix` keeps its "not a git fix" guard, which `_ACTIONS[fix.kind]`
   right after it leans on. Found in 050.
-- **The bar widget, `fleetdoctor-omarchy`.** A bar icon and popup on a
-  viewer, in its own repo as cronward's widget is, built to the spec's The
-  bar widget, in `../fleetdoctor-omarchy` from its `BRIEF.md`. 061 is
-  over, so it may go on the real bar now. 061 found that drift notified
-  once and then left drops out of sight, which is what the widget is for.
-  What its JSON lacked is ticket 064 (M11); the widget itself is built in
-  its own repo.
+- **Releasing the bar widget, `fleetdoctor-omarchy`.** Built in its own
+  repo to the spec's The bar widget, it has been on the author's bar,
+  reading the real results, since 2026-12-17; what its JSON lacked was
+  064. It has no release yet: no version bump, no acceptance run recorded
+  in its `docs/ACCEPTANCE.json`, no screenshot of its own, and no
+  marketplace listing. That waits until the author wants it public, as
+  "Before publishing" does for both repos. What it shows from now on that
+  the JSON lacks becomes a ticket here; the rest is the widget repo's.
 - **The outage start stays in the note after "cannot reach" is said.**
   `no-news-said` keeps the `outage` line once the notice went out. It does
   no harm, since what was said is read first, but after a "no news" in
