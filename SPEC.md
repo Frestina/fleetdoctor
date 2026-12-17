@@ -1347,6 +1347,7 @@ only grows in backwards-compatible ways within one version:
       "id": "stow:desktop:starship",
       "check": "stow",
       "machine": "desktop",
+      "machines": ["desktop"],
       "subject": "starship",
       "summary": "starship is stowed here but only xps should have it",
       "state": "open",
@@ -1367,6 +1368,10 @@ only grows in backwards-compatible ways within one version:
   shows when `stale` is true.
 - Every machine in the config is listed. One with no result yet reads
   `unknown`, with `error` "not checked yet".
+- `machines` lists the machines a finding concerns: its own machine, or,
+  for a finding across machines (`machine` `*`), every machine in the
+  groups its summary lists, in that order. A display that groups by
+  machine places a finding with it, never by reading the summary.
 - `approved` is true when an approval covers the fix's kind on the finding's
   machine and the fix is normal, for the first such fix only: the one a fix
   applied without asking would run (see Carrying out a fix). Destructive and
@@ -1421,8 +1426,10 @@ Fleet doctor's results, and it is a display only:
 - It marks nothing shown. Notifications, and what counts as news, stay the
   timer's (see Notifications).
 - By itself it asks the main machine at most every 10 minutes, and again
-  when its popup opens. Each ask is a new ssh connection under `ufw limit`,
-  and results change once an hour.
+  when its popup opens, but never within 30 seconds of its last ask and
+  never while one runs, so opening the popup over and over cannot spend
+  the limit. Each ask is a new ssh connection under `ufw limit`, which the
+  notification timer shares, and results change once an hour.
 - It shows text from checked machines as text (see Security).
 - It needs nothing of Fleet doctor beyond its JSON. What it needs that the
   JSON lacks is a Fleet doctor ticket, added within `schema` 1's rules.

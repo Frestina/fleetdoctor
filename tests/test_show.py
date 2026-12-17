@@ -20,6 +20,8 @@ from unittest import mock
 
 from fleetdoctor import cli, diff, fix, news, results, show
 from fleetdoctor.checks import Check, shown
+from fleetdoctor.checks import user as user_check
+from fleetdoctor.config import Check as Rule
 from fleetdoctor.findings import Finding, Fix, Judgement, compare
 from fleetdoctor.results import MachineResult, Results
 from tests.fleet import FleetTest
@@ -142,11 +144,37 @@ class JsonContractTest(CommandTest):
         self.assertEqual(list(data["machines"][0]),
                          ["name", "state", "last_checked", "error"])
         [f] = data["findings"]
-        self.assertEqual(list(f), ["id", "check", "machine", "subject", "summary",
-                                   "state", "first_seen", "fingerprint", "fix",
+        self.assertEqual(list(f), ["id", "check", "machine", "machines", "subject",
+                                   "summary", "state", "first_seen", "fingerprint", "fix",
                                    "alternatives"])
         self.assertEqual(list(f["fix"]), ["kind", "class", "approved", "description"])
         self.assertEqual(f["alternatives"], [])
+
+    def test_a_finding_on_one_machine_names_only_it(self):
+        self.fleet.write("bench", "value", "other\n")
+        _, data = self.json("check")
+        [f] = data["findings"]
+        self.assertEqual((f["machine"], f["machines"]), ("bench", ["bench"]))
+
+    def test_a_finding_across_machines_names_them_all(self):
+        # Three machines, three values of a compare-form user check: no
+        # majority, so one finding across machines lists the groups.
+        self.write_config(("anvil", "bench", "crate"))
+        self.checks[:] = [user_check.check(Rule("tool version", "cat ~/tool",
+                                                ("anvil", "bench", "crate"),
+                                                compare=True))]
+        for machine, version in (("anvil", "1.2"), ("bench", "1.3"), ("crate", "1.1")):
+            self.fleet.write(machine, "tool", f"{version}\n")
+        code, data = self.json("check")
+        self.assertEqual(code, 1)
+        [f] = data["findings"]
+        self.assertEqual(f["machine"], "*")
+        self.assertEqual(f["machines"], ["anvil", "bench", "crate"])
+        # In the order of the groups the summary lists.
+        listed = re.search(r"\((.*)\)$", f["summary"])[1]
+        self.assertEqual([g.split(": ")[0] for g in listed.split("; ")], f["machines"])
+        # The same from the stored results, as a later show reads them.
+        self.assertEqual(self.json()[1]["findings"][0]["machines"], f["machines"])
 
     def test_json_before_or_after_the_command(self):
         self.assertEqual(self.json("check")[0], 0)

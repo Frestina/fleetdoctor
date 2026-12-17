@@ -211,15 +211,11 @@ Paths already ruled out are not here; they are under
   right after it leans on. Found in 050.
 - **The bar widget, `fleetdoctor-omarchy`.** A bar icon and popup on a
   viewer, in its own repo as cronward's widget is, built to the spec's The
-  bar widget. It is being built in `../fleetdoctor-omarchy`, from its
-  `BRIEF.md`, against demo fixtures only: it goes on the real bar, reading
-  the real `fleetdoctor`, once 061 is over. The two weeks test whether the
-  notifications alone are right, and a widget showing real results at the
-  same time would hide which of the two showed a drift first. What the
-  user wished they could see at a glance in those weeks shapes its popup.
-  The ticket here is only for what its JSON lacks, if anything (a finding
-  across machines names its machines only in `summary`); the widget
-  itself is built in its own repo.
+  bar widget, in `../fleetdoctor-omarchy` from its `BRIEF.md`. 061 is
+  over, so it may go on the real bar now. 061 found that drift notified
+  once and then left drops out of sight, which is what the widget is for.
+  What its JSON lacked is ticket 064 (M11); the widget itself is built in
+  its own repo.
 - **The outage start stays in the note after "cannot reach" is said.**
   `no-news-said` keeps the `outage` line once the notice went out. It does
   no harm, since what was said is read first, but after a "no news" in

@@ -172,6 +172,17 @@ it.
 | 062 | [edit with no EDITOR set](062-edit-without-editor.md) | 005, 018 | done |
 | 063 | [No "cannot reach" on every lid open](063-cannot-reach-after-a-resume.md) | 019, 029 | done |
 
+### M11 The bar widget
+
+At the end, the bar widget (`../fleetdoctor-omarchy`) is on the author's
+bar reading the real results, and has from `fleetdoctor --json` all it
+shows. The widget itself is built in its own repo; tickets here are only
+for what its JSON lacks.
+
+| # | Ticket | Depends on | Status |
+| --- | --- | --- | --- |
+| 064 | [The machines of a finding across machines, in the JSON](064-json-machines.md) | 005 | done |
+
 ## Dependency graph
 
 ```mermaid
@@ -222,6 +233,7 @@ graph LR
   057 & 058 & 060 --> 061
   005 & 018 --> 062
   019 & 029 --> 063
+  005 --> 064
 ```
 
 006 to 011 are independent of each other and can be done in any order or in

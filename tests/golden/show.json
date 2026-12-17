@@ -40,6 +40,9 @@
       "id": "value:bench:~/value",
       "check": "value",
       "machine": "bench",
+      "machines": [
+        "bench"
+      ],
       "subject": "~/value",
       "summary": "~/value is other here and same on anvil, crate, dock",
       "state": "open",

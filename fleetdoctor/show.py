@@ -145,6 +145,7 @@ def to_json(rep: Report) -> str:
                 "id": f.id,
                 "check": f.check,
                 "machine": f.machine,
+                "machines": list(f.machines),
                 "subject": f.subject,
                 "summary": f.summary,
                 "state": f.state,
