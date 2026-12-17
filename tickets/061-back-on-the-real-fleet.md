@@ -197,8 +197,9 @@ Keep both timers on, use the machines as usual, and note:
 - every notification on xps: was it right, was it news, was it noise?
 - any drift found by accident, by hitting it before Fleet doctor said so.
   That is the most important thing this ticket can find.
-- anything on old-laptop that looks disturbed: the long-running service, or load
-  during the hourly run (scenario 9 says the defaults change nothing).
+- anything on old-laptop that looks disturbed: the long-running service, or
+  load during the hourly run (scenario 9 says the defaults change
+  nothing).
 - any journal line on either machine that says something untrue.
 
 Every notification that went out, on xps:

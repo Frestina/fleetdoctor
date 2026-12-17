@@ -41,8 +41,8 @@ rather than guessing.
   with the user and then retired. The spec replaced it. Do not fetch it. If
   something seems missing, that is a gap in the spec to raise with the user.
 - **The user's fleet.** xps (a viewer, with Fleetwatch in the bar), desktop,
-  and old-laptop (the main machine: always on, and runs a long-running service that must
-  never be disturbed). The ssh agent is Bitwarden's, and every forwarded login
+  and old-laptop (the main machine: always on, and runs a long-running
+  service that must never be disturbed). The ssh agent is Bitwarden's, and every forwarded login
   repoints the far side's agent socket, which is why `ForwardAgent=no` is
   required.
 - **Tool locations on xps.** In `~/.local/bin`, `fleetwatch` links into the

@@ -165,8 +165,8 @@ it closely.
   machine that keeps dropping off is not tried every 5 minutes.
 - Both timers' services run at low priority (`Nice=10`,
   `IOSchedulingClass=idle`), so the Python on the main machine does not
-  compete with what the user runs there either, such as the long-running service on
-  old-laptop (rule 3).
+  compete with what the user runs there either, such as the long-running
+  service on old-laptop (rule 3).
 - The retry tries the machines whose last result is unreachable. One never
   checked yet is left to the hourly run. With none unreachable it makes no
   call and writes nothing.
