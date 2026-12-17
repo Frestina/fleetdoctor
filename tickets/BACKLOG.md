@@ -211,9 +211,22 @@ Paths already ruled out are not here; they are under
   right after it leans on. Found in 050.
 - **The bar widget, `fleetdoctor-omarchy`.** A bar icon and popup on a
   viewer, in its own repo as cronward's widget is, built to the spec's The
-  bar widget. It waits for 061: the two weeks test whether the
-  notifications alone are right, and a widget on screen at the same time
-  would hide which of the two showed a drift first. What the user wished
-  they could see at a glance in those weeks is its brief. The ticket here
-  is only for what its JSON lacks, if anything; the widget itself is
-  built in its own repo.
+  bar widget. It is being built in `../fleetdoctor-omarchy`, from its
+  `BRIEF.md`, against demo fixtures only: it goes on the real bar, reading
+  the real `fleetdoctor`, once 061 is over. The two weeks test whether the
+  notifications alone are right, and a widget showing real results at the
+  same time would hide which of the two showed a drift first. What the
+  user wished they could see at a glance in those weeks shapes its popup.
+  The ticket here is only for what its JSON lacks, if anything (a finding
+  across machines names its machines only in `summary`); the widget
+  itself is built in its own repo.
+- **The outage start stays in the note after "cannot reach" is said.**
+  `no-news-said` keeps the `outage` line once the notice went out. It does
+  no harm, since what was said is read first, but after a "no news" in
+  between, a later outage is said at once, without its 5 minutes. Dropping
+  the start once the notice is said would close it. Found in 063.
+- **The real clocks are not faked in a subprocess.** `notify.clocks` reads
+  `/proc` and the kernel clocks directly, so the tests run the timer in
+  process to fake them, and the one run of the real command only checks
+  that they read. An environment variable naming a clock file would let a
+  subprocess test fake them too. Found in 063.
