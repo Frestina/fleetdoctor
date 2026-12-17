@@ -150,11 +150,6 @@ Paths already ruled out are not here; they are under
   --notify` takes no lock, so one already running when `uninstall` stops
   the timer can write `no-news-said` again after the state folder is gone.
   Found in 034.
-- **Before publishing.** Both repos are private, so the README's clone URL,
-  its Fleet link and the HOSTS.md link (also in every hosts file `init`
-  writes) are 404 for anyone else. 047 describes the hosts format in the
-  README, so only making the repos public is left, which is the user's
-  call. Found in the audit of 2026-11-13.
 - **Ctrl-C on a viewer during a `-T` call.** A command that asks nothing
   (`check`, `fix --approved`, `fleetdoctor` itself) goes to the main
   machine with `ssh -T`, so Ctrl-C on the viewer ends only the viewer's
@@ -209,14 +204,13 @@ Paths already ruled out are not here; they are under
   collect, since a needs-key machine's lock may be held already there, and
   `repo.fix` keeps its "not a git fix" guard, which `_ACTIONS[fix.kind]`
   right after it leans on. Found in 050.
-- **Releasing the bar widget, `fleetdoctor-omarchy`.** Built in its own
-  repo to the spec's The bar widget, it has been on the author's bar,
-  reading the real results, since 2026-12-17; what its JSON lacked was
-  064. It has no release yet: no version bump, no acceptance run recorded
-  in its `docs/ACCEPTANCE.json`, no screenshot of its own, and no
-  marketplace listing. That waits until the author wants it public, as
-  "Before publishing" does for both repos. What it shows from now on that
-  the JSON lacks becomes a ticket here; the rest is the widget repo's.
+- **The bar widget in the plugin marketplace.** `fleetdoctor-omarchy` is
+  public and released as v0.1.0, accepted on the author's bar (its
+  `docs/ACCEPTANCE.json`), and on that bar since 2026-12-17. It is not
+  listed in the Omarchy plugin marketplace yet, and has no screenshot of
+  its own; that waits until the author wants it listed. What it shows from
+  now on that the JSON lacks becomes a ticket here; the rest is the widget
+  repo's.
 - **The outage start stays in the note after "cannot reach" is said.**
   `no-news-said` keeps the `outage` line once the notice went out. It does
   no harm, since what was said is read first, but after a "no news" in
